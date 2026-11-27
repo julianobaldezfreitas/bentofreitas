@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Estádio 3D — Caminhada Interativa</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Tela de carregamento -->
+      <div id="loading-screen" class="overlay">
+        <div class="panel loading-panel">
+          <div class="badge">MODELO GLB EXATO</div>
+          <h1>Estádio 3D</h1>
+          <p id="loading-status">Iniciando carregamento do modelo 3D...</p>
+          <div class="progress-track">
+            <div id="progress-bar" class="progress-bar"></div>
+          </div>
+          <div id="progress-percent" class="progress-percent">0%</div>
+        </div>
+      </div>
+
+      <!-- Menu inicial / Pausa -->
+      <div id="menu-screen" class="overlay hidden">
+        <div class="panel menu-panel">
+          <div class="badge">EXPLORAÇÃO EM PRIMEIRA PESSOA</div>
+          <h1>Estádio 3D</h1>
+          <p class="subtitle">
+            Caminhe livremente pelo estádio construído diretamente a partir do modelo
+            <code>.glb</code> com colisão real na malha 3D.
+          </p>
+
+          <button id="play-btn" class="primary-btn">Entrar no Estádio</button>
+
+          <div class="setting-row">
+            <label for="sens-slider">Sensibilidade do Mouse</label>
+            <input id="sens-slider" type="range" min="0.25" max="2.2" step="0.05" value="0.75" />
+            <span id="sens-value" class="mono">0.75x</span>
+          </div>
+
+          <div class="controls-grid">
+            <div class="control-item"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Caminhar</span></div>
+            <div class="control-item"><kbd>Mouse</kbd> / <kbd>Q</kbd><kbd>E</kbd><span>Olhar / Girar</span></div>
+            <div class="control-item"><kbd>Shift</kbd><span>Correr</span></div>
+            <div class="control-item"><kbd>Espaço</kbd><span>Pular / Subir (voo)</span></div>
+            <div class="control-item"><kbd>F</kbd><span>Alternar Caminhar / Voar</span></div>
+            <div class="control-item"><kbd>T</kbd><span>Mudar horário (Dia / Pôr do Sol / Noite)</span></div>
+            <div class="control-item"><kbd>1</kbd>-<kbd>4</kbd><span>Pontos de teleporte</span></div>
+            <div class="control-item"><kbd>-</kbd> / <kbd>+</kbd><span>Ajustar sensibilidade</span></div>
+          </div>
+
+          <div class="quick-actions">
+            <span class="quick-label">Ir para:</span>
+            <button class="chip-btn" data-teleport="center">Centro do Campo</button>
+            <button class="chip-btn" data-teleport="sideline">Lateral</button>
+            <button class="chip-btn" data-teleport="stands">Arquibancada</button>
+            <button class="chip-btn" data-teleport="aerial">Vista Aérea</button>
+            <button class="chip-btn" data-teleport="entrance">Entrada / Rampa</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- HUD durante o jogo -->
+      <div id="hud" class="hidden">
+        <div id="crosshair"></div>
+
+        <div class="hud-top-left">
+          <div class="hud-pill" id="mode-indicator">Modo: Caminhando</div>
+          <div class="hud-pill" id="time-indicator">Clima: Pôr do Sol</div>
+          <div class="hud-pill" id="compass-indicator">Direção: Leste</div>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="hud-pill mono" id="coords-indicator">X: 0.0 | Y: 0.0 | Z: 0.0</div>
+          <div class="hud-pill mono" id="fps-indicator">60 FPS</div>
+        </div>
+
+        <div class="hud-bottom" id="hud-hints">
+          <span><kbd>WASD</kbd> Mover</span>
+          <span><kbd>Shift</kbd> Correr</span>
+          <span><kbd>Espaço</kbd> Pular</span>
+          <span><kbd>F</kbd> Voar</span>
+          <span><kbd>T</kbd> Horário</span>
+          <span><kbd>1-4</kbd> Teleporte</span>
+          <span><kbd>ESC</kbd> Menu</span>
+        </div>
+
+        <div id="toast" class="toast hidden"></div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

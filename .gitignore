@@ -1,0 +1,12 @@
+# Dependências e build
+node_modules/
+dist/
+
+# Mídia bruta de referência (vídeo e frames extraídos)
+video_estadio.mp4
+fotos/
+
+# Backups temporários do Blender e SO
+*.blend1
+.DS_Store
+Thumbs.db
