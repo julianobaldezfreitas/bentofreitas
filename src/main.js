@@ -43,8 +43,17 @@ const compassIndicator = document.getElementById('compass-indicator');
 const coordsIndicator = document.getElementById('coords-indicator');
 const fpsIndicator = document.getElementById('fps-indicator');
 const toastEl = document.getElementById('toast');
+const rotateScreen = document.getElementById('rotate-screen');
 const sensSlider = document.getElementById('sens-slider');
 const sensValue = document.getElementById('sens-value');
+const hudMenuBtn = document.getElementById('hud-menu-btn');
+const touchControls = document.getElementById('touch-controls');
+const joystickZone = document.getElementById('joystick-zone');
+const joystickKnob = document.getElementById('joystick-knob');
+const touchJumpBtn = document.getElementById('touch-jump-btn');
+const touchDescendBtn = document.getElementById('touch-descend-btn');
+const touchFlyBtn = document.getElementById('touch-fly-btn');
+const touchTimeBtn = document.getElementById('touch-time-btn');
 
 // Cena e Renderizador
 const renderer = new THREE.WebGLRenderer({
@@ -290,7 +299,7 @@ function setMouseSensitivity(val, notify = false) {
   localStorage.setItem('estadio_mouse_sens', String(mouseSensMultiplier));
   if (sensSlider) sensSlider.value = String(mouseSensMultiplier);
   if (sensValue) sensValue.textContent = `${mouseSensMultiplier.toFixed(2)}x`;
-  if (notify) showToast(`Sensibilidade do mouse: ${mouseSensMultiplier.toFixed(2)}x`);
+  if (notify) showToast(`Sensibilidade da câmera: ${mouseSensMultiplier.toFixed(2)}x`);
 }
 setMouseSensitivity(mouseSensMultiplier, false);
 
@@ -305,10 +314,61 @@ let isPlaying = false;
 let isPointerLocked = false;
 let pointerLockWarmupUntil = 0;
 let isDraggingLook = false;
+let lookPointerId = null;
 let lastPointerX = 0;
 let lastPointerY = 0;
 let soundEnabled = true;
 let audioCtx = null;
+
+// Estado dos controles táteis (joystick + botões mobile)
+const touchInput = {
+  joyPointerId: null,
+  joyX: 0, // -1 (esquerda) .. +1 (direita)
+  joyY: 0, // -1 (trás) .. +1 (frente)
+  sprint: false,
+  jump: false,
+  descend: false,
+};
+
+function isTouchViewport() {
+  return (
+    window.matchMedia('(pointer: coarse)').matches ||
+    window.innerWidth <= 900 ||
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0
+  );
+}
+
+function isMobilePortraitBlocked() {
+  const isMobileLike =
+    window.matchMedia('(pointer: coarse)').matches ||
+    Math.min(window.innerWidth, window.innerHeight) <= 600 ||
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0;
+  return isMobileLike && window.innerHeight > window.innerWidth;
+}
+
+function updateOrientationGuard() {
+  const blocked = isMobilePortraitBlocked();
+  if (rotateScreen) {
+    rotateScreen.classList.toggle('hidden', !blocked);
+  }
+  if (blocked) {
+    touchInput.jump = false;
+    touchInput.descend = false;
+    resetJoystick();
+  }
+  updateTouchControlsVisibility();
+}
+
+function updateTouchControlsVisibility() {
+  if (!touchControls) return;
+  if (isPlaying && isTouchViewport() && !isMobilePortraitBlocked()) {
+    touchControls.classList.remove('hidden');
+  } else {
+    touchControls.classList.add('hidden');
+  }
+}
 
 // Toast temporário
 let toastTimeout = null;
@@ -456,9 +516,19 @@ function teleportTo(preset, notify = true) {
 function setFlyMode(enabled, notify = true) {
   player.flyMode = enabled;
   player.velocity.set(0, 0, 0);
-  modeIndicator.textContent = enabled ? 'Modo: Voando (F)' : 'Modo: Caminhando';
+  const mobile = isTouchViewport();
+  modeIndicator.textContent = enabled
+    ? (mobile ? 'Modo: Voando' : 'Modo: Voando (F)')
+    : 'Modo: Caminhando';
+  if (touchFlyBtn) touchFlyBtn.classList.toggle('active', enabled);
+  if (touchJumpBtn) touchJumpBtn.textContent = enabled ? 'Subir' : 'Pular';
+  if (touchDescendBtn) touchDescendBtn.classList.toggle('hidden', !enabled);
   if (notify) {
-    showToast(enabled ? 'Modo Voo ativado (Espaço sobe, C/Ctrl desce)' : 'Modo Caminhada ativado');
+    showToast(
+      enabled
+        ? (mobile ? 'Modo Voo ativado (use Subir e Descer)' : 'Modo Voo ativado (Espaço sobe, C/Ctrl desce)')
+        : 'Modo Caminhada ativado'
+    );
   }
 }
 
@@ -678,12 +748,29 @@ function resolveCollisions() {
   return hitGround;
 }
 
-// Controles de entrada (Mouse com Pointer Lock ou arrastar + Teclado)
+// Controles de entrada (Mouse com Pointer Lock ou arrastar + Multi-Touch Mobile + Teclado)
 function enterGame() {
   if (!modelLoaded) return;
   isPlaying = true;
   menuScreen.classList.add('hidden');
   hud.classList.remove('hidden');
+  updateTouchControlsVisibility();
+
+  // Em celulares/tablets, tenta travar em tela cheia + modo paisagem (horizontal)
+  if (isTouchViewport()) {
+    try {
+      const fsPromise = document.documentElement.requestFullscreen?.();
+      Promise.resolve(fsPromise)
+        .then(() => screen.orientation?.lock?.('landscape'))
+        .catch(() => {
+          screen.orientation?.lock?.('landscape')?.catch?.(() => {});
+        });
+    } catch {
+      // iOS/navegadores sem suporte usam o aviso #rotate-screen automaticamente
+    }
+    updateOrientationGuard();
+    return;
+  }
 
   if (typeof canvas.requestPointerLock === 'function') {
     try {
@@ -699,11 +786,24 @@ function enterGame() {
   }
 }
 
+function resetJoystick() {
+  touchInput.joyPointerId = null;
+  touchInput.joyX = 0;
+  touchInput.joyY = 0;
+  touchInput.sprint = false;
+  if (joystickKnob) joystickKnob.style.transform = 'translate(0px, 0px)';
+}
+
 function exitToMenu() {
   isPlaying = false;
   isDraggingLook = false;
+  lookPointerId = null;
+  touchInput.jump = false;
+  touchInput.descend = false;
+  resetJoystick();
   keys.clear();
   hud.classList.add('hidden');
+  updateTouchControlsVisibility();
   if (modelLoaded) {
     menuScreen.classList.remove('hidden');
     playBtn.textContent = 'Continuar Exploração';
@@ -714,6 +814,101 @@ function exitToMenu() {
 }
 
 playBtn.addEventListener('click', enterGame);
+if (hudMenuBtn) hudMenuBtn.addEventListener('click', exitToMenu);
+
+// Joystick analógico virtual (dedo esquerdo — multi-touch independente)
+if (joystickZone && joystickKnob) {
+  const maxRadius = 42;
+
+  function updateJoystickFromEvent(e) {
+    const rect = joystickZone.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    let dx = e.clientX - cx;
+    let dy = e.clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxRadius) {
+      dx = (dx / dist) * maxRadius;
+      dy = (dy / dist) * maxRadius;
+    }
+    joystickKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    const normDist = Math.min(1, dist / maxRadius);
+    if (normDist < 0.14) {
+      touchInput.joyX = 0;
+      touchInput.joyY = 0;
+      touchInput.sprint = false;
+    } else {
+      touchInput.joyX = dx / maxRadius;
+      touchInput.joyY = -dy / maxRadius;
+      touchInput.sprint = normDist > 0.86;
+    }
+  }
+
+  joystickZone.addEventListener('pointerdown', (e) => {
+    if (!isPlaying) return;
+    e.preventDefault();
+    e.stopPropagation();
+    touchInput.joyPointerId = e.pointerId;
+    joystickZone.setPointerCapture?.(e.pointerId);
+    updateJoystickFromEvent(e);
+  });
+
+  joystickZone.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== touchInput.joyPointerId) return;
+    e.preventDefault();
+    updateJoystickFromEvent(e);
+  });
+
+  const endJoy = (e) => {
+    if (e.pointerId !== touchInput.joyPointerId) return;
+    resetJoystick();
+  };
+  joystickZone.addEventListener('pointerup', endJoy);
+  joystickZone.addEventListener('pointercancel', endJoy);
+}
+
+// Botões táteis (Pular/Subir, Descer, Voar, Clima)
+if (touchJumpBtn) {
+  touchJumpBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    touchInput.jump = true;
+  });
+  const endJump = () => {
+    touchInput.jump = false;
+  };
+  touchJumpBtn.addEventListener('pointerup', endJump);
+  touchJumpBtn.addEventListener('pointercancel', endJump);
+  touchJumpBtn.addEventListener('pointerleave', endJump);
+}
+
+if (touchDescendBtn) {
+  touchDescendBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    touchInput.descend = true;
+  });
+  const endDesc = () => {
+    touchInput.descend = false;
+  };
+  touchDescendBtn.addEventListener('pointerup', endDesc);
+  touchDescendBtn.addEventListener('pointercancel', endDesc);
+  touchDescendBtn.addEventListener('pointerleave', endDesc);
+}
+
+if (touchFlyBtn) {
+  touchFlyBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setFlyMode(!player.flyMode, true);
+  });
+}
+
+if (touchTimeBtn) {
+  touchTimeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    applyTimePreset(currentPresetIndex + 1, true);
+  });
+}
 
 document.querySelectorAll('.chip-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -737,45 +932,56 @@ document.addEventListener('pointerlockchange', () => {
   }
 });
 
-// Fallback de rotação por arraste do mouse quando Pointer Lock não estiver ativo
+// Rotação por arraste no canvas (desktop sem Pointer Lock + dedo direito no celular)
 canvas.addEventListener('pointerdown', (e) => {
   if (!isPlaying || isPointerLocked) return;
-  if (e.button !== 0) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e.pointerId === touchInput.joyPointerId) return;
   isDraggingLook = true;
+  lookPointerId = e.pointerId;
   lastPointerX = e.clientX;
   lastPointerY = e.clientY;
+  canvas.setPointerCapture?.(e.pointerId);
 });
 
-window.addEventListener('pointerup', () => {
-  isDraggingLook = false;
+canvas.addEventListener('pointermove', (e) => {
+  if (!isPlaying || isPointerLocked || !isDraggingLook) return;
+  if (e.pointerId !== lookPointerId) return;
+  const sens = BASE_MOUSE_SENS * mouseSensMultiplier * (e.pointerType === 'touch' ? 1.85 : 1.0);
+  const dx = THREE.MathUtils.clamp(e.clientX - lastPointerX, -45, 45);
+  const dy = THREE.MathUtils.clamp(e.clientY - lastPointerY, -45, 45);
+  lastPointerX = e.clientX;
+  lastPointerY = e.clientY;
+  player.targetYaw -= dx * sens;
+  player.targetPitch -= dy * sens;
+  player.targetPitch = THREE.MathUtils.clamp(player.targetPitch, -Math.PI * 0.42, Math.PI * 0.42);
 });
+
+const endLookPointer = (e) => {
+  if (e.pointerId !== lookPointerId) return;
+  isDraggingLook = false;
+  lookPointerId = null;
+};
+canvas.addEventListener('pointerup', endLookPointer);
+canvas.addEventListener('pointercancel', endLookPointer);
 
 window.addEventListener('blur', () => {
   isDraggingLook = false;
+  lookPointerId = null;
+  resetJoystick();
   keys.clear();
 });
 
 document.addEventListener('mousemove', (e) => {
-  if (!isPlaying) return;
+  if (!isPlaying || !isPointerLocked) return;
+
+  // Descarta picos espúrios de movimento que ocorrem no Windows/Chrome ao travar o ponteiro
+  if (performance.now() < pointerLockWarmupUntil) return;
+  if (Math.abs(e.movementX) > 150 || Math.abs(e.movementY) > 150) return;
 
   const sens = BASE_MOUSE_SENS * mouseSensMultiplier;
-  let dx = 0;
-  let dy = 0;
-
-  if (isPointerLocked) {
-    // Descarta picos espúrios de movimento que ocorrem no Windows/Chrome ao travar o ponteiro
-    if (performance.now() < pointerLockWarmupUntil) return;
-    if (Math.abs(e.movementX) > 150 || Math.abs(e.movementY) > 150) return;
-    dx = THREE.MathUtils.clamp(e.movementX, -45, 45);
-    dy = THREE.MathUtils.clamp(e.movementY, -45, 45);
-  } else if (isDraggingLook) {
-    dx = THREE.MathUtils.clamp(e.clientX - lastPointerX, -45, 45);
-    dy = THREE.MathUtils.clamp(e.clientY - lastPointerY, -45, 45);
-    lastPointerX = e.clientX;
-    lastPointerY = e.clientY;
-  } else {
-    return;
-  }
+  const dx = THREE.MathUtils.clamp(e.movementX, -45, 45);
+  const dy = THREE.MathUtils.clamp(e.movementY, -45, 45);
 
   player.targetYaw -= dx * sens;
   player.targetPitch -= dy * sens;
@@ -826,7 +1032,14 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  updateOrientationGuard();
 });
+
+window.addEventListener('orientationchange', () => {
+  setTimeout(updateOrientationGuard, 80);
+});
+
+updateOrientationGuard();
 
 // Atualização física e movimentação do jogador
 const forwardVec = new THREE.Vector3();
@@ -834,7 +1047,7 @@ const rightVec = new THREE.Vector3();
 const moveVec = new THREE.Vector3();
 
 function updatePlayer(dt) {
-  if (!modelLoaded) return;
+  if (!modelLoaded || isMobilePortraitBlocked()) return;
 
   const isForward = keys.has('KeyW') || keys.has('ArrowUp');
   const isBackward = keys.has('KeyS') || keys.has('ArrowDown');
@@ -842,9 +1055,9 @@ function updatePlayer(dt) {
   const isRight = keys.has('KeyD') || keys.has('ArrowRight');
   const isTurnLeft = keys.has('KeyQ');
   const isTurnRight = keys.has('KeyE');
-  const isSprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-  const isJump = keys.has('Space');
-  const isDescend = keys.has('ControlLeft') || keys.has('KeyC');
+  const isSprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || touchInput.sprint;
+  const isJump = keys.has('Space') || touchInput.jump;
+  const isDescend = keys.has('ControlLeft') || keys.has('KeyC') || touchInput.descend;
 
   // Giro suave opcional pelo teclado (Q / E)
   if (isPlaying) {
@@ -868,10 +1081,19 @@ function updatePlayer(dt) {
     if (isBackward) moveVec.sub(forwardVec);
     if (isRight) moveVec.add(rightVec);
     if (isLeft) moveVec.sub(rightVec);
+
+    // Soma entrada analógica do joystick virtual mobile
+    if (Math.abs(touchInput.joyY) > 0.01) {
+      moveVec.addScaledVector(forwardVec, touchInput.joyY);
+    }
+    if (Math.abs(touchInput.joyX) > 0.01) {
+      moveVec.addScaledVector(rightVec, touchInput.joyX);
+    }
   }
 
-  const hasHorizontalInput = moveVec.lengthSq() > 0;
-  if (hasHorizontalInput) {
+  const moveLenSq = moveVec.lengthSq();
+  const hasHorizontalInput = moveLenSq > 0.0001;
+  if (moveLenSq > 1.0) {
     moveVec.normalize();
   }
 

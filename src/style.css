@@ -30,6 +30,7 @@ body,
   display: block;
   width: 100%;
   height: 100%;
+  touch-action: none;
 }
 
 .hidden {
@@ -51,10 +52,12 @@ body,
 .panel {
   width: 100%;
   max-width: 560px;
+  max-height: 92dvh;
+  overflow-y: auto;
   background: var(--bg-dark);
   border: 1px solid var(--border);
   border-radius: 18px;
-  padding: 32px;
+  padding: 28px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
   text-align: center;
 }
@@ -336,4 +339,333 @@ kbd {
   font-size: 13px;
   font-weight: 600;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  white-space: nowrap;
+  max-width: 90vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-menu-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  color: #fff;
+  background: rgba(239, 68, 68, 0.35);
+  border-color: rgba(239, 68, 68, 0.6);
+  transition: background 0.15s ease;
+}
+
+.hud-menu-btn:hover,
+.hud-menu-btn:active {
+  background: rgba(239, 68, 68, 0.6);
+}
+
+/* Controles táteis para celular e tablet */
+.touch-controls {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 12;
+}
+
+.joystick-zone {
+  position: absolute;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: max(22px, env(safe-area-inset-bottom));
+  width: 136px;
+  height: 136px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.joystick-base {
+  position: relative;
+  width: 124px;
+  height: 124px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.48);
+  border: 2px solid rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.joystick-knob {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.92), rgba(249, 115, 22, 0.92));
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  transform: translate(0px, 0px);
+  will-change: transform;
+}
+
+.touch-actions {
+  position: absolute;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 10px;
+  align-items: end;
+  justify-items: end;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-btn {
+  min-width: 66px;
+  height: 50px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  background: rgba(15, 23, 42, 0.66);
+  backdrop-filter: blur(6px);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.touch-btn:active,
+.touch-btn.active {
+  background: rgba(239, 68, 68, 0.55);
+  border-color: rgba(252, 165, 165, 0.8);
+  transform: scale(0.96);
+}
+
+.touch-btn-primary {
+  min-width: 74px;
+  height: 58px;
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.85), rgba(249, 115, 22, 0.85));
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.mobile-controls-hint {
+  display: none;
+  flex-direction: column;
+  gap: 5px;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.mobile-controls-hint strong {
+  color: #f8fafc;
+}
+
+/* Responsividade para celulares (retrato e paisagem) e telas menores */
+@media (max-width: 930px), (max-height: 520px), (pointer: coarse) {
+  #hud-hints,
+  .controls-grid {
+    display: none;
+  }
+
+  .mobile-controls-hint {
+    display: flex;
+  }
+
+  .hud-top-left {
+    top: max(10px, env(safe-area-inset-top));
+    left: max(10px, env(safe-area-inset-left));
+    max-width: 58vw;
+    gap: 6px;
+  }
+
+  .hud-top-right {
+    top: max(10px, env(safe-area-inset-top));
+    right: max(10px, env(safe-area-inset-right));
+    gap: 6px;
+  }
+
+  .hud-pill {
+    padding: 5px 9px;
+    font-size: 11px;
+    border-radius: 8px;
+  }
+
+  #coords-indicator,
+  #time-indicator {
+    display: none;
+  }
+
+  .toast {
+    top: auto;
+    bottom: 175px;
+    font-size: 12px;
+    padding: 6px 14px;
+  }
+}
+
+.rotate-overlay {
+  z-index: 50;
+  background: rgba(5, 8, 15, 0.96);
+}
+
+.rotate-panel {
+  max-width: 380px;
+}
+
+.rotate-panel h2 {
+  font-size: 22px;
+  font-weight: 800;
+  margin-bottom: 10px;
+}
+
+.rotate-icon {
+  font-size: 54px;
+  margin-bottom: 14px;
+  display: inline-block;
+  animation: rotatePhoneHint 2.2s ease-in-out infinite;
+}
+
+@keyframes rotatePhoneHint {
+  0%, 20% {
+    transform: rotate(0deg);
+  }
+  50%, 80% {
+    transform: rotate(-90deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+/* Ajuste fino para celulares na horizontal (telas baixas em paisagem) */
+@media (max-height: 520px) and (orientation: landscape) {
+  .overlay {
+    padding: 10px 16px;
+  }
+
+  .panel {
+    padding: 16px 20px;
+    max-width: 620px;
+  }
+
+  .panel h1 {
+    font-size: 22px;
+    margin-bottom: 6px;
+  }
+
+  .badge {
+    margin-bottom: 8px;
+  }
+
+  .subtitle {
+    font-size: 12px;
+    margin-bottom: 12px;
+  }
+
+  .primary-btn {
+    padding: 10px 16px;
+    font-size: 14px;
+    margin-bottom: 12px;
+  }
+
+  .setting-row {
+    padding: 7px 12px;
+    margin-bottom: 10px;
+    font-size: 12px;
+  }
+
+  .controls-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .control-item {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+
+  .joystick-zone {
+    width: 118px;
+    height: 118px;
+    bottom: max(14px, env(safe-area-inset-bottom));
+  }
+
+  .joystick-base {
+    width: 108px;
+    height: 108px;
+  }
+
+  .joystick-knob {
+    width: 44px;
+    height: 44px;
+  }
+
+  .touch-actions {
+    bottom: max(14px, env(safe-area-inset-bottom));
+    gap: 8px;
+  }
+
+  .touch-btn {
+    min-width: 60px;
+    height: 44px;
+    font-size: 12px;
+  }
+
+  .touch-btn-primary {
+    min-width: 68px;
+    height: 50px;
+  }
+}
+
+@media (max-width: 560px) {
+  .overlay {
+    padding: 12px;
+  }
+
+  .panel {
+    padding: 20px 16px;
+    border-radius: 14px;
+  }
+
+  .panel h1 {
+    font-size: 24px;
+  }
+
+  .subtitle {
+    font-size: 13px;
+    margin-bottom: 16px;
+  }
+
+  .controls-grid {
+    grid-template-columns: 1fr;
+    gap: 7px;
+    margin-bottom: 14px;
+  }
+
+  .setting-row {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 9px 12px;
+  }
+
+  .joystick-zone {
+    width: 120px;
+    height: 120px;
+  }
+
+  .joystick-base {
+    width: 110px;
+    height: 110px;
+  }
+
+  .joystick-knob {
+    width: 46px;
+    height: 46px;
+  }
 }

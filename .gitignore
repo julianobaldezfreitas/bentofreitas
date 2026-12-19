@@ -1,6 +1,7 @@
 # Dependências e build
 node_modules/
 dist/
+*.zip
 
 # Mídia bruta de referência (vídeo e frames extraídos)
 video_estadio.mp4

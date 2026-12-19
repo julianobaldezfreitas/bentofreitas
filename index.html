@@ -2,13 +2,29 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
     <title>Estádio 3D — Caminhada Interativa</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <div id="app">
       <canvas id="game-canvas"></canvas>
+
+      <!-- Aviso obrigatório de rotação para horizontal no celular -->
+      <div id="rotate-screen" class="overlay rotate-overlay hidden">
+        <div class="panel rotate-panel">
+          <div class="rotate-icon" aria-hidden="true">📱</div>
+          <div class="badge">MODO PAISAGEM</div>
+          <h2>Gire o celular para a horizontal</h2>
+          <p class="subtitle">
+            Para uma melhor experiência ao explorar o Estádio Bento Freitas em 3D,
+            utilize o celular na posição <strong>horizontal (paisagem)</strong>.
+          </p>
+        </div>
+      </div>
 
       <!-- Tela de carregamento -->
       <div id="loading-screen" class="overlay">
@@ -36,9 +52,15 @@
           <button id="play-btn" class="primary-btn">Entrar no Estádio</button>
 
           <div class="setting-row">
-            <label for="sens-slider">Sensibilidade do Mouse</label>
+            <label for="sens-slider">Sensibilidade da Câmera</label>
             <input id="sens-slider" type="range" min="0.25" max="2.2" step="0.05" value="0.75" />
             <span id="sens-value" class="mono">0.75x</span>
+          </div>
+
+          <div class="mobile-controls-hint">
+            <span><strong>Joystick esquerdo:</strong> caminhar e correr</span>
+            <span><strong>Arraste na tela:</strong> olhar ao redor</span>
+            <span><strong>Botões à direita:</strong> pular, voar e mudar clima</span>
           </div>
 
           <div class="controls-grid">
@@ -76,6 +98,23 @@
         <div class="hud-top-right">
           <div class="hud-pill mono" id="coords-indicator">X: 0.0 | Y: 0.0 | Z: 0.0</div>
           <div class="hud-pill mono" id="fps-indicator">60 FPS</div>
+          <button class="hud-pill hud-menu-btn" id="hud-menu-btn" type="button">☰ Menu</button>
+        </div>
+
+        <!-- Controles táteis para celular / tablet -->
+        <div id="touch-controls" class="touch-controls hidden">
+          <div id="joystick-zone" class="joystick-zone" aria-label="Mover">
+            <div id="joystick-base" class="joystick-base">
+              <div id="joystick-knob" class="joystick-knob"></div>
+            </div>
+          </div>
+
+          <div class="touch-actions">
+            <button id="touch-fly-btn" class="touch-btn" type="button">Voar</button>
+            <button id="touch-time-btn" class="touch-btn" type="button">Clima</button>
+            <button id="touch-descend-btn" class="touch-btn hidden" type="button">Descer</button>
+            <button id="touch-jump-btn" class="touch-btn touch-btn-primary" type="button">Pular</button>
+          </div>
         </div>
 
         <div class="hud-bottom" id="hud-hints">
