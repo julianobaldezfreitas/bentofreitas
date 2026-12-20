@@ -33,6 +33,100 @@ body,
   touch-action: none;
 }
 
+/* Imersão visual na água (Canal do Pepino) */
+.water-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  opacity: 0;
+  overflow: hidden;
+  transition: opacity 0.28s ease;
+}
+
+.water-overlay.surface {
+  opacity: 1;
+}
+
+.water-overlay.surface .water-vignette {
+  background: linear-gradient(
+    to top,
+    rgba(10, 95, 110, 0.34) 0%,
+    rgba(14, 116, 134, 0.14) 18%,
+    rgba(14, 116, 134, 0) 42%
+  );
+}
+
+.water-overlay.surface .water-caustics,
+.water-overlay.surface .water-bubbles {
+  opacity: 0.22;
+}
+
+.water-overlay.submerged {
+  opacity: 1;
+  background: rgba(8, 72, 86, 0.42);
+  backdrop-filter: blur(1.6px) saturate(1.18) contrast(0.96);
+}
+
+.water-overlay.submerged .water-vignette {
+  background: radial-gradient(
+    circle at 50% 45%,
+    rgba(24, 154, 168, 0.08) 28%,
+    rgba(4, 46, 58, 0.62) 100%
+  );
+}
+
+.water-vignette,
+.water-caustics,
+.water-bubbles {
+  position: absolute;
+  inset: 0;
+}
+
+.water-caustics {
+  opacity: 0.55;
+  background:
+    radial-gradient(ellipse 42% 18% at 24% 20%, rgba(165, 243, 252, 0.28), transparent 70%),
+    radial-gradient(ellipse 36% 14% at 72% 28%, rgba(103, 232, 249, 0.24), transparent 70%),
+    radial-gradient(ellipse 48% 20% at 50% 68%, rgba(165, 243, 252, 0.16), transparent 72%);
+  animation: waterCausticsDrift 5.5s ease-in-out infinite alternate;
+}
+
+.water-bubbles {
+  opacity: 0.7;
+  background-image:
+    radial-gradient(circle, rgba(224, 247, 250, 0.65) 0 2px, transparent 3px),
+    radial-gradient(circle, rgba(224, 247, 250, 0.48) 0 3px, transparent 4px),
+    radial-gradient(circle, rgba(186, 230, 253, 0.5) 0 1.5px, transparent 2.5px);
+  background-size: 180px 220px, 260px 300px, 140px 170px;
+  background-position: 0 0, 60px 90px, 30px 40px;
+  animation: waterBubblesRise 4.2s linear infinite;
+}
+
+@keyframes waterCausticsDrift {
+  0% {
+    transform: translate3d(-2%, -1%, 0) scale(1.03);
+  }
+  100% {
+    transform: translate3d(2%, 2%, 0) scale(1.08);
+  }
+}
+
+@keyframes waterBubblesRise {
+  0% {
+    background-position: 0 220px, 60px 300px, 30px 170px;
+  }
+  100% {
+    background-position: 14px 0, 44px 0, 42px 0;
+  }
+}
+
+.hud-pill.mode-water {
+  background: rgba(8, 86, 104, 0.8);
+  border-color: rgba(56, 189, 248, 0.58);
+  color: #e0f2fe;
+}
+
 .hidden {
   display: none !important;
 }

@@ -12,7 +12,7 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=38';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=39';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Física do jogador (em metros)
@@ -27,8 +27,26 @@ const JUMP_SPEED = 8.2;
 const GRAVITY = 22.0;
 const PHYSICS_STEPS = 5;
 
+// Canal do Pepino — Água animada e física de nado/mergulho
+const WATER_SURFACE_Y = -0.62;
+const CANAL_BED_Y = -1.95;
+const CANAL_HALF_WIDTH = 3.78;
+const SWIM_EYE_HEIGHT = 0.85;
+const SWIM_SPEED = 4.6;
+const SWIM_SPRINT_SPEED = 7.2;
+const SWIM_VERTICAL_SPEED = 3.2;
+const CANAL_POINTS_XZ = [
+  [89.5, -195.0],
+  [93.2, -129.8],
+  [95.6, -104.1],
+  [107.7, 59.9],
+  [114.9, 181.3],
+  [118.5, 225.0],
+];
+
 // Elementos de UI
 const canvas = document.getElementById('game-canvas');
+const waterOverlay = document.getElementById('water-overlay');
 const loadingScreen = document.getElementById('loading-screen');
 const loadingStatus = document.getElementById('loading-status');
 const progressBar = document.getElementById('progress-bar');
@@ -134,6 +152,277 @@ const skyMaterial = new THREE.ShaderMaterial({
 const skyDome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 20), skyMaterial);
 scene.add(skyDome);
 
+// Utilitários geométricos do Canal do Pepino (coordenadas Three.js X/Z)
+function getCanalDistanceAndFlow(x, z) {
+  let bestDistSq = Infinity;
+  let flowX = 0;
+  let flowZ = 1;
+  for (let i = 0; i < CANAL_POINTS_XZ.length - 1; i++) {
+    const [ax, az] = CANAL_POINTS_XZ[i];
+    const [bx, bz] = CANAL_POINTS_XZ[i + 1];
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    const t = lenSq < 1e-6 ? 0 : Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / lenSq));
+    const cx = ax + abx * t;
+    const cz = az + abz * t;
+    const dx = x - cx;
+    const dz = z - cz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      const len = Math.sqrt(lenSq) || 1;
+      flowX = abx / len;
+      flowZ = abz / len;
+    }
+  }
+  return { dist: Math.sqrt(bestDistSq), dirX: flowX, dirZ: flowZ };
+}
+
+function isInsideCanalXZ(x, z, margin = 0) {
+  if (z < -195.0 || z > 225.0) return false;
+  return getCanalDistanceAndFlow(x, z).dist <= CANAL_HALF_WIDTH + margin;
+}
+
+// Shader procedural de água animada para o Canal do Pepino
+const waterUniforms = {
+  uTime: { value: 0 },
+  uSunDir: { value: new THREE.Vector3(0.62, 0.22, -0.75).normalize() },
+  uSunColor: { value: new THREE.Color(0xffd09b) },
+  uSkyColor: { value: new THREE.Color(0xe86b3a) },
+  uDeepColor: { value: new THREE.Color(0x093842) },
+  uShallowColor: { value: new THREE.Color(0x166d78) },
+  uFogColor: { value: new THREE.Color(0x5c3a3a) },
+  uFogDensity: { value: 0.0011 },
+  uPlayerPos: { value: new THREE.Vector3(0, 0, 0) },
+  uPlayerRipple: { value: 0 },
+};
+
+let canalWaterMesh = null;
+let underwaterBubbles = null;
+let bubbleBaseOffsets = null;
+
+function createCanalWaterSurface() {
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const widthSegs = 12;
+  const segStep = 1.25;
+
+  // Amostra pontos uniformemente ao longo da polilinha do canal
+  const spine = [];
+  let accumDist = 0;
+  for (let i = 0; i < CANAL_POINTS_XZ.length - 1; i++) {
+    const [ax, az] = CANAL_POINTS_XZ[i];
+    const [bx, bz] = CANAL_POINTS_XZ[i + 1];
+    const dx = bx - ax;
+    const dz = bz - az;
+    const segLen = Math.hypot(dx, dz);
+    const steps = Math.max(1, Math.round(segLen / segStep));
+    const nx = -dz / segLen;
+    const nz = dx / segLen;
+    for (let s = 0; s < steps; s++) {
+      if (i > 0 && s === 0) continue;
+      const t = s / steps;
+      spine.push({
+        x: ax + dx * t,
+        z: az + dz * t,
+        nx,
+        nz,
+        d: accumDist + segLen * t,
+      });
+    }
+    accumDist += segLen;
+    if (i === CANAL_POINTS_XZ.length - 2) {
+      spine.push({ x: bx, z: bz, nx, nz, d: accumDist });
+    }
+  }
+
+  for (let r = 0; r < spine.length; r++) {
+    const p = spine[r];
+    for (let c = 0; c <= widthSegs; c++) {
+      const u = c / widthSegs;
+      const offset = (u - 0.5) * 2.0 * CANAL_HALF_WIDTH;
+      positions.push(p.x + p.nx * offset, WATER_SURFACE_Y, p.z + p.nz * offset);
+      uvs.push(u, p.d);
+    }
+  }
+
+  const rowStride = widthSegs + 1;
+  for (let r = 0; r < spine.length - 1; r++) {
+    for (let c = 0; c < widthSegs; c++) {
+      const a = r * rowStride + c;
+      const b = a + 1;
+      const d = (r + 1) * rowStride + c;
+      const e = d + 1;
+      indices.push(a, b, d, b, e, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: waterUniforms,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      uniform float uTime;
+      uniform vec3 uPlayerPos;
+      uniform float uPlayerRipple;
+      varying vec3 vWorldPos;
+      varying vec2 vWaterUv;
+      varying float vWaveH;
+
+      void main() {
+        vWaterUv = uv;
+        vec3 pos = position;
+        float w1 = sin(uv.y * 0.65 - uTime * 2.1 + uv.x * 5.2) * 0.022;
+        float w2 = cos(uv.y * 1.35 - uTime * 3.0 - uv.x * 8.5) * 0.012;
+        float w3 = sin(uv.x * 14.0 + uTime * 1.7 + uv.y * 0.4) * 0.008;
+
+        vec4 worldPos = modelMatrix * vec4(pos, 1.0);
+        float distP = length(worldPos.xz - uPlayerPos.xz);
+        float ripple = sin(distP * 5.2 - uTime * 8.5) * exp(-distP * 0.42) * uPlayerRipple * 0.055;
+
+        float totalWave = w1 + w2 + w3 + ripple;
+        pos.y += totalWave;
+        vWaveH = totalWave;
+
+        worldPos = modelMatrix * vec4(pos, 1.0);
+        vWorldPos = worldPos.xyz;
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform vec3 uSkyColor;
+      uniform vec3 uDeepColor;
+      uniform vec3 uShallowColor;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      uniform vec3 uPlayerPos;
+      uniform float uPlayerRipple;
+
+      varying vec3 vWorldPos;
+      varying vec2 vWaterUv;
+      varying float vWaveH;
+
+      void main() {
+        vec2 p = vWorldPos.xz;
+        // Ondulações procedurais em camadas fluindo suavemente ao longo do canal
+        float nx =
+          cos(p.x * 2.3 + p.y * 0.9 - uTime * 2.2) * 0.065 +
+          sin(p.x * 4.8 - p.y * 2.1 + uTime * 3.1) * 0.042 +
+          cos(p.x * 8.5 + p.y * 4.3 - uTime * 4.2) * 0.022;
+        float nz =
+          sin(p.y * 1.8 - uTime * 2.4 + p.x * 1.2) * 0.065 +
+          cos(p.y * 3.9 - uTime * 3.4 - p.x * 2.4) * 0.042 +
+          sin(p.y * 7.6 - uTime * 4.6 + p.x * 3.5) * 0.022;
+
+        // Marolas concêntricas ao redor do jogador nadando
+        vec2 toPlayer = p - uPlayerPos.xz;
+        float distP = length(toPlayer);
+        float ring = 0.0;
+        if (uPlayerRipple > 0.01 && distP < 12.0) {
+          float waveGrad = cos(distP * 5.2 - uTime * 8.5) * exp(-distP * 0.42) * uPlayerRipple;
+          vec2 dirP = toPlayer / max(distP, 0.001);
+          nx += dirP.x * waveGrad * 0.24;
+          nz += dirP.y * waveGrad * 0.24;
+          ring = max(0.0, sin(distP * 5.2 - uTime * 8.5)) * exp(-distP * 0.5) * uPlayerRipple;
+        }
+
+        vec3 N = normalize(vec3(nx, 1.0, nz));
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 L = normalize(uSunDir);
+
+        float edgeDist = min(vWaterUv.x, 1.0 - vWaterUv.x);
+        float foamEdge = smoothstep(0.085, 0.0, edgeDist) * (0.42 + 0.22 * sin(vWaterUv.y * 2.4 - uTime * 2.5));
+        float foamWake = ring * 0.55;
+
+        if (!gl_FrontFacing) {
+          // Vista de baixo da água olhando para cima (superfície translúcida brilhante)
+          vec3 Ndown = -N;
+          float upDot = clamp(dot(Ndown, V), 0.0, 1.0);
+          float snell = smoothstep(0.22, 0.78, upDot);
+          vec3 underCol = mix(uDeepColor * 0.85, mix(uShallowColor * 1.25, uSkyColor * 1.05, 0.55), snell);
+          underCol += uSunColor * pow(max(dot(V, -L), 0.0), 16.0) * 0.45;
+          underCol += vec3(0.55, 0.88, 0.94) * foamWake * 0.4;
+          gl_FragColor = vec4(underCol, mix(0.88, 0.52, snell));
+          return;
+        }
+
+        float NdotV = max(dot(N, V), 0.0);
+        float fresnel = pow(1.0 - NdotV, 3.2);
+
+        vec3 baseWater = mix(uShallowColor, uDeepColor, smoothstep(0.02, 0.35, edgeDist));
+        baseWater += vec3(0.04, 0.09, 0.10) * (vWaveH * 10.0);
+
+        vec3 reflectSky = mix(uSkyColor, uSunColor, 0.22);
+        vec3 col = mix(baseWater, reflectSky, clamp(0.22 + fresnel * 0.68, 0.0, 0.92));
+
+        // Brilho especular do sol dançando nas marolas
+        vec3 H = normalize(L + V);
+        float spec = pow(max(dot(N, H), 0.0), 96.0);
+        float broadSpec = pow(max(dot(N, H), 0.0), 18.0) * 0.16;
+        col += uSunColor * (spec * 1.15 + broadSpec);
+
+        // Espuma sutil nas margens e nas ondas do nadador
+        col = mix(col, vec3(0.84, 0.95, 0.97), clamp(foamEdge + foamWake, 0.0, 0.72));
+
+        // Neblina exponencial sincronizada com a cena
+        float camDist = length(cameraPosition - vWorldPos);
+        float fogFactor = 1.0 - exp(-pow(camDist * uFogDensity, 2.0));
+        col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+
+        float alpha = clamp(0.76 + fresnel * 0.18 + foamEdge * 0.18 + foamWake * 0.14, 0.72, 0.96);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'Canal_Animated_Water';
+  mesh.renderOrder = 2;
+  return mesh;
+}
+
+function createUnderwaterBubbles() {
+  const count = 90;
+  const positions = new Float32Array(count * 3);
+  bubbleBaseOffsets = [];
+  for (let i = 0; i < count; i++) {
+    const ox = (Math.random() - 0.5) * 6.5;
+    const oy = Math.random() * 1.4;
+    const oz = (Math.random() - 0.5) * 6.5;
+    const speed = 0.28 + Math.random() * 0.45;
+    const phase = Math.random() * Math.PI * 2;
+    bubbleBaseOffsets.push({ ox, oy, oz, speed, phase });
+    positions[i * 3] = ox;
+    positions[i * 3 + 1] = CANAL_BED_Y + oy;
+    positions[i * 3 + 2] = oz;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({
+    color: 0xd8f8ff,
+    size: 0.075,
+    transparent: true,
+    opacity: 0.65,
+    depthWrite: false,
+  });
+  const pts = new THREE.Points(geo, mat);
+  pts.visible = false;
+  pts.frustumCulled = false;
+  return pts;
+}
+
 // Luzes principais
 const hemiLight = new THREE.HemisphereLight(0xffdcb8, 0x2d3a2e, 1.1);
 scene.add(hemiLight);
@@ -189,6 +478,8 @@ const TIME_PRESETS = [
     floodIntensity: 0,
     fogColor: 0x5c3a3a,
     fogDensity: 0.0011,
+    waterDeep: 0x0a343d,
+    waterShallow: 0x18616b,
     exposure: 1.08,
     envIntensity: 0.45,
   },
@@ -208,6 +499,8 @@ const TIME_PRESETS = [
     floodIntensity: 0,
     fogColor: 0xcbdcf5,
     fogDensity: 0.0007,
+    waterDeep: 0x0a4959,
+    waterShallow: 0x168a98,
     exposure: 1.02,
     envIntensity: 0.55,
   },
@@ -227,12 +520,25 @@ const TIME_PRESETS = [
     floodIntensity: 680,
     fogColor: 0x0d1526,
     fogDensity: 0.0014,
+    waterDeep: 0x04151c,
+    waterShallow: 0x0c3442,
     exposure: 1.15,
     envIntensity: 0.25,
   },
 ];
 
 let currentPresetIndex = 0;
+let isPlayerSubmerged = false;
+
+function applySceneFog(submerged) {
+  isPlayerSubmerged = Boolean(submerged);
+  const p = TIME_PRESETS[currentPresetIndex];
+  if (isPlayerSubmerged) {
+    scene.fog = new THREE.FogExp2(0x0b4a59, 0.09);
+  } else {
+    scene.fog = new THREE.FogExp2(p.fogColor, p.fogDensity);
+  }
+}
 
 function applyTimePreset(index, notify = false) {
   currentPresetIndex = (index + TIME_PRESETS.length) % TIME_PRESETS.length;
@@ -243,6 +549,14 @@ function applyTimePreset(index, notify = false) {
   skyUniforms.bottomColor.value.setHex(p.bottomColor);
   skyUniforms.sunDirection.value.copy(p.sunDir);
   skyUniforms.sunColor.value.setHex(p.sunColor);
+
+  waterUniforms.uSunDir.value.copy(p.sunDir);
+  waterUniforms.uSunColor.value.setHex(p.sunColor);
+  waterUniforms.uSkyColor.value.setHex(p.horizonColor);
+  waterUniforms.uDeepColor.value.setHex(p.waterDeep);
+  waterUniforms.uShallowColor.value.setHex(p.waterShallow);
+  waterUniforms.uFogColor.value.setHex(p.fogColor);
+  waterUniforms.uFogDensity.value = p.fogDensity;
 
   sunLight.color.setHex(p.sunLightColor);
   sunLight.intensity = p.sunIntensity;
@@ -258,7 +572,7 @@ function applyTimePreset(index, notify = false) {
     fl.intensity = p.floodIntensity;
   }
 
-  scene.fog = new THREE.FogExp2(p.fogColor, p.fogDensity);
+  applySceneFog(isPlayerSubmerged);
   renderer.toneMappingExposure = p.exposure;
   scene.environmentIntensity = p.envIntensity;
 
@@ -286,8 +600,14 @@ const player = {
   targetPitch: 0,
   onGround: false,
   flyMode: false,
+  inWater: false,
+  submerged: false,
+  eyeHeight: EYE_HEIGHT,
   bobTimer: 0,
   stepAccum: 0,
+  swimStrokeAccum: 0,
+  waterRipple: 0,
+  swimHintShown: false,
 };
 
 const BASE_MOUSE_SENS = 0.0012;
@@ -423,9 +743,175 @@ function playFootstep(sprinting) {
   }
 }
 
+function ensureAudioContext() {
+  if (!soundEnabled) return null;
+  try {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+    return audioCtx;
+  } catch {
+    return null;
+  }
+}
+
+// Som procedural de mergulho / splash ao entrar ou sair da água
+function playWaterSplash(intensity = 1.0) {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const duration = 0.42;
+    const bufferSize = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const t = i / bufferSize;
+      const env = Math.sin(Math.min(1, t * 7) * Math.PI * 0.5) * Math.pow(1 - t, 1.8);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(750, now);
+    filter.frequency.exponentialRampToValueAtTime(240, now + duration);
+    filter.Q.setValueAtTime(0.9, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.24 * intensity, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+  } catch {
+    // ignora erro de áudio
+  }
+}
+
+// Som procedural suave de braçada ao nadar
+function playSwimStroke(sprinting = false) {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const duration = sprinting ? 0.24 : 0.30;
+    const bufferSize = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const t = i / bufferSize;
+      const env = Math.sin(t * Math.PI) * Math.pow(1 - t * 0.35, 1.5);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(sprinting ? 480 : 340, now);
+    filter.frequency.exponentialRampToValueAtTime(160, now + duration);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(sprinting ? 0.14 : 0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+  } catch {
+    // ignora erro de áudio
+  }
+}
+
+// Som sutil de bolhas ao mergulhar abaixo da superfície
+function playWaterBubble() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const baseFreq = 260 + Math.random() * 140;
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 2.1, now + 0.14);
+
+    gain.gain.setValueAtTime(0.06, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  } catch {
+    // ignora erro de áudio
+  }
+}
+
 // Raycast vertical para encontrar altura exata do piso/arquibancada no modelo GLB
 const downRaycaster = new THREE.Raycaster();
 const downDir = new THREE.Vector3(0, -1, 0);
+
+// Raycast dedicado de piso para impedir que jogador/câmera atravessem ou fiquem abaixo do solo
+const groundRaycaster = new THREE.Raycaster();
+groundRaycaster.near = 0;
+groundRaycaster.far = 3.2;
+groundRaycaster.firstHitOnly = false;
+const groundRayOrigin = new THREE.Vector3();
+const groundHits = [];
+
+function getGroundFloorY(x, z, referenceY = 1.8, allowCanalBed = false) {
+  const inCanal = isInsideCanalXZ(x, z, -0.12);
+  const startY = inCanal && allowCanalBed ? Math.min(1.8, Math.max(WATER_SURFACE_Y + 0.65, referenceY + 0.6)) : 1.8;
+  groundRayOrigin.set(x, startY, z);
+  groundRaycaster.set(groundRayOrigin, downDir);
+  groundHits.length = 0;
+
+  for (let i = 0; i < colliderMeshes.length; i++) {
+    const mesh = colliderMeshes[i];
+    const box = mesh.userData.worldBox;
+    if (
+      box &&
+      (x < box.min.x ||
+        x > box.max.x ||
+        z < box.min.z ||
+        z > box.max.z ||
+        box.min.y > startY ||
+        box.max.y < CANAL_BED_Y - 0.2)
+    ) {
+      continue;
+    }
+    groundRaycaster.intersectObject(mesh, false, groundHits);
+  }
+
+  let bestY = -Infinity;
+  const minAllowed = inCanal && allowCanalBed ? CANAL_BED_Y - 0.1 : -0.45;
+  for (let i = 0; i < groundHits.length; i++) {
+    const y = groundHits[i].point.y;
+    // Ignora tetos/estruturas altas (> 1.2m); fora do canal ignora leito fundo (< -0.45m)
+    if (y <= 1.2 && y >= minAllowed && y > bestY) {
+      bestY = y;
+    }
+  }
+
+  if (inCanal && allowCanalBed) {
+    // Se houver ponte/passarela logo abaixo do jogador, mantém nela; senão permite entrar até o leito do canal
+    if (bestY >= WATER_SURFACE_Y - 0.05 && referenceY >= bestY - 0.25) {
+      return bestY;
+    }
+    return CANAL_BED_Y + 0.05;
+  }
+
+  return bestY > -Infinity ? bestY : 0;
+}
 
 function getSurfaceHeightAt(x, z, startY = stadiumBounds.max.y + 30) {
   downRaycaster.set(new THREE.Vector3(x, startY, z), downDir);
@@ -470,8 +956,59 @@ function lookAtPoint(target) {
   player.targetPitch = player.pitch;
 }
 
+function updateWaterImmersion(inWater, submerged) {
+  const prevSubmerged = player.submerged;
+  const prevInWater = player.inWater;
+  player.inWater = inWater;
+  player.submerged = submerged;
+
+  if (waterOverlay) {
+    waterOverlay.classList.toggle('submerged', submerged);
+    waterOverlay.classList.toggle('surface', inWater && !submerged);
+  }
+  if (underwaterBubbles) {
+    underwaterBubbles.visible = inWater;
+  }
+  if (prevSubmerged !== submerged) {
+    applySceneFog(submerged);
+    if (submerged) playWaterBubble();
+  }
+  if (prevInWater !== inWater || prevSubmerged !== submerged) {
+    updateModeUI();
+  }
+}
+
+function updateModeUI() {
+  const mobile = isTouchViewport();
+  if (player.flyMode) {
+    modeIndicator.textContent = mobile ? 'Modo: Voando' : 'Modo: Voando (F)';
+    modeIndicator.classList.remove('mode-water');
+  } else if (player.submerged) {
+    modeIndicator.textContent = 'Modo: Mergulhando';
+    modeIndicator.classList.add('mode-water');
+  } else if (player.inWater) {
+    modeIndicator.textContent = 'Modo: Nadando';
+    modeIndicator.classList.add('mode-water');
+  } else {
+    modeIndicator.textContent = 'Modo: Caminhando';
+    modeIndicator.classList.remove('mode-water');
+  }
+
+  if (touchFlyBtn) touchFlyBtn.classList.toggle('active', player.flyMode);
+  if (touchJumpBtn) {
+    touchJumpBtn.textContent = player.flyMode ? 'Subir' : player.inWater ? 'Subir / Sair' : 'Pular';
+  }
+  if (touchDescendBtn) {
+    const showDescend = player.flyMode || player.inWater;
+    touchDescendBtn.classList.toggle('hidden', !showDescend);
+    touchDescendBtn.textContent = player.inWater ? 'Mergulhar' : 'Descer';
+  }
+}
+
 function teleportTo(preset, notify = true) {
   if (!modelLoaded) return;
+  updateWaterImmersion(false, false);
+  player.eyeHeight = EYE_HEIGHT;
 
   if (preset === 'center') {
     const y = getPitchHeightAt(0, 0);
@@ -523,19 +1060,27 @@ function teleportTo(preset, notify = true) {
     setFlyMode(false, false);
     lookAtPoint(new THREE.Vector3(60, 4.5, -104));
     if (notify) showToast('Teleporte: Posto do Brasil / Esquina NE');
+  } else if (preset === 'canal') {
+    // Margem gramada do Canal do Pepino ao lado da passarela de madeira — 1 passo para entrar na água!
+    const cx = 98.2;
+    const cz = 8.0;
+    const y = getSurfaceHeightAt(cx, cz, 8);
+    player.position.set(cx, y + 0.15, cz);
+    player.velocity.set(0, 0, 0);
+    setFlyMode(false, false);
+    lookAtPoint(new THREE.Vector3(103.5, -0.5, -4.0));
+    if (notify) showToast('Teleporte: Canal do Pepino (pule na água para nadar!)');
   }
 }
 
 function setFlyMode(enabled, notify = true) {
   player.flyMode = enabled;
   player.velocity.set(0, 0, 0);
+  if (enabled && (player.inWater || player.submerged)) {
+    updateWaterImmersion(false, false);
+  }
   const mobile = isTouchViewport();
-  modeIndicator.textContent = enabled
-    ? (mobile ? 'Modo: Voando' : 'Modo: Voando (F)')
-    : 'Modo: Caminhando';
-  if (touchFlyBtn) touchFlyBtn.classList.toggle('active', enabled);
-  if (touchJumpBtn) touchJumpBtn.textContent = enabled ? 'Subir' : 'Pular';
-  if (touchDescendBtn) touchDescendBtn.classList.toggle('hidden', !enabled);
+  updateModeUI();
   if (notify) {
     showToast(
       enabled
@@ -592,6 +1137,12 @@ loader.load(
     stadiumBounds.getSize(stadiumSize);
     stadiumBounds.getCenter(stadiumCenter);
 
+    // Substitui a superfície plana de água do canal por água animada translúcida + bolhas subaquáticas
+    canalWaterMesh = createCanalWaterSurface();
+    scene.add(canalWaterMesh);
+    underwaterBubbles = createUnderwaterBubbles();
+    scene.add(underwaterBubbles);
+
     // Posiciona refletores noturnos nas 3 torres reais + fileira na cobertura do Pavilhão Social
     const corners = [
       [62, 36, -4],   // Torre NE (Leste-Norte)
@@ -603,12 +1154,16 @@ loader.load(
       light.position.set(...corners[i]);
     });
 
-    // Constrói árvore BVH para colisão em tempo real na malha exata do GLB (ignorando NoCollide_ como copas/redes)
+    // Constrói árvore BVH para colisão em tempo real na malha exata do GLB (ignorando NoCollide_ e água do canal)
     setLoadingUI('Construindo malha de colisão exata (BVH)...', 88);
     await new Promise((r) => setTimeout(r, 40));
 
     for (let i = 0; i < meshes.length; i++) {
       const mesh = meshes[i];
+      if (mesh.name === 'World_Mat_Canal_Water') {
+        mesh.visible = false;
+        continue;
+      }
       if (mesh.name && mesh.name.startsWith('NoCollide_')) {
         continue;
       }
@@ -1036,6 +1591,8 @@ window.addEventListener('keydown', (e) => {
     teleportTo('entrance', true);
   } else if (e.code === 'Digit6' && !e.repeat) {
     teleportTo('posto', true);
+  } else if (e.code === 'Digit7' && !e.repeat) {
+    teleportTo('canal', true);
   }
 });
 
@@ -1112,77 +1669,212 @@ function updatePlayer(dt) {
     moveVec.normalize();
   }
 
+  const elapsedSec = performance.now() * 0.001;
+  let cameraRoll = 0;
+
   if (player.flyMode) {
     const speed = isSprint ? FLY_SPRINT_SPEED : FLY_SPEED;
     const step = speed * dt;
     player.position.addScaledVector(moveVec, step);
     if (isPlaying && isJump) player.position.y += step;
     if (isPlaying && isDescend) player.position.y -= step;
+    if (player.position.y < 1.25) {
+      const minFlyY = Math.max(0, getGroundFloorY(player.position.x, player.position.z, player.position.y, false));
+      if (player.position.y < minFlyY) {
+        player.position.y = minFlyY;
+      }
+    }
     player.onGround = false;
+    updateWaterImmersion(false, false);
   } else {
-    const speed = isSprint ? SPRINT_SPEED : WALK_SPEED;
+    const canalInfo = getCanalDistanceAndFlow(player.position.x, player.position.z);
+    const inCanalXZ =
+      player.position.z >= -195.0 &&
+      player.position.z <= 225.0 &&
+      canalInfo.dist <= CANAL_HALF_WIDTH - 0.15;
 
-    // Pulo
-    if (isPlaying && isJump && player.onGround) {
-      player.velocity.y = JUMP_SPEED;
+    const wasInWater = player.inWater;
+    const nowInWater = wasInWater
+      ? inCanalXZ && player.position.y < WATER_SURFACE_Y - 0.04
+      : inCanalXZ && player.position.y < WATER_SURFACE_Y - 0.14;
+
+    if (nowInWater && !wasInWater) {
+      // Mergulho / entrada na água com amortecimento e splash
+      player.velocity.y = Math.max(-3.6, player.velocity.y * 0.35);
+      player.waterRipple = 1.0;
+      playWaterSplash(1.0);
+      if (!player.swimHintShown) {
+        player.swimHintShown = true;
+        showToast('Na água! WASD nadar • Espaço subir/sair • C/Ctrl mergulhar');
+      }
+    }
+
+    if (nowInWater) {
+      const swimSpeed = isSprint ? SWIM_SPRINT_SPEED : SWIM_SPEED;
+      const targetVx = moveVec.x * swimSpeed + canalInfo.dirX * 0.32;
+      const targetVz = moveVec.z * swimSpeed + canalInfo.dirZ * 0.32;
+      const horizLerp = 1 - Math.exp(-5.0 * dt);
+      player.velocity.x += (targetVx - player.velocity.x) * horizLerp;
+      player.velocity.z += (targetVz - player.velocity.z) * horizLerp;
+
+      const floatY = WATER_SURFACE_Y - 0.54;
+      let targetVy = THREE.MathUtils.clamp((floatY - player.position.y) * 2.5, -2.2, 2.2);
+      let jumpedOut = false;
+
+      if (isPlaying && isJump) {
+        if (player.position.y >= WATER_SURFACE_Y - 0.48) {
+          // Impulso forte na superfície para escalar/sair facilmente para a margem do canal
+          player.velocity.y = 8.4;
+          player.waterRipple = 1.0;
+          playWaterSplash(0.75);
+          jumpedOut = true;
+        } else {
+          targetVy = SWIM_VERTICAL_SPEED;
+        }
+      } else if (isPlaying && isDescend) {
+        targetVy = -SWIM_VERTICAL_SPEED;
+      }
+
+      if (!jumpedOut) {
+        const vertLerp = 1 - Math.exp(-5.5 * dt);
+        player.velocity.y += (targetVy - player.velocity.y) * vertLerp;
+      }
+
+      const subDt = dt / PHYSICS_STEPS;
+      for (let s = 0; s < PHYSICS_STEPS; s++) {
+        player.position.x += player.velocity.x * subDt;
+        player.position.z += player.velocity.z * subDt;
+        player.position.y += player.velocity.y * subDt;
+        resolveCollisions();
+      }
+
+      // Nunca deixa atravessar o fundo/leito do canal
+      const bedMinY = CANAL_BED_Y + 0.05;
+      if (player.position.y < bedMinY) {
+        player.position.y = bedMinY;
+        if (player.velocity.y < 0) player.velocity.y = 0;
+      }
+
       player.onGround = false;
-    }
 
-    // Substeps para colisão precisa com degraus, paredes e arquibancadas
-    const subDt = dt / PHYSICS_STEPS;
-    let groundedThisFrame = false;
+      // Ondulações, balanço de nado e som de braçadas
+      const swimMoveSpeed = Math.hypot(player.velocity.x, player.velocity.z);
+      const targetRipple = hasHorizontalInput ? (isSprint ? 0.95 : 0.72) : 0.32;
+      player.waterRipple = THREE.MathUtils.lerp(player.waterRipple, targetRipple, Math.min(1, dt * 4));
 
-    for (let s = 0; s < PHYSICS_STEPS; s++) {
-      // Gravidade
-      player.velocity.y -= GRAVITY * subDt;
-
-      // Movimento horizontal + vertical
-      player.position.x += moveVec.x * speed * subDt;
-      player.position.z += moveVec.z * speed * subDt;
-      player.position.y += player.velocity.y * subDt;
-
-      const hitGround = resolveCollisions();
-      if (hitGround && player.velocity.y <= 0) {
-        player.velocity.y = 0;
-        groundedThisFrame = true;
+      if (hasHorizontalInput) {
+        const strokeRate = isSprint ? 5.6 : 3.8;
+        player.bobTimer += dt * strokeRate;
+        player.swimStrokeAccum += dt * (isSprint ? 2.1 : 1.35);
+        if (player.swimStrokeAccum >= 1) {
+          player.swimStrokeAccum = 0;
+          playSwimStroke(isSprint);
+        }
+        cameraRoll = Math.sin(player.bobTimer) * (isSprint ? 0.032 : 0.02);
+      } else {
+        player.bobTimer += dt * 1.8;
+        player.swimStrokeAccum = 0.65;
+        cameraRoll = Math.sin(elapsedSec * 1.4) * 0.008;
       }
-    }
 
-    player.onGround = groundedThisFrame;
-
-    // Rede de segurança caso saia muito fora dos limites do estádio
-    if (player.position.y < stadiumBounds.min.y - 35) {
-      teleportTo('center', false);
-      showToast('Retornando ao centro do campo');
-    }
-
-    // Balanço suave da cabeça e som de passos ao caminhar
-    if (player.onGround && hasHorizontalInput) {
-      const strideRate = isSprint ? 13.5 : 8.5;
-      player.bobTimer += dt * strideRate;
-      player.stepAccum += dt * (isSprint ? 3.2 : 1.95);
-      if (player.stepAccum >= 1) {
-        player.stepAccum = 0;
-        playFootstep(isSprint);
-      }
+      const stillInWater = !jumpedOut && isInsideCanalXZ(player.position.x, player.position.z, -0.1) && player.position.y < WATER_SURFACE_Y - 0.04;
+      const nextEyeY = player.position.y + player.eyeHeight;
+      const isSubmerged = stillInWater && nextEyeY < WATER_SURFACE_Y + 0.03;
+      updateWaterImmersion(stillInWater, isSubmerged);
     } else {
-      player.bobTimer = THREE.MathUtils.lerp(player.bobTimer, 0, Math.min(1, dt * 8));
-      player.stepAccum = 0.7;
+      const speed = isSprint ? SPRINT_SPEED : WALK_SPEED;
+      player.velocity.x = 0;
+      player.velocity.z = 0;
+      player.waterRipple = Math.max(0, player.waterRipple - dt * 1.6);
+
+      // Pulo
+      if (isPlaying && isJump && player.onGround) {
+        player.velocity.y = JUMP_SPEED;
+        player.onGround = false;
+      }
+
+      // Substeps para colisão precisa com degraus, paredes e arquibancadas
+      const subDt = dt / PHYSICS_STEPS;
+      let groundedThisFrame = false;
+
+      for (let s = 0; s < PHYSICS_STEPS; s++) {
+        // Gravidade
+        player.velocity.y -= GRAVITY * subDt;
+
+        // Movimento horizontal + vertical
+        player.position.x += moveVec.x * speed * subDt;
+        player.position.z += moveVec.z * speed * subDt;
+        player.position.y += player.velocity.y * subDt;
+
+        const hitGround = resolveCollisions();
+        if (hitGround && player.velocity.y <= 0) {
+          player.velocity.y = 0;
+          groundedThisFrame = true;
+        }
+      }
+
+      // Garante que o jogador nunca atravesse ou fique abaixo do solo (permitindo entrar na água do canal)
+      if (player.position.y < 1.25) {
+        const minWalkY = getGroundFloorY(player.position.x, player.position.z, player.position.y, true);
+        if (player.position.y < minWalkY) {
+          player.position.y = minWalkY;
+          if (player.velocity.y < 0) player.velocity.y = 0;
+          groundedThisFrame = true;
+        }
+      }
+
+      player.onGround = groundedThisFrame;
+
+      // Rede de segurança caso saia muito fora dos limites do estádio
+      if (player.position.y < stadiumBounds.min.y - 35) {
+        teleportTo('center', false);
+        showToast('Retornando ao centro do campo');
+      }
+
+      // Balanço suave da cabeça e som de passos ao caminhar
+      if (player.onGround && hasHorizontalInput) {
+        const strideRate = isSprint ? 13.5 : 8.5;
+        player.bobTimer += dt * strideRate;
+        player.stepAccum += dt * (isSprint ? 3.2 : 1.95);
+        if (player.stepAccum >= 1) {
+          player.stepAccum = 0;
+          playFootstep(isSprint);
+        }
+      } else {
+        player.bobTimer = THREE.MathUtils.lerp(player.bobTimer, 0, Math.min(1, dt * 8));
+        player.stepAccum = 0.7;
+      }
+
+      updateWaterImmersion(false, false);
     }
   }
 
+  // Transição suave da altura dos olhos entre caminhada (1.65m) e nado (0.85m)
+  const targetEyeH = player.inWater ? SWIM_EYE_HEIGHT : EYE_HEIGHT;
+  player.eyeHeight += (targetEyeH - player.eyeHeight) * (1 - Math.exp(-7.5 * dt));
+
   // Atualiza câmera em primeira pessoa
-  const bobOffset =
-    !player.flyMode && player.onGround && hasHorizontalInput
-      ? Math.sin(player.bobTimer) * (isSprint ? 0.065 : 0.038)
-      : 0;
+  let bobOffset = 0;
+  if (player.inWater) {
+    bobOffset = Math.sin(player.bobTimer) * (hasHorizontalInput ? 0.055 : 0.032) + Math.sin(elapsedSec * 2.1) * 0.025;
+  } else if (!player.flyMode && player.onGround && hasHorizontalInput) {
+    bobOffset = Math.sin(player.bobTimer) * (isSprint ? 0.065 : 0.038);
+  }
 
   camera.position.set(
     player.position.x,
-    player.position.y + EYE_HEIGHT + bobOffset,
+    player.position.y + player.eyeHeight + bobOffset,
     player.position.z
   );
-  camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+  camera.rotation.set(player.pitch, player.yaw, cameraRoll, 'YXZ');
+
+  // Reconfirma estado submerso com a posição final da câmera
+  if (player.inWater) {
+    const finalSubmerged = camera.position.y < WATER_SURFACE_Y + 0.03;
+    if (finalSubmerged !== player.submerged) {
+      updateWaterImmersion(true, finalSubmerged);
+    }
+  }
 
   // Mantém o sky dome sempre centrado na câmera
   skyDome.position.copy(camera.position);
@@ -1212,6 +1904,26 @@ function animate() {
   requestAnimationFrame(animate);
 
   const dt = Math.min(clock.getDelta(), 0.05);
+  const nowSec = performance.now() * 0.001;
+
+  // Anima superfície da água do Canal do Pepino e bolhas subaquáticas
+  waterUniforms.uTime.value = nowSec;
+  waterUniforms.uPlayerPos.value.copy(player.position);
+  waterUniforms.uPlayerRipple.value = player.waterRipple;
+
+  if (underwaterBubbles && underwaterBubbles.visible && bubbleBaseOffsets) {
+    const attr = underwaterBubbles.geometry.getAttribute('position');
+    const spanY = WATER_SURFACE_Y - CANAL_BED_Y;
+    for (let i = 0; i < bubbleBaseOffsets.length; i++) {
+      const b = bubbleBaseOffsets[i];
+      const relY = ((b.oy + nowSec * b.speed) % spanY);
+      const bx = player.position.x + b.ox + Math.sin(nowSec * 1.8 + b.phase) * 0.14;
+      const by = CANAL_BED_Y + relY;
+      const bz = player.position.z + b.oz + Math.cos(nowSec * 1.5 + b.phase) * 0.14;
+      attr.setXYZ(i, bx, by, bz);
+    }
+    attr.needsUpdate = true;
+  }
 
   if (modelLoaded) {
     if (!isPlaying) {

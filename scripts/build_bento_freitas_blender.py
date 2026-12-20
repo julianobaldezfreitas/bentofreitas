@@ -831,10 +831,20 @@ def build_terrain_and_canal(mats, col):
 # Real Pelotas Streets, Paralelepípedo, Ciclovia, Curbs & Concrete Utility Poles
 # ---------------------------------------------------------------------------
 
-def add_utility_pole_line(name, pts, side_offset, mats, col, spacing=28.0, include_wires=True):
+def point_in_other_road(px, py, self_name, all_roads, margin=0.35):
+    """Returns True if world point (px, py) lies inside the asphalt corridor of another road."""
+    for r_name, r_pts, r_w in all_roads:
+        if r_name == self_name:
+            continue
+        if dist_point_to_polyline(px, py, r_pts) < (r_w * 0.5 + margin):
+            return True
+    return False
+
+
+def add_utility_pole_line(name, self_road_name, pts, side_offset, all_roads, mats, col, spacing=28.0, include_wires=True):
     """
-    Authentic Pelotas concrete utility poles: white-painted lower 2.5m base, weathered concrete shaft,
-    top crossarm (cruzeta), curved streetlamp arm, occasional pole-mounted transformer, and overhead wires!
+    Authentic Pelotas concrete utility poles: skips any intersection or canal opening so poles
+    NEVER stand inside a roadway or crossing!
     """
     pole_tops = []
     p_idx = 0
@@ -852,31 +862,29 @@ def add_utility_pole_line(name, pts, side_offset, mats, col, spacing=28.0, inclu
         while d < seg_len - 6.0:
             px = ax + ux * d + nx_v * side_offset
             py = ay + uy * d + ny_v * side_offset
-            # White-painted lower 2.5m + grey concrete upper shaft (exact Street View Pelotas signature!)
+            if point_in_other_road(px, py, self_road_name, all_roads, margin=2.2) or dist_point_to_polyline(px, py, CANAL_POLYLINE) < 6.0:
+                d += spacing
+                continue
             add_box(f"{name}_BaseW_{p_idx}", (px, py, 1.35), (0.24, 0.24, 2.5), mats["white"], rot_z=yaw, collection=col)
             add_box(f"{name}_Shaft_{p_idx}", (px, py, 5.75), (0.20, 0.20, 6.3), mats["concrete_weathered"], rot_z=yaw, collection=col)
-            # Top crossarm (cruzeta) perpendicular to road
             add_box(f"{name}_Crossarm_{p_idx}", (px, py, 8.65), (0.14, 1.85, 0.14), mats["concrete_weathered"], rot_z=yaw, collection=col)
-            # Streetlamp arm extending over roadway
             dir_s = -1.0 if side_offset > 0 else 1.0
             arm_x = px + nx_v * (dir_s * 1.05)
             arm_y = py + ny_v * (dir_s * 1.05)
             add_box(f"{name}_LampArm_{p_idx}", (arm_x, arm_y, 7.65), (2.1, 0.08, 0.08), mats["steel_dark"], rot_z=yaw + math.pi / 2.0, collection=col)
             add_box(f"{name}_LampBulb_{p_idx}", (arm_x + nx_v * (dir_s * 0.85), arm_y + ny_v * (dir_s * 0.85), 7.55), (0.55, 0.24, 0.12), mats["lamp"], rot_z=yaw + math.pi / 2.0, collection=col)
-            # Pole-mounted electrical transformer every 3rd pole (visible in Street View!)
             if p_idx % 3 == 1:
                 add_box(f"{name}_Transformer_{p_idx}", (px + nx_v * (dir_s * 0.42), py + ny_v * (dir_s * 0.42), 6.55), (0.65, 0.72, 0.95), mats["concrete"], rot_z=yaw, collection=col)
             pole_tops.append((px, py, 8.55))
             p_idx += 1
             d += spacing
 
-    # Thin overhead power lines (NoCollide_) connecting consecutive poles!
     if include_wires and len(pole_tops) >= 2:
         for k in range(len(pole_tops) - 1):
             x0, y0, z0 = pole_tops[k]
             x1, y1, z1 = pole_tops[k + 1]
             span = math.hypot(x1 - x0, y1 - y0)
-            if 5.0 < span < 45.0:
+            if 5.0 < span < 48.0:
                 wyaw = math.atan2(y1 - y0, x1 - x0)
                 mx, my = (x0 + x1) * 0.5, (y0 + y1) * 0.5
                 for wz in (8.60, 7.90):
@@ -884,10 +892,15 @@ def add_utility_pole_line(name, pts, side_offset, mats, col, spacing=28.0, inclu
 
 
 def add_road_polyline(
-    name, pts, width, mat_surface, mat_sidewalk, mat_line, col,
-    sidewalk_w=2.6, dashed=True, solid_center=False, is_bridge_check=True,
-    mat_curb_left=None, mat_curb_right=None, mat_rail=None, surface_uv=0.0,
+    name, pts, width, mat_surface, mat_sidewalk, mat_line, col, all_roads,
+    sidewalk_w=2.6, dashed=True, solid_center=False, is_canal_crossing=False,
+    mat_curb_left=None, mat_curb_right=None, surface_uv=0.0, z_top_override=0.02,
 ):
+    """
+    Intersection-clean road builder:
+    - Continuous smooth asphalt through every junction (NO guardrails inside streets!)
+    - Sidewalks, curbs & centerlines automatically CLIPPED out of every crossing roadway!
+    """
     hw = width * 0.5
     for i in range(len(pts) - 1):
         ax, ay = pts[i]
@@ -909,44 +922,97 @@ def add_road_polyline(
         p3 = (b_ex - nx_v * hw, b_ey - ny_v * hw)
 
         mid_x, mid_y = (ax + bx) * 0.5, (ay + by) * 0.5
-        is_bridge = is_bridge_check and dist_point_to_polyline(mid_x, mid_y, CANAL_POLYLINE) < 16.0
-        z_bot = -0.55 if is_bridge else -0.22
-        z_top = 0.04 if is_bridge else 0.01
+        crosses_canal = is_canal_crossing and dist_point_to_polyline(mid_x, mid_y, CANAL_POLYLINE) < 16.0
+        z_bot = -0.55 if crosses_canal else -0.22
+        z_top = z_top_override
 
         add_quad_prism(f"{name}_Surf_{i}", p0, p1, p2, p3, z_bot, z_top, mat_surface, collection=col, uv_scale=surface_uv)
 
-        if is_bridge:
-            for side in (-1.0, 1.0):
-                r_off = side * (hw + sidewalk_w - 0.15)
-                add_sloped_railing(f"{name}_BridgeRail_{i}_{side:+.0f}", (ax + nx_v * r_off, ay + ny_v * r_off, z_top + 0.14), (bx + nx_v * r_off, by + ny_v * r_off, z_top + 0.14), mat_rail or mat_sidewalk, height=1.05, post_spacing=2.2, collection=col)
-
+        # Intersection-clipped sidewalks & curbs: test 1.5m slices and merge uninterrupted runs!
         if sidewalk_w > 0.1:
+            n_slices = max(1, int(math.ceil(seg_len / 1.5)))
+            step_l = seg_len / n_slices
             for side, curb_mat in ((1.0, mat_curb_left), (-1.0, mat_curb_right)):
                 r_in = side * hw
                 r_out = side * (hw + sidewalk_w)
-                add_quad_prism(f"{name}_Sidewalk_{i}_{side:+.0f}", (ax + nx_v * r_in, ay + ny_v * r_in), (ax + nx_v * r_out, ay + ny_v * r_out), (bx + nx_v * r_out, by + ny_v * r_out), (bx + nx_v * r_in, by + ny_v * r_in), z_bot, z_top + 0.14, mat_sidewalk, collection=col)
-                # Painted curb strip (yellow along stadium frontage, white along opposite sidewalks!)
-                if curb_mat is not None:
-                    c_out = side * (hw + 0.18)
-                    add_quad_prism(f"{name}_Curb_{i}_{side:+.0f}", (ax + nx_v * r_in, ay + ny_v * r_in), (ax + nx_v * c_out, ay + ny_v * c_out), (bx + nx_v * c_out, by + ny_v * c_out), (bx + nx_v * r_in, by + ny_v * r_in), z_top, z_top + 0.155, curb_mat, collection=col)
+                r_mid = side * (hw + sidewalk_w * 0.5)
+                runs = []
+                cur_start = None
+                for k in range(n_slices):
+                    d0, d1 = k * step_l, (k + 1) * step_l
+                    dm = (d0 + d1) * 0.5
+                    # Check inner, middle & outer edge of sidewalk slice against ALL other roads
+                    blocked = False
+                    for r_test in (r_in + side * 0.25, r_mid, r_out - side * 0.25):
+                        tx = ax + ux * dm + nx_v * r_test
+                        ty = ay + uy * dm + ny_v * r_test
+                        if point_in_other_road(tx, ty, name, all_roads, margin=0.35):
+                            blocked = True
+                            break
+                    if not blocked:
+                        if cur_start is None:
+                            cur_start = d0
+                    else:
+                        if cur_start is not None:
+                            runs.append((cur_start, d0))
+                            cur_start = None
+                if cur_start is not None:
+                    runs.append((cur_start, seg_len))
 
+                for r_idx, (da, db) in enumerate(runs):
+                    if db - da < 0.8:
+                        continue
+                    xa, ya = ax + ux * da, ay + uy * da
+                    xb, yb = ax + ux * db, ay + uy * db
+                    add_quad_prism(
+                        f"{name}_SW_{i}_{side:+.0f}_{r_idx}",
+                        (xa + nx_v * r_in, ya + ny_v * r_in),
+                        (xa + nx_v * r_out, ya + ny_v * r_out),
+                        (xb + nx_v * r_out, yb + ny_v * r_out),
+                        (xb + nx_v * r_in, yb + ny_v * r_in),
+                        z_bot, z_top + 0.13, mat_sidewalk, collection=col,
+                    )
+                    if curb_mat is not None:
+                        c_out = side * (hw + 0.18)
+                        add_quad_prism(
+                            f"{name}_Curb_{i}_{side:+.0f}_{r_idx}",
+                            (xa + nx_v * r_in, ya + ny_v * r_in),
+                            (xa + nx_v * c_out, ya + ny_v * c_out),
+                            (xb + nx_v * c_out, yb + ny_v * c_out),
+                            (xb + nx_v * r_in, yb + ny_v * r_in),
+                            z_top, z_top + 0.145, curb_mat, collection=col,
+                        )
+
+        # Centerlines clipped cleanly outside every crossing intersection!
         if mat_line is not None and seg_len > 6.0:
             if solid_center:
-                add_box(f"{name}_SolidLine_{i}", (mid_x, mid_y, z_top + 0.015), (seg_len - 2.0, 0.15, 0.02), mat_line, rot_z=yaw, collection=col)
+                n_s = max(1, int(math.ceil(seg_len / 2.0)))
+                sl = seg_len / n_s
+                r_start = None
+                line_runs = []
+                for k in range(n_s):
+                    dm = (k + 0.5) * sl
+                    mx, my = ax + ux * dm, ay + uy * dm
+                    if not point_in_other_road(mx, my, name, all_roads, margin=1.2):
+                        if r_start is None:
+                            r_start = k * sl
+                    else:
+                        if r_start is not None:
+                            line_runs.append((r_start, k * sl))
+                            r_start = None
+                if r_start is not None:
+                    line_runs.append((r_start, seg_len))
+                for r_idx, (da, db) in enumerate(line_runs):
+                    if db - da > 2.0:
+                        dm = (da + db) * 0.5
+                        add_box(f"{name}_SolidLine_{i}_{r_idx}", (ax + ux * dm, ay + uy * dm, z_top + 0.015), (db - da, 0.15, 0.02), mat_line, rot_z=yaw, collection=col)
             elif dashed:
                 d = 3.5
                 while d < seg_len - 3.5:
-                    add_box(f"{name}_Dash_{i}_{int(d)}", (ax + ux * d, ay + uy * d, z_top + 0.015), (3.0, 0.15, 0.02), mat_line, rot_z=yaw, collection=col)
+                    mx, my = ax + ux * d, ay + uy * d
+                    if not point_in_other_road(mx, my, name, all_roads, margin=1.5):
+                        add_box(f"{name}_Dash_{i}_{int(d)}", (mx, my, z_top + 0.015), (3.0, 0.15, 0.02), mat_line, rot_z=yaw, collection=col)
                     d += 7.5
-
-
-def add_crosswalk(name, cx, cy, yaw, road_width, mat_white, col):
-    n_stripes = max(4, int(road_width / 0.95))
-    spacing = (road_width - 1.2) / max(1, n_stripes - 1)
-    nx_v, ny_v = -math.sin(yaw), math.cos(yaw)
-    for i in range(n_stripes):
-        off = -(road_width - 1.2) * 0.5 + i * spacing
-        add_box(f"{name}_Zebra_{i}", (cx + nx_v * off, cy + ny_v * off, 0.03), (2.8, 0.45, 0.025), mat_white, rot_z=yaw, collection=col)
 
 
 def add_bus_stop(name, x, y, yaw, mats, col):
@@ -964,63 +1030,75 @@ def add_bus_stop(name, x, y, yaw, mats, col):
 
 
 def build_bordering_streets(mats, col):
-    """Exact OSM bordering streets with Street View road surfaces, curbs, ciclovia & Pelotas utility poles."""
-    # 1. WEST: Rua Doutor João Pessoa (Asphalt, yellow centerline, YELLOW curb on stadium side, WHITE curb west side!)
-    # Road width 9.6m -> east curb at u = -61.2; continuous wide sidewalk/plaza runs back to u = -55.0 under/beside stadium!
+    """
+    Exact OSM bordering streets with intersection-clipped sidewalks, ZERO guardrails inside streets,
+    NO crosswalk stripes, clean bridge crossings over Canal do Pepino & clean utility pole spacing.
+    """
     joao_pessoa = [(-124.0, -148.0), (-112.8, -117.4), (-86.9, -45.4), (-47.0, 63.1), (-18.4, 144.0), (-13.7, 157.7), (-3.0, 185.0)]
-    add_road_polyline("Road_JoaoPessoa", joao_pessoa, 9.6, mats["asphalt"], mats["sidewalk"], mats["yellow_road"], col, sidewalk_w=2.8, solid_center=True, mat_curb_left=mats["white_road"], mat_curb_right=mats["yellow_road"])
-    # Pelotas concrete utility poles along WEST curb of R. Dr. João Pessoa (exact match to final_step_184.png!)
-    add_utility_pole_line("Poles_JoaoPessoa", joao_pessoa, +5.25, mats, col, spacing=26.0)
+    general_neto = [(-110.0, 193.0), (-87.5, 184.9), (-13.7, 157.7), (80.3, 125.5), (100.9, 120.1), (113.9, 116.5)]
+    xavier_ferreira = [(75.8, 200.0), (80.3, 125.5), (81.3, 108.4), (92.7, -95.9), (98.1, -187.4), (100.2, -210.0)]
+    av_jk = [(111.0, 195.0), (113.2, 127.1), (113.9, 116.5), (115.5, 59.4), (121.1, -34.8), (125.9, -111.9), (131.0, -192.3), (133.0, -210.0)]
+    barao_butui = [(-165.0, -99.5), (-112.8, -117.4), (-28.9, -145.6), (61.3, -175.0), (98.1, -187.4), (131.0, -192.3), (165.0, -195.0)]
 
-    # Black wheeled street dumpster (contêiner de lixo) on recessed northern sidewalk just past Pavilhão Social (Street View!)
+    stub_sete = [(-120.0, 89.0), (-47.0, 63.1)]
+    stub_princesa_w = [(-150.0, -22.8), (-86.9, -45.4)]
+    stub_princesa_se = [(46.0, -82.8), (92.7, -95.9)]
+    stub_jose = [(-48.0, -205.0), (-28.9, -145.6)]
+    stub_olavo = [(113.9, 116.5), (175.0, 121.0)]
+    stub_baldomero = [(115.5, 59.4), (129.4, 68.0), (175.0, 33.0)]
+    stub_ernestina = [(121.1, -34.8), (158.6, -29.9), (175.0, -18.0)]
+
+    # Master list of ALL road corridors used to cleanly clip sidewalks, curbs, centerlines & poles at EVERY intersection!
+    all_roads = [
+        ("Road_JoaoPessoa", joao_pessoa, 9.6),
+        ("Road_GeneralNeto", general_neto, 10.0),
+        ("Road_XavierFerreira", xavier_ferreira, 9.2),
+        ("Road_AvJK", av_jk, 10.0),
+        ("Road_BaraoButui", barao_butui, 9.2),
+        ("Stub_SeteSetembro", stub_sete, 8.2),
+        ("Stub_PrincesaIsabel_W", stub_princesa_w, 8.4),
+        ("Stub_PrincesaIsabel_SE", stub_princesa_se, 7.2),
+        ("Stub_JosePatrocinio", stub_jose, 8.2),
+        ("Stub_OlavoAfonso", stub_olavo, 9.0),
+        ("Stub_BaldomeroTrapaga", stub_baldomero, 8.0),
+        ("Stub_ErnestinaMursa", stub_ernestina, 7.8),
+    ]
+
+    # 1. WEST: Rua Doutor João Pessoa
+    add_road_polyline("Road_JoaoPessoa", joao_pessoa, 9.6, mats["asphalt"], mats["sidewalk"], mats["yellow_road"], col, all_roads, sidewalk_w=2.8, solid_center=True, mat_curb_left=mats["white_road"], mat_curb_right=mats["yellow_road"], z_top_override=0.025)
+    add_utility_pole_line("Poles_JoaoPessoa", "Road_JoaoPessoa", joao_pessoa, +5.25, all_roads, mats, col, spacing=26.0)
+
     dx_w, dy_w = local_to_world(-59.8, -8.5)
     add_box("Dumpster_JoaoPessoa", (dx_w, dy_w, 0.72), (1.35, 1.05, 1.15), mats["black"], rot_z=-PITCH_AZIMUTH_RAD, collection=col)
 
-    # 2. NORTH: Rua General Neto (Asphalt, white curbs, red-brick sidewalk trim near Studio Xavante!)
-    general_neto = [(-110.0, 193.0), (-87.5, 184.9), (-13.7, 157.7), (80.3, 125.5), (100.9, 120.1), (113.9, 116.5)]
-    add_road_polyline("Road_GeneralNeto", general_neto, 10.0, mats["asphalt"], mats["sidewalk"], mats["white_road"], col, sidewalk_w=2.6, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], mat_rail=mats["metal_roof"])
-    add_utility_pole_line("Poles_GeneralNeto", general_neto, +5.4, mats, col, spacing=28.0)
+    # 2. NORTH: Rua General Neto (bridges over Canal do Pepino cleanly, NO guardrails inside streets!)
+    add_road_polyline("Road_GeneralNeto", general_neto, 10.0, mats["asphalt"], mats["sidewalk"], mats["white_road"], col, all_roads, sidewalk_w=2.6, is_canal_crossing=True, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], z_top_override=0.022)
+    add_utility_pole_line("Poles_GeneralNeto", "Road_GeneralNeto", general_neto, +5.4, all_roads, mats, col, spacing=28.0)
 
-    # 3. EAST (West of Canal): Rua Xavier Ferreira + TERRACOTTA RED 2-LANE CICLOVIA along west border!
-    xavier_ferreira = [(75.8, 200.0), (80.3, 125.5), (81.3, 108.4), (92.7, -95.9), (98.1, -187.4), (100.2, -210.0)]
-    add_road_polyline("Road_XavierFerreira", xavier_ferreira, 9.2, mats["asphalt"], mats["sidewalk"], mats["white_road"], col, sidewalk_w=2.0, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"])
-    # 2-lane terracotta/red concrete Ciclovia running parallel immediately west of Rua Xavier Ferreira (verified in Street View!)
+    # 3. EAST (West of Canal): Rua Xavier Ferreira + TERRACOTTA RED 2-LANE CICLOVIA
+    add_road_polyline("Road_XavierFerreira", xavier_ferreira, 9.2, mats["asphalt"], mats["sidewalk"], mats["white_road"], col, all_roads, sidewalk_w=2.0, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], z_top_override=0.024)
     ciclovia_pts = [(p[0] - 6.8, p[1]) for p in xavier_ferreira[2:5]]
-    add_road_polyline("Ciclovia_East", ciclovia_pts, 2.4, mats["ciclovia_red"], mats["ground_grass"], mats["white_road"], col, sidewalk_w=1.4, dashed=True, is_bridge_check=False)
+    add_road_polyline("Ciclovia_East", ciclovia_pts, 2.4, mats["ciclovia_red"], mats["ground_grass"], mats["white_road"], col, all_roads, sidewalk_w=1.4, dashed=True, z_top_override=0.018)
 
     # 4. EAST (East of Canal): Avenida Juscelino Kubitschek de Oliveira
-    av_jk = [(111.0, 195.0), (113.2, 127.1), (113.9, 116.5), (115.5, 59.4), (121.1, -34.8), (125.9, -111.9), (131.0, -192.3), (133.0, -210.0)]
-    add_road_polyline("Road_AvJK", av_jk, 10.0, mats["asphalt"], mats["sidewalk"], mats["white_road"], col, sidewalk_w=2.4, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"])
-    add_utility_pole_line("Poles_AvJK", av_jk, -5.5, mats, col, spacing=30.0)
+    add_road_polyline("Road_AvJK", av_jk, 10.0, mats["asphalt"], mats["sidewalk"], mats["white_road"], col, all_roads, sidewalk_w=2.4, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], z_top_override=0.024)
+    add_utility_pole_line("Poles_AvJK", "Road_AvJK", av_jk, -5.5, all_roads, mats, col, spacing=30.0)
 
-    # 5. SOUTH: Rua Barão de Butuí (Smooth asphalt, yellow+white markings, white curbs, concrete utility poles!)
-    barao_butui = [(-165.0, -99.5), (-112.8, -117.4), (-28.9, -145.6), (61.3, -175.0), (98.1, -187.4), (131.0, -192.3), (165.0, -195.0)]
-    add_road_polyline("Road_BaraoButui", barao_butui, 9.2, mats["asphalt"], mats["sidewalk"], mats["yellow_road"], col, sidewalk_w=2.5, solid_center=True, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], mat_rail=mats["metal_roof"])
-    add_utility_pole_line("Poles_BaraoButui", barao_butui, -5.0, mats, col, spacing=28.0)
+    # 5. SOUTH: Rua Barão de Butuí
+    add_road_polyline("Road_BaraoButui", barao_butui, 9.2, mats["asphalt"], mats["sidewalk"], mats["yellow_road"], col, all_roads, sidewalk_w=2.5, solid_center=True, is_canal_crossing=True, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], z_top_override=0.022)
+    add_utility_pole_line("Poles_BaraoButui", "Road_BaraoButui", barao_butui, -5.0, all_roads, mats, col, spacing=28.0)
 
-    # 6. Immediate Cross-Street Stubs — NOTE: Rua Princesa Isabel is COBBLESTONE (paralelepípedo)!
-    add_road_polyline("Stub_SeteSetembro", [(-120.0, 89.0), (-47.0, 63.1)], 8.2, mats["cobblestone"], mats["sidewalk"], None, col, sidewalk_w=2.3, dashed=False, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], surface_uv=0.45)
-    add_road_polyline("Stub_PrincesaIsabel_W", [(-150.0, -22.8), (-86.9, -45.4)], 8.4, mats["cobblestone"], mats["sidewalk"], None, col, sidewalk_w=2.3, dashed=False, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], surface_uv=0.45)
-    add_road_polyline("Stub_PrincesaIsabel_SE", [(46.0, -82.8), (92.7, -95.9)], 7.2, mats["cobblestone"], mats["sidewalk"], None, col, sidewalk_w=1.8, dashed=False, surface_uv=0.45)
-    add_road_polyline("Stub_JosePatrocinio", [(-48.0, -205.0), (-28.9, -145.6)], 8.2, mats["asphalt"], mats["sidewalk"], None, col, sidewalk_w=2.2, dashed=False)
-    add_road_polyline("Stub_OlavoAfonso", [(113.9, 116.5), (175.0, 121.0)], 9.0, mats["asphalt"], mats["sidewalk"], mats["white_road"], col, sidewalk_w=2.3, dashed=False)
-    add_road_polyline("Stub_BaldomeroTrapaga", [(115.5, 59.4), (129.4, 68.0), (175.0, 33.0)], 8.0, mats["asphalt"], mats["sidewalk"], None, col, sidewalk_w=2.0, dashed=False)
-    add_road_polyline("Stub_ErnestinaMursa", [(121.1, -34.8), (158.6, -29.9), (175.0, -18.0)], 7.8, mats["asphalt"], mats["sidewalk"], None, col, sidewalk_w=2.0, dashed=False)
+    # 6. Immediate Cross-Street Stubs (clipped cleanly at junctions!)
+    add_road_polyline("Stub_SeteSetembro", stub_sete, 8.2, mats["cobblestone"], mats["sidewalk"], None, col, all_roads, sidewalk_w=2.3, dashed=False, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], surface_uv=0.45, z_top_override=0.018)
+    add_road_polyline("Stub_PrincesaIsabel_W", stub_princesa_w, 8.4, mats["cobblestone"], mats["sidewalk"], None, col, all_roads, sidewalk_w=2.3, dashed=False, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], surface_uv=0.45, z_top_override=0.018)
+    add_road_polyline("Stub_PrincesaIsabel_SE", stub_princesa_se, 7.2, mats["cobblestone"], mats["sidewalk"], None, col, all_roads, sidewalk_w=1.8, dashed=False, surface_uv=0.45, z_top_override=0.018)
+    add_road_polyline("Stub_JosePatrocinio", stub_jose, 8.2, mats["asphalt"], mats["sidewalk"], None, col, all_roads, sidewalk_w=2.2, dashed=False, z_top_override=0.018)
+    add_road_polyline("Stub_OlavoAfonso", stub_olavo, 9.0, mats["asphalt"], mats["sidewalk"], mats["white_road"], col, all_roads, sidewalk_w=2.3, dashed=False, z_top_override=0.018)
+    add_road_polyline("Stub_BaldomeroTrapaga", stub_baldomero, 8.0, mats["asphalt"], mats["sidewalk"], None, col, all_roads, sidewalk_w=2.0, dashed=False, z_top_override=0.018)
+    add_road_polyline("Stub_ErnestinaMursa", stub_ernestina, 7.8, mats["asphalt"], mats["sidewalk"], None, col, all_roads, sidewalk_w=2.0, dashed=False, z_top_override=0.018)
 
-    # Zebra crosswalks
-    jp_yaw = math.atan2(157.7 - (-117.4), -13.7 - (-112.8))
-    gn_yaw = math.atan2(125.5 - 157.7, 80.3 - (-13.7))
+    # Bus stops cleanly on sidewalks (clear of intersections!)
     xf_yaw = math.atan2(-187.4 - 125.5, 98.1 - 80.3)
-
-    add_crosswalk("CW_JP_Princesa", -84.2, -37.8, jp_yaw, 8.8, mats["white_road"], col)
-    add_crosswalk("CW_JP_Butui", -109.5, -108.5, jp_yaw, 8.8, mats["white_road"], col)
-    add_crosswalk("CW_JP_Sete", -44.2, 70.6, jp_yaw, 8.8, mats["white_road"], col)
-    add_crosswalk("CW_JP_GenNeto", -16.8, 149.2, jp_yaw, 8.8, mats["white_road"], col)
-    add_crosswalk("CW_GenNeto_XF", 71.5, 128.5, gn_yaw, 9.2, mats["white_road"], col)
-    add_crosswalk("CW_Butui_XF", 89.5, -184.5, gn_yaw, 8.6, mats["white_road"], col)
-    add_crosswalk("CW_XF_NE", 80.8, 114.5, xf_yaw, 8.8, mats["white_road"], col)
-
-    # Glass-and-metal bus stops
     add_bus_stop("BusStop_NE_West", 75.5, 98.0, xf_yaw + math.pi, mats, col)
     add_bus_stop("BusStop_NE_East", 121.0, 96.0, xf_yaw, mats, col)
     add_bus_stop("BusStop_SE", 92.2, -165.0, xf_yaw + math.pi, mats, col)
@@ -1174,8 +1252,8 @@ def build_modern_north_complex(mats, col):
     add_box("Complex_Podium", (0.0, 0.0, podium_top * 0.5), (62.8, podium_d, podium_top), mats["concrete_weathered"], parent=parent, collection=col)
     # Dark charcoal recessed ground floor along R. Dr. João Pessoa (-u = -31.4)
     add_box("Complex_WestDarkGround", (-31.35, 0.0, 2.2), (0.35, podium_d - 2.0, 4.4), mats["apt_dark"], parent=parent, collection=col)
-    # Normal wide recessed sidewalk slab along R. Dr. João Pessoa (u = -61.2 .. -55.4)
-    add_box("Complex_WestSidewalk", (-34.3, 0.0, 0.07), (5.8, podium_d + 4.0, 0.16), mats["sidewalk"], parent=parent, collection=col)
+    # Normal wide recessed sidewalk slab along R. Dr. João Pessoa (stops cleanly south of R. General Neto!)
+    add_box("Complex_WestSidewalk", (-34.3, 0.0, 0.07), (5.8, podium_d, 0.16), mats["sidewalk"], parent=parent, collection=col)
 
     # Rua General Neto (North face, +v = +31.1): dark-framed glass storefronts + STUDIO XAVANTE canopy
     north_face_y = podium_d * 0.5  # +31.1
@@ -1245,63 +1323,59 @@ def build_modern_north_complex(mats, col):
 def build_gas_station_ne(mats, col):
     """
     Real NE Corner Gas Station (Street View jul. de 2026!):
-    'RodOil / Posto do Brasil / Abastecedora Via Mais' (1425 Av. Pres. JK):
-    - White canopy with bold RED fascia + CREAM/BEIGE accent trim & 'RodOil' / 'POSTO DO BRASIL'
-    - Dark charcoal steel columns, red/white/yellow fuel dispensers + yellow safety bollards
-    - White stucco convenience store with grid-glass facade + raised dark outdoor deck with 3 wooden picnic tables!
+    Positioned strictly INSIDE the NE lot (u in [+9.0, +29.0], v in [+106.5, +130.5]) so NOTHING
+    encroaches on Rua General Neto (v >= 136.9) or Rua Xavier Ferreira (u >= 32.4 at top)!
     """
-    wx, wy = local_to_world(23.5, 122.0)
+    wx, wy = local_to_world(19.0, 118.5)
     parent = bpy.data.objects.new("Posto_RodOil_NE", None)
     col.objects.link(parent)
     parent.location = Vector((wx, wy, 0.0))
     parent.rotation_euler = Euler((0.0, 0.0, -PITCH_AZIMUTH_RAD), "XYZ")
 
-    # Concrete forecourt slab
-    add_box("Posto_Pad", (0.0, 0.0, 0.04), (24.0, 26.0, 0.14), mats["concrete"], parent=parent, collection=col)
+    # Concrete forecourt slab (strictly inside lot bounds!)
+    add_box("Posto_Pad", (0.0, 0.0, 0.04), (20.0, 24.0, 0.14), mats["concrete"], parent=parent, collection=col)
 
-    # White canopy with red fascia + cream/beige accent trim (Street View verified!)
+    # White canopy with red fascia + cream/beige accent trim
     canopy_z = 5.6
-    add_box("Posto_Canopy", (1.0, 3.0, canopy_z), (16.5, 12.5, 0.95), mats["white"], parent=parent, collection=col)
-    add_box("Posto_CanopyRed", (1.0, 3.0, canopy_z + 0.25), (16.7, 12.7, 0.38), mats["red_brasil"], parent=parent, collection=col)
-    add_box("Posto_CanopyCream", (1.0, 3.0, canopy_z - 0.18), (16.65, 12.65, 0.20), mats["building_cream"], parent=parent, collection=col)
-    for lx in (-4.0, 1.0, 6.0):
-        add_box(f"Posto_UnderLight_{lx}", (lx, 3.0, canopy_z - 0.50), (1.3, 8.8, 0.08), mats["lamp"], parent=parent, collection=col)
+    add_box("Posto_Canopy", (0.5, 2.5, canopy_z), (14.8, 11.4, 0.95), mats["white"], parent=parent, collection=col)
+    add_box("Posto_CanopyRed", (0.5, 2.5, canopy_z + 0.25), (15.0, 11.6, 0.38), mats["red_brasil"], parent=parent, collection=col)
+    add_box("Posto_CanopyCream", (0.5, 2.5, canopy_z - 0.18), (14.95, 11.55, 0.20), mats["building_cream"], parent=parent, collection=col)
+    for lx in (-4.0, 0.5, 5.0):
+        add_box(f"Posto_UnderLight_{lx}", (lx, 2.5, canopy_z - 0.50), (1.2, 8.2, 0.08), mats["lamp"], parent=parent, collection=col)
 
-    # 4 DARK CHARCOAL STEEL COLUMNS (verified in Street View!) + 3 pump islands + yellow bollards
-    for px in (-4.0, 6.0):
-        for py in (-0.4, 6.4):
-            add_box(f"Posto_Col_{px}_{py}", (px, py, canopy_z * 0.5), (0.58, 0.58, canopy_z), mats["apt_dark"], parent=parent, collection=col)
-    for ix, px in enumerate((-4.0, 1.0, 6.0)):
-        add_box(f"Posto_Island_{ix}", (px, 3.0, 0.22), (1.30, 6.2, 0.24), mats["concrete_dark"], parent=parent, collection=col)
-        # Yellow safety bollards at ends of each pump island
-        for by in (-0.1, 6.1):
+    # 4 DARK CHARCOAL STEEL COLUMNS + 3 pump islands + yellow bollards
+    for px in (-4.0, 5.0):
+        for py in (-0.6, 5.6):
+            add_box(f"Posto_Col_{px}_{py}", (px, py, canopy_z * 0.5), (0.55, 0.55, canopy_z), mats["apt_dark"], parent=parent, collection=col)
+    for ix, px in enumerate((-4.0, 0.5, 5.0)):
+        add_box(f"Posto_Island_{ix}", (px, 2.5, 0.22), (1.20, 5.8, 0.24), mats["concrete_dark"], parent=parent, collection=col)
+        for by in (-0.3, 5.3):
             add_cylinder(f"Posto_Bollard_{ix}_{by}", (px, by, 0.60), 0.10, 0.85, mats["yellow_stair"], 6, parent=parent, collection=col)
-        for py in (1.1, 4.9):
-            add_box(f"Posto_PumpBody_{ix}_{py}", (px, py, 1.15), (0.85, 0.55, 1.75), mats["red_brasil"], parent=parent, collection=col)
-            add_box(f"Posto_PumpDisp_{ix}_{py}", (px, py, 1.48), (0.90, 0.42, 0.52), mats["white"], parent=parent, collection=col)
-            add_box(f"Posto_PumpTop_{ix}_{py}", (px, py, 1.92), (0.88, 0.58, 0.18), mats["yellow_stair"], parent=parent, collection=col)
+        for py in (0.9, 4.1):
+            add_box(f"Posto_PumpBody_{ix}_{py}", (px, py, 1.15), (0.80, 0.52, 1.75), mats["red_brasil"], parent=parent, collection=col)
+            add_box(f"Posto_PumpDisp_{ix}_{py}", (px, py, 1.48), (0.84, 0.40, 0.52), mats["white"], parent=parent, collection=col)
+            add_box(f"Posto_PumpTop_{ix}_{py}", (px, py, 1.92), (0.82, 0.55, 0.18), mats["yellow_stair"], parent=parent, collection=col)
 
-    # Convenience store + raised dark outdoor deck with 3 wooden picnic/bistro table sets (exact Street View detail!)
-    add_box("Posto_Shop", (-1.5, -9.2, 2.3), (15.0, 6.0, 4.6), mats["white"], parent=parent, collection=col)
-    add_box("Posto_ShopTrim", (-1.5, -6.15, 4.25), (15.2, 0.28, 0.72), mats["red_brasil"], parent=parent, collection=col)
-    add_box("Posto_ShopGlass", (-1.5, -6.18, 1.75), (12.0, 0.15, 2.6), mats["glass_dark"], parent=parent, collection=col)
-    add_box("Posto_Deck", (-1.5, -4.4, 0.24), (11.5, 3.2, 0.28), mats["apt_dark"], parent=parent, collection=col)
-    for tx in (-5.0, -1.5, 2.0):
-        add_box(f"Posto_TableTop_{tx}", (tx, -4.4, 0.96), (1.35, 0.85, 0.08), mats["wood_timber"], parent=parent, collection=col)
-        add_box(f"Posto_TableBenchA_{tx}", (tx, -5.05, 0.64), (1.35, 0.30, 0.06), mats["wood_timber"], parent=parent, collection=col)
-        add_box(f"Posto_TableBenchB_{tx}", (tx, -3.75, 0.64), (1.35, 0.30, 0.06), mats["wood_timber"], parent=parent, collection=col)
-        add_box(f"Posto_TableLeg_{tx}", (tx, -4.4, 0.64), (0.14, 0.75, 0.58), mats["steel_dark"], parent=parent, collection=col)
+    # Convenience store + raised dark outdoor deck with 3 wooden picnic/bistro tables
+    add_box("Posto_Shop", (-1.0, -8.5, 2.3), (14.0, 5.6, 4.6), mats["white"], parent=parent, collection=col)
+    add_box("Posto_ShopTrim", (-1.0, -5.65, 4.25), (14.2, 0.28, 0.72), mats["red_brasil"], parent=parent, collection=col)
+    add_box("Posto_ShopGlass", (-1.0, -5.68, 1.75), (11.0, 0.15, 2.6), mats["glass_dark"], parent=parent, collection=col)
+    add_box("Posto_Deck", (-1.0, -4.0, 0.24), (10.8, 2.8, 0.28), mats["apt_dark"], parent=parent, collection=col)
+    for tx in (-4.4, -1.0, 2.4):
+        add_box(f"Posto_TableTop_{tx}", (tx, -4.0, 0.96), (1.30, 0.82, 0.08), mats["wood_timber"], parent=parent, collection=col)
+        add_box(f"Posto_TableBenchA_{tx}", (tx, -4.60, 0.64), (1.30, 0.28, 0.06), mats["wood_timber"], parent=parent, collection=col)
+        add_box(f"Posto_TableBenchB_{tx}", (tx, -3.40, 0.64), (1.30, 0.28, 0.06), mats["wood_timber"], parent=parent, collection=col)
+        add_box(f"Posto_TableLeg_{tx}", (tx, -4.0, 0.64), (0.14, 0.72, 0.58), mats["steel_dark"], parent=parent, collection=col)
 
-    # Signage: RodOil on north/east fascia + POSTO DO BRASIL
-    add_3d_text("Posto_RodOil_N", "RodOil  •  POSTO DO BRASIL", (1.0, 9.48, canopy_z + 0.16), (math.pi / 2.0, 0.0, math.pi), 0.54, mats["white"], extrude=0.04, parent=parent, collection=col)
-    add_3d_text("Posto_RodOil_E", "RodOil", (9.48, 3.0, canopy_z + 0.16), (math.pi / 2.0, 0.0, math.pi / 2.0), 0.72, mats["white"], extrude=0.04, parent=parent, collection=col)
+    add_3d_text("Posto_RodOil_N", "RodOil  •  POSTO DO BRASIL", (0.5, 8.42, canopy_z + 0.16), (math.pi / 2.0, 0.0, math.pi), 0.50, mats["white"], extrude=0.04, parent=parent, collection=col)
+    add_3d_text("Posto_RodOil_E", "RodOil", (8.12, 2.5, canopy_z + 0.16), (math.pi / 2.0, 0.0, math.pi / 2.0), 0.68, mats["white"], extrude=0.04, parent=parent, collection=col)
 
-    # Corner price totem in white/yellow/red (Street View!)
-    add_box("Posto_TotemBase", (10.5, 11.2, 4.2), (1.85, 0.55, 8.4), mats["white"], parent=parent, collection=col)
-    add_box("Posto_TotemTopRed", (10.5, 11.2, 7.6), (1.90, 0.60, 1.7), mats["red_brasil"], parent=parent, collection=col)
-    add_box("Posto_TotemYellow", (10.5, 11.2, 6.55), (1.88, 0.58, 0.45), mats["yellow_stair"], parent=parent, collection=col)
-    add_box("Posto_TotemPanel", (10.5, 11.2, 4.4), (1.55, 0.62, 3.4), mats["black"], parent=parent, collection=col)
-    add_3d_text("Posto_TotemTxt", "RodOil", (10.5, 11.55, 7.6), (math.pi / 2.0, 0.0, math.pi), 0.38, mats["white"], extrude=0.02, parent=parent, collection=col)
+    # Corner price totem strictly INSIDE the NE lot corner (u = 27.6, v = 128.5 — well clear of both streets!)
+    add_box("Posto_TotemBase", (8.6, 10.0, 4.2), (1.75, 0.55, 8.4), mats["white"], parent=parent, collection=col)
+    add_box("Posto_TotemTopRed", (8.6, 10.0, 7.6), (1.80, 0.60, 1.7), mats["red_brasil"], parent=parent, collection=col)
+    add_box("Posto_TotemYellow", (8.6, 10.0, 6.55), (1.78, 0.58, 0.45), mats["yellow_stair"], parent=parent, collection=col)
+    add_box("Posto_TotemPanel", (8.6, 10.0, 4.4), (1.48, 0.62, 3.4), mats["black"], parent=parent, collection=col)
+    add_3d_text("Posto_TotemTxt", "RodOil", (8.6, 10.35, 7.6), (math.pi / 2.0, 0.0, math.pi), 0.36, mats["white"], extrude=0.02, parent=parent, collection=col)
 
 
 def add_tree(name, x, y, height, radius, mats, col, rng=None, palm=False):
@@ -1418,14 +1492,15 @@ def build_surrounding_buildings_and_pois(mats, col):
     for idx, (bv, bw, bh, mw) in enumerate(((-122, 20, 5.4, mats["wall_salmon"]), (-98, 22, 6.2, mats["white"]), (-48, 24, 5.8, mats["building_cream"]), (64, 20, 5.6, mats["wall_ochre"]), (92, 24, 6.4, mats["white"]), (118, 22, 5.5, mats["wall_peach"]))):
         add_pelotas_building(f"W_Back_{idx}", -104.0, float(bv), 16.0, float(bw), bh, mw, mats["roof_terracotta"], mats, col, roof_type="gable", face_dir="+u", floors=1 + (idx % 2))
 
-    # 4. NORTH SIDE OF RUA GENERAL NETO — Contiguous wall-to-wall 1–2 story Pelotas platibanda shops!
+    # 4. NORTH SIDE OF RUA GENERAL NETO — Contiguous wall-to-wall shops stopping cleanly at u <= +16.25
+    # (completely clear of Rua Xavier Ferreira which enters at u = +19.8..+24.4 at v = +160..+167!)
     north_row = [
         ("N_RowW2", -88.0, 160.0, 18.0, 14.0, 6.2, mats["wall_salmon"], mats["roof_terracotta"], "platibanda", "-v", None, None, None, mats["metal_roof"], 2, 0.0),
-        ("N_RowW1", -42.0, 160.0, 18.0, 14.0, 6.4, mats["building_cream"], mats["roof_terracotta"], "platibanda", "-v", None, None, None, mats["steel_dark"], 2, 0.0),
-        ("N_PastelariaNeto", -24.5, 160.0, 17.0, 14.0, 4.8, mats["wall_ochre"], mats["roof_terracotta"], "platibanda", "-v", "PASTELARIA DA NETO", mats["red_brasil"], mats["yellow_stair"], mats["metal_roof"], 1, 0.0),
-        ("N_Lorenzeto", -8.0, 160.0, 16.0, 14.0, 5.2, mats["exposed_brick"], mats["roof_metal_dark"], "platibanda", "-v", "LORENZETO BIKES", mats["blue_sign"], mats["blue_sign"], mats["steel_dark"], 1, 0.45),
-        ("N_ParadaBeer", 8.5, 160.0, 17.0, 14.0, 5.4, mats["white"], mats["roof_metal_dark"], "platibanda", "-v", "PARADA BEER", mats["black"], mats["yellow_stair"], mats["black"], 2, 0.0),
-        ("N_GagoLanches", 24.5, 160.0, 15.0, 14.0, 6.2, mats["building_cream"], mats["roof_terracotta"], "platibanda", "-v", "GAGO LANCHES", mats["black"], None, mats["metal_roof"], 2, 0.0),
+        ("N_RowW1", -47.0, 160.0, 16.0, 14.0, 6.4, mats["building_cream"], mats["roof_terracotta"], "platibanda", "-v", None, None, None, mats["steel_dark"], 2, 0.0),
+        ("N_PastelariaNeto", -31.0, 160.0, 16.0, 14.0, 4.8, mats["wall_ochre"], mats["roof_terracotta"], "platibanda", "-v", "PASTELARIA DA NETO", mats["red_brasil"], mats["yellow_stair"], mats["metal_roof"], 1, 0.0),
+        ("N_Lorenzeto", -15.5, 160.0, 15.0, 14.0, 5.2, mats["exposed_brick"], mats["roof_metal_dark"], "platibanda", "-v", "LORENZETO BIKES", mats["blue_sign"], mats["blue_sign"], mats["steel_dark"], 1, 0.45),
+        ("N_ParadaBeer", -0.5, 160.0, 15.0, 14.0, 5.4, mats["white"], mats["roof_metal_dark"], "platibanda", "-v", "PARADA BEER", mats["black"], mats["yellow_stair"], mats["black"], 2, 0.0),
+        ("N_GagoLanches", 11.5, 160.0, 9.5, 14.0, 5.8, mats["building_cream"], mats["roof_terracotta"], "platibanda", "-v", "GAGO LANCHES", mats["black"], None, mats["metal_roof"], 2, 0.0),
     ]
     for s in north_row:
         add_pelotas_building(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], mats, col, roof_type=s[8], face_dir=s[9], sign_text=s[10], sign_bg=s[11], awning_mat=s[12], shutter_mat=s[13], floors=s[14], wall_uv=s[15])
@@ -1516,8 +1591,8 @@ def build_surrounding_buildings_and_pois(mats, col):
                 add_tree(f"Tree_Canal_{tree_idx}", tx, ty, float(rng.uniform(6.0, 9.5)), float(rng.uniform(2.5, 4.0)), mats, col, rng, palm=is_palm)
                 tree_idx += 1
 
-    # Young palm trees beside RodOil / Posto do Brasil (verified in Street View!)
-    for (lu, lv) in ((34.5, 114.0), (35.5, 122.0), (34.0, 130.0)):
+    # Young palm trees strictly inside Posto lot edge (completely off Rua Xavier Ferreira!)
+    for (lu, lv) in ((30.5, 108.0), (30.5, 115.5)):
         wx, wy = local_to_world(lu, lv)
         add_tree(f"Palm_Posto_{tree_idx}", wx, wy, 5.2, 1.9, mats, col, rng, palm=True)
         tree_idx += 1
@@ -1568,8 +1643,8 @@ def build_surrounding_buildings_and_pois(mats, col):
         add_vehicle(f"Truck_NW_{v_idx}", wx, wy, jp_yaw, "truck", mats["red_brasil"] if v_idx % 2 == 0 else mats["car_blue"], mats, col)
         v_idx += 1
 
-    # Cars refueling under RodOil / Posto do Brasil canopy
-    for (lu, lv) in ((21.8, 124.5), (27.0, 124.5), (21.5, 118.0)):
+    # Cars refueling cleanly under repositioned RodOil / Posto do Brasil canopy (center u=19.0, v=118.5)
+    for (lu, lv) in ((17.2, 121.0), (22.0, 121.0), (17.5, 115.0)):
         ox, oy = local_to_world(lu, lv)
         add_vehicle(f"Car_Posto_{v_idx}", ox, oy, gn_yaw + math.pi, "suv" if v_idx % 2 == 0 else "car", car_paints[v_idx % len(car_paints)], mats, col)
         v_idx += 1
@@ -1615,9 +1690,9 @@ def build_surrounding_buildings_and_pois(mats, col):
         wx, wy = local_to_world(lu, lv)
         add_person(f"Person_{p_idx}", wx, wy, 0.14, float(rng.uniform(0, 2 * math.pi)), shirts[p_idx % len(shirts)], pants[p_idx % len(pants)], skins[p_idx % len(skins)], mats, col, xavante_fan=(p_idx % 2 == 0))
         p_idx += 1
-    posto_p1 = local_to_world(22.5, 121.0)
-    posto_p2 = local_to_world(26.5, 122.0)
-    posto_p3 = local_to_world(21.5, 117.5)
+    posto_p1 = local_to_world(18.0, 117.5)
+    posto_p2 = local_to_world(21.5, 118.5)
+    posto_p3 = local_to_world(16.5, 114.5)
     for (wx, wy, wz) in [(posto_p1[0], posto_p1[1], 0.12), (posto_p2[0], posto_p2[1], 0.12), (posto_p3[0], posto_p3[1], 0.38), (75.8, 97.2, 0.15), (75.5, 99.4, 0.15), (120.5, 96.5, 0.15), (-84.5, -38.0, 0.04), (-83.5, -37.2, 0.04), (103.5, -2.0, 0.20), (128.0, 44.0, 0.15), (132.0, -52.0, 0.15)]:
         add_person(f"Person_W_{p_idx}", wx, wy, wz, float(rng.uniform(0, 2 * math.pi)), shirts[p_idx % len(shirts)], pants[p_idx % len(pants)], skins[p_idx % len(skins)], mats, col, xavante_fan=(p_idx % 3 == 0))
         p_idx += 1

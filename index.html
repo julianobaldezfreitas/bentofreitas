@@ -13,6 +13,13 @@
     <div id="app">
       <canvas id="game-canvas"></canvas>
 
+      <!-- Efeito visual de imersão na água (Canal do Pepino) -->
+      <div id="water-overlay" class="water-overlay" aria-hidden="true">
+        <div class="water-caustics"></div>
+        <div class="water-bubbles"></div>
+        <div class="water-vignette"></div>
+      </div>
+
       <!-- Aviso obrigatório de rotação para horizontal no celular -->
       <div id="rotate-screen" class="overlay rotate-overlay hidden">
         <div class="panel rotate-panel">
@@ -67,10 +74,11 @@
             <div class="control-item"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Caminhar</span></div>
             <div class="control-item"><kbd>Mouse</kbd> / <kbd>Q</kbd><kbd>E</kbd><span>Olhar / Girar</span></div>
             <div class="control-item"><kbd>Shift</kbd><span>Correr</span></div>
-            <div class="control-item"><kbd>Espaço</kbd><span>Pular / Subir (voo)</span></div>
+            <div class="control-item"><kbd>Espaço</kbd><span>Pular / Subir (voo e água)</span></div>
+            <div class="control-item"><kbd>C</kbd> / <kbd>Ctrl</kbd><span>Descer (voo) / Mergulhar</span></div>
             <div class="control-item"><kbd>F</kbd><span>Alternar Caminhar / Voar</span></div>
             <div class="control-item"><kbd>T</kbd><span>Mudar horário (Dia / Pôr do Sol / Noite)</span></div>
-            <div class="control-item"><kbd>1</kbd>-<kbd>6</kbd><span>Pontos de teleporte</span></div>
+            <div class="control-item"><kbd>1</kbd>-<kbd>7</kbd><span>Pontos de teleporte</span></div>
             <div class="control-item"><kbd>-</kbd> / <kbd>+</kbd><span>Ajustar sensibilidade</span></div>
           </div>
 
@@ -82,6 +90,7 @@
             <button class="chip-btn" data-teleport="aerial">Vista Aérea</button>
             <button class="chip-btn" data-teleport="entrance">Entrada / João Pessoa</button>
             <button class="chip-btn" data-teleport="posto">Posto / Esquina NE</button>
+            <button class="chip-btn" data-teleport="canal">Canal do Pepino (Água)</button>
           </div>
         </div>
       </div>
@@ -124,7 +133,7 @@
           <span><kbd>Espaço</kbd> Pular</span>
           <span><kbd>F</kbd> Voar</span>
           <span><kbd>T</kbd> Horário</span>
-          <span><kbd>1-6</kbd> Teleporte</span>
+          <span><kbd>1-7</kbd> Teleporte</span>
           <span><kbd>ESC</kbd> Menu</span>
         </div>
 
