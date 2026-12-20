@@ -1160,41 +1160,45 @@ def build_modern_north_complex(mats, col):
       light grey/white stucco, continuous glass-railing balconies facing stadium & R. Gen. Neto,
       Studio Xavante entrance canopy & red-brick sidewalk trim along R. General Neto.
     """
-    cx, cy = local_to_world(-24.0, 106.0)
+    # Flush directly against the back of Arquibancada Norte (v = +71.8) up to Rua General Neto (v = +134.0)!
+    # Center v = (71.8 + 134.0) / 2 = +102.9, podium depth = 62.2m -> ZERO gap to the North Stand!
+    cx, cy = local_to_world(-24.0, 102.9)
     parent = bpy.data.objects.new("North_Modern_Complex", None)
     col.objects.link(parent)
     parent.location = Vector((cx, cy, 0.0))
     parent.rotation_euler = Euler((0.0, 0.0, -PITCH_AZIMUTH_RAD), "XYZ")
 
-    # Shared weathered grey concrete podium (u in [-55.4, +7.4] -> width 62.8m, depth 56m, height 6.2m)
+    # Shared weathered grey concrete podium (u in [-55.4, +7.4] -> w=62.8m, v in [+71.8, +134.0] -> d=62.2m)
     podium_top = 6.2
-    add_box("Complex_Podium", (0.0, 0.0, podium_top * 0.5), (62.8, 56.0, podium_top), mats["concrete_weathered"], parent=parent, collection=col)
+    podium_d = 62.2
+    add_box("Complex_Podium", (0.0, 0.0, podium_top * 0.5), (62.8, podium_d, podium_top), mats["concrete_weathered"], parent=parent, collection=col)
     # Dark charcoal recessed ground floor along R. Dr. João Pessoa (-u = -31.4)
-    add_box("Complex_WestDarkGround", (-31.35, 0.0, 2.2), (0.35, 54.0, 4.4), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Complex_WestDarkGround", (-31.35, 0.0, 2.2), (0.35, podium_d - 2.0, 4.4), mats["apt_dark"], parent=parent, collection=col)
     # Normal wide recessed sidewalk slab along R. Dr. João Pessoa (u = -61.2 .. -55.4)
-    add_box("Complex_WestSidewalk", (-34.3, 0.0, 0.07), (5.8, 60.0, 0.16), mats["sidewalk"], parent=parent, collection=col)
+    add_box("Complex_WestSidewalk", (-34.3, 0.0, 0.07), (5.8, podium_d + 4.0, 0.16), mats["sidewalk"], parent=parent, collection=col)
 
-    # Rua General Neto (North face, +v = +28): dark-framed glass storefronts + STUDIO XAVANTE canopy
-    add_box("StudioX_GlassFront", (-2.0, 28.1, 2.0), (42.0, 0.18, 3.2), mats["glass_dark"], parent=parent, collection=col)
-    add_box("StudioX_Canopy", (-6.0, 29.8, 3.95), (14.5, 3.2, 0.38), mats["white"], parent=parent, collection=col)
-    add_3d_text("StudioX_Text", "STUDIO XAVANTE", (-6.0, 31.48, 3.95), (math.pi / 2.0, 0.0, math.pi), 0.56, mats["apt_dark"], extrude=0.04, parent=parent, collection=col)
-    add_box("StudioX_BrickTrim", (0.0, 30.8, 0.16), (62.8, 0.85, 0.04), mats["exposed_brick"], parent=parent, collection=col, uv_scale=0.6)
-    add_box("StudioX_Tactile", (0.0, 29.9, 0.165), (62.8, 0.35, 0.03), mats["yellow_road"], parent=parent, collection=col)
+    # Rua General Neto (North face, +v = +31.1): dark-framed glass storefronts + STUDIO XAVANTE canopy
+    north_face_y = podium_d * 0.5  # +31.1
+    add_box("StudioX_GlassFront", (-2.0, north_face_y + 0.1, 2.0), (42.0, 0.18, 3.2), mats["glass_dark"], parent=parent, collection=col)
+    add_box("StudioX_Canopy", (-6.0, north_face_y + 1.8, 3.95), (14.5, 3.2, 0.38), mats["white"], parent=parent, collection=col)
+    add_3d_text("StudioX_Text", "STUDIO XAVANTE", (-6.0, north_face_y + 3.48, 3.95), (math.pi / 2.0, 0.0, math.pi), 0.56, mats["apt_dark"], extrude=0.04, parent=parent, collection=col)
+    add_box("StudioX_BrickTrim", (0.0, north_face_y + 2.8, 0.16), (62.8, 0.85, 0.04), mats["exposed_brick"], parent=parent, collection=col, uv_scale=0.6)
+    add_box("StudioX_Tactile", (0.0, north_face_y + 1.9, 0.165), (62.8, 0.35, 0.03), mats["yellow_road"], parent=parent, collection=col)
 
     # OSORIO CUSTOM SHOP on West face (-u = -31.4, facing Rua Dr. João Pessoa)
-    add_box("Osorio_Glass", (-31.55, 14.0, 1.8), (0.18, 12.0, 2.8), mats["glass_dark"], parent=parent, collection=col)
-    add_box("Osorio_SignBg", (-31.65, 14.0, 3.85), (0.25, 13.0, 1.05), mats["black"], parent=parent, collection=col)
-    add_3d_text("Osorio_SignTxt", "OSORIO CUSTOM SHOP", (-31.82, 14.0, 3.85), (math.pi / 2.0, 0.0, -math.pi / 2.0), 0.56, mats["white"], extrude=0.03, parent=parent, collection=col)
+    add_box("Osorio_Glass", (-31.55, 16.0, 1.8), (0.18, 12.0, 2.8), mats["glass_dark"], parent=parent, collection=col)
+    add_box("Osorio_SignBg", (-31.65, 16.0, 3.85), (0.25, 13.0, 1.05), mats["black"], parent=parent, collection=col)
+    add_3d_text("Osorio_SignTxt", "OSORIO CUSTOM SHOP", (-31.82, 16.0, 3.85), (math.pi / 2.0, 0.0, -math.pi / 2.0), 0.56, mats["white"], extrude=0.03, parent=parent, collection=col)
 
-    # EXACTLY TWO TWIN TOWERS with a clear ~10m open sky gap between them (wu = -19.2 & +15.6)!
-    # 9 residential balcony floors (3.2m each = 28.8m above 6.2m podium -> z = 35.0m), ensuring
-    # at least 6–7 full balcony floors rise cleanly ABOVE the North Stand's highest parapet (12.33m)!
+    # EXACTLY TWO TWIN TOWERS WITH THE ~10m OPEN GAP BETWEEN THEM RESTORED,
+    # AND BOTH FLUSH (COLADOS) RIGHT AGAINST THE BACK OF ARQUIBANCADA NORTE (v = +71.8)!
+    # South face of both towers: 102.9 - 3.0 - 28.0 = +71.9m (zero gap to North Stand back wall at +71.8m!)
     num_floors = 9
     floor_h = 3.2
-    tower_h = num_floors * floor_h  # 28.8m -> top at 35.0m
+    tower_h = num_floors * floor_h  # 28.8m -> top at 35.0m (6+ full floors above North Stand!)
     towers = [
-        ("Tower_West", -19.2, 0.0, 23.5, 50.0, tower_h, False),
-        ("Tower_East", 15.6, 1.5, 25.5, 48.0, tower_h, True),
+        ("Tower_West", -19.2, -3.0, 23.5, 56.0, tower_h, False),
+        ("Tower_East", 15.6, -2.8, 25.5, 55.6, tower_h, True),
     ]
     for tname, tu, tv, tw, td, th, has_solar in towers:
         # Main light warm-grey / off-white stucco tower core
@@ -1219,8 +1223,8 @@ def build_modern_north_complex(mats, col):
                 # Translucent/light-tinted glass balcony railing + slim top metal rail
                 add_box(f"{tname}_BalcGlass_{side_v:+.0f}_{fl}", (tu, by + side_v * 1.38, fz_bot + 0.72), (tw - 0.6, 0.07, 0.96), mats["balcony_glass"], parent=parent, collection=col)
                 add_box(f"{tname}_BalcTopRail_{side_v:+.0f}_{fl}", (tu, by + side_v * 1.38, fz_bot + 1.22), (tw - 0.4, 0.09, 0.07), mats["white"], parent=parent, collection=col)
-            # Side square windows in neat vertical columns (visible on West side of BOTH towers in photo!)
-            for w_off in (-16.0, -7.0, 2.0, 11.0, 18.0):
+            # Side square windows in neat vertical columns on West side of BOTH towers (visible in 759 R. Dr. João Pessoa photo!)
+            for w_off in (-18.0, -9.0, 0.0, 9.0, 18.0):
                 add_box(f"{tname}_SideWinW_{fl}_{w_off:.0f}", (tu - tw * 0.5 - 0.08, tv + w_off, fz_mid), (0.14, 2.2, 1.45), mats["glass_dark"], parent=parent, collection=col)
                 add_box(f"{tname}_SideFrameW_{fl}_{w_off:.0f}", (tu - tw * 0.5 - 0.05, tv + w_off, fz_mid), (0.08, 2.45, 1.68), mats["white"], parent=parent, collection=col)
 
@@ -1773,11 +1777,6 @@ def main():
         for cy in (-34.0, 34.0):
             add_cylinder(f"CornerFlag_Pole_{cx}_{cy}", (cx, cy, 0.78), 0.025, 1.56, mats["white"], 8, parent=stadium_root, collection=col)
             add_box(f"CornerFlag_Cloth_{cx}_{cy}", (cx + 0.2, cy, 1.38), (0.4, 0.02, 0.28), mats["red_brasil"], parent=stadium_root, collection=col)
-    for bx in np.arange(-48.0, 50.0, 8.0):
-        add_box(f"AdBoard_East_{bx:.0f}", (float(bx), 36.6, 0.48), (7.6, 0.12, 0.96), mats["red_brasil"] if int(bx) % 16 == 0 else mats["black"], parent=stadium_root, collection=col)
-    for by in np.arange(-28.0, 30.0, 8.0):
-        add_box(f"AdBoard_South_{by:.0f}", (55.0, float(by), 0.48), (0.12, 7.6, 0.96), mats["black"] if int(by) % 16 == 0 else mats["red_brasil"], parent=stadium_root, collection=col)
-        add_box(f"AdBoard_North_{by:.0f}", (-55.0, float(by), 0.48), (0.12, 7.6, 0.96), mats["red_brasil"] if int(by) % 16 == 0 else mats["black"], parent=stadium_root, collection=col)
 
     bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z = 16, 0.92, 0.48, 2.45
     corner_r_se, corner_r_ne = 4.2, 10.5
@@ -1789,8 +1788,8 @@ def main():
         name="Arquibancada_Leste", length=east_len, num_steps=bowl_steps, step_depth=bowl_step_d, step_height=bowl_step_h, base_z=bowl_base_z,
         mat_concrete=mats["concrete"], mat_wall=mats["wall_black"], mat_rail=mats["steel_dark"], mat_parapet=mats["black"],
         origin=(east_cx, 39.0, 0.0), rot_z=0.0, vomitory_positions=[-35.0, -19.0, -3.0, 13.0, 29.0, 41.0],
-        mat_yellow=mats["yellow_stair"], mat_red=mats["red_coral_deck"], mat_dark=mats["black"], mat_back_ext=mats["concrete_weathered"],
-        paint_red_tiers=True, open_back_frame=True, parapet_height=2.2, side_wall_left=False, side_wall_right=False, parent_root=stadium_root, collection=col,
+        mat_yellow=mats["yellow_stair"], mat_red=mats["red_brasil"], mat_dark=mats["black"], mat_back_ext=mats["concrete_weathered"],
+        paint_red_tiers=False, open_back_frame=True, parapet_height=2.2, side_wall_left=False, side_wall_right=False, parent_root=stadium_root, collection=col,
     )
     for sx in (-36.0, 8.0):
         add_box(f"Sign_Osirnet_E_{sx}", (sx, 53.55, 11.25), (7.6, 0.28, 1.85), mats["black"], parent=stadium_root, collection=col)
@@ -1807,10 +1806,10 @@ def main():
     south_len, south_cy = south_y_east - south_y_west, (south_y_west + south_y_east) * 0.5
     build_stepped_stand(
         name="Arquibancada_Sul", length=south_len, num_steps=south_steps, step_depth=bowl_step_d, step_height=bowl_step_h, base_z=bowl_base_z,
-        mat_concrete=mats["concrete_dark"], mat_wall=mats["wall_black"], mat_rail=mats["steel_dark"], mat_parapet=mats["black"],
+        mat_concrete=mats["concrete"], mat_wall=mats["wall_black"], mat_rail=mats["steel_dark"], mat_parapet=mats["black"],
         origin=(56.5, south_cy, 0.0), rot_z=-math.pi / 2.0, vomitory_positions=[-21.0, -7.0, 7.0, 21.0],
-        mat_yellow=mats["yellow_stair"], mat_red=mats["red_coral_deck"], mat_dark=mats["black"], mat_back_ext=mats["concrete_weathered"],
-        paint_red_tiers=True, parapet_height=south_parapet_h, side_wall_left=False, side_wall_right=False, parent_root=stadium_root, collection=col,
+        mat_yellow=mats["yellow_stair"], mat_red=mats["red_brasil"], mat_dark=mats["black"], mat_back_ext=mats["concrete_weathered"],
+        paint_red_tiers=False, parapet_height=south_parapet_h, side_wall_left=False, side_wall_right=False, parent_root=stadium_root, collection=col,
     )
     for tag, join_y, dy_dir in (("SE", south_y_east, 1.0), ("SW", south_y_west, -1.0)):
         for i in range(bowl_steps, south_steps):
@@ -1833,7 +1832,7 @@ def main():
     for i in range(bowl_steps):
         r0, r1 = i * bowl_step_d, (i + 1) * bowl_step_d + 0.04
         z_top = bowl_base_z + (i + 1) * bowl_step_h
-        add_quad_prism(f"SW_Wing_Tier_{i:02d}", sw_arc_pt(0.0, r0), sw_arc_pt(1.0, r0), sw_arc_pt(1.0, r1), sw_arc_pt(0.0, r1), z_top - (bowl_step_h + 0.55), z_top, mats["red_coral_deck"] if i % 4 in (1, 2) else mats["concrete_dark"], parent=stadium_root, collection=col)
+        add_quad_prism(f"SW_Wing_Tier_{i:02d}", sw_arc_pt(0.0, r0), sw_arc_pt(1.0, r0), sw_arc_pt(1.0, r1), sw_arc_pt(0.0, r1), z_top - (bowl_step_h + 0.55), z_top, mats["concrete"], parent=stadium_root, collection=col)
         add_quad_prism(f"SW_Wing_Stair_{i:02d}", sw_arc_pt(0.55, i * bowl_step_d), sw_arc_pt(0.72, i * bowl_step_d), sw_arc_pt(0.72, (i + 1) * bowl_step_d), sw_arc_pt(0.55, (i + 1) * bowl_step_d), z_top - 0.02, z_top + 0.03, mats["yellow_stair"], parent=stadium_root, collection=col)
     add_quad_prism("SW_Wing_BackParapet_In", sw_arc_pt(0.0, sw_depth), sw_arc_pt(1.0, sw_depth), sw_arc_pt(1.0, sw_depth + 0.30), sw_arc_pt(0.0, sw_depth + 0.30), 0.0, sw_top_z + 2.2, mats["black"], parent=stadium_root, collection=col)
     add_quad_prism("SW_Wing_BackParapet_Out", sw_arc_pt(0.0, sw_depth + 0.28), sw_arc_pt(1.0, sw_depth + 0.28), sw_arc_pt(1.0, sw_depth + 0.58), sw_arc_pt(0.0, sw_depth + 0.58), 0.0, sw_top_z + 2.2, mats["concrete_weathered"], parent=stadium_root, collection=col)
@@ -1889,10 +1888,10 @@ def main():
     north_len, north_cy = north_y_east - north_y_west, (north_y_west + north_y_east) * 0.5
     build_stepped_stand(
         name="Arquibancada_Norte", length=north_len, num_steps=bowl_steps, step_depth=bowl_step_d, step_height=bowl_step_h, base_z=bowl_base_z,
-        mat_concrete=mats["concrete_dark"], mat_wall=mats["wall_black"], mat_rail=mats["steel_dark"], mat_parapet=mats["black"],
+        mat_concrete=mats["concrete"], mat_wall=mats["wall_black"], mat_rail=mats["steel_dark"], mat_parapet=mats["black"],
         origin=(-56.5, north_cy, 0.0), rot_z=math.pi / 2.0, vomitory_positions=[-16.0, 0.0, 16.0],
-        mat_yellow=mats["yellow_stair"], mat_red=mats["red_coral_deck"], mat_dark=mats["black"], mat_back_ext=mats["concrete_weathered"],
-        paint_red_tiers=True, parapet_height=2.2, side_wall_left=False, side_wall_right=False, parent_root=stadium_root, collection=col,
+        mat_yellow=mats["yellow_stair"], mat_red=mats["red_brasil"], mat_dark=mats["black"], mat_back_ext=mats["concrete_weathered"],
+        paint_red_tiers=False, parapet_height=2.2, side_wall_left=False, side_wall_right=False, parent_root=stadium_root, collection=col,
     )
     nw_segs = 4
     nw_r_inner, nw_ox, nw_oy = 12.0, -56.5 + 12.0, north_y_west
@@ -1911,8 +1910,7 @@ def main():
         for i in range(bowl_steps):
             r0, r1 = i * bowl_step_d, (i + 1) * bowl_step_d + 0.04
             z_top = bowl_base_z + (i + 1) * bowl_step_h
-            t_mat = mats["red_coral_deck"] if i % 4 in (1, 2) else mats["concrete_dark"]
-            add_quad_prism(f"NW_Curve_Tier_{i:02d}_{s}", nw_arc_pt(t0, r0), nw_arc_pt(t1, r0), nw_arc_pt(t1, r1), nw_arc_pt(t0, r1), z_top - (bowl_step_h + 0.55), z_top, t_mat, parent=stadium_root, collection=col)
+            add_quad_prism(f"NW_Curve_Tier_{i:02d}_{s}", nw_arc_pt(t0, r0), nw_arc_pt(t1, r0), nw_arc_pt(t1, r1), nw_arc_pt(t0, r1), z_top - (bowl_step_h + 0.55), z_top, mats["concrete"], parent=stadium_root, collection=col)
         add_quad_prism(f"NW_Curve_ParapetIn_{s}", nw_arc_pt(t0, nw_depth), nw_arc_pt(t1, nw_depth), nw_arc_pt(t1, nw_depth + 0.30), nw_arc_pt(t0, nw_depth + 0.30), 0.0, nw_top_z + 2.2, mats["black"], parent=stadium_root, collection=col)
         add_quad_prism(f"NW_Curve_ParapetOut_{s}", nw_arc_pt(t0, nw_depth + 0.28), nw_arc_pt(t1, nw_depth + 0.28), nw_arc_pt(t1, nw_depth + 0.58), nw_arc_pt(t0, nw_depth + 0.58), 0.0, nw_top_z + 2.2, mats["concrete_weathered"], parent=stadium_root, collection=col)
     # Exposed structural support columns under the free NW curved end (visible in 759 R. Dr. João Pessoa photo!)
@@ -1923,7 +1921,7 @@ def main():
     add_sloped_railing("NW_Curve_EndRail", (*nw_arc_pt(1.0, 0.0), bowl_base_z), (*nw_arc_pt(1.0, nw_depth), nw_top_z), mats["steel_dark"], height=1.15, parent=stadium_root, collection=col)
 
     build_continuous_corner("Curva_Sudeste", (56.5, 39.0), (0.0, 1.0), (1.0, 0.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], segments=3, r_inner=corner_r_se, red_vomitory=True, parent_root=stadium_root, collection=col)
-    build_continuous_corner("Curva_Nordeste", (-56.5, 39.0), (-1.0, 0.0), (0.0, 1.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete_dark"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], segments=3, r_inner=corner_r_ne, tunnel_opening=True, parent_root=stadium_root, collection=col)
+    build_continuous_corner("Curva_Nordeste", (-56.5, 39.0), (-1.0, 0.0), (0.0, 1.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], segments=3, r_inner=corner_r_ne, tunnel_opening=True, parent_root=stadium_root, collection=col)
 
     # 5. PAVILHÃO SOCIAL — ADVANCES OVER SIDEWALK TO y_stad = -59.8, WALKABLE UNDERNEATH!
     # Exact Street View profile (670-739 R. Dr. João Pessoa, jul. de 2026):
@@ -2125,8 +2123,8 @@ def main():
     add_box("NW_Gate_Left", (-46.5, nwall_y + 0.10, 1.65), (6.0, 0.16, 3.3), mats["steel_dark"], parent=stadium_root, collection=col)
     add_box("NW_Gate_MidPillar", (-50.0, nwall_y + 0.10, 1.85), (0.85, 0.55, 3.7), mats["concrete_weathered"], parent=stadium_root, collection=col)
     add_box("NW_Gate_Right", (-53.5, nwall_y + 0.10, 1.65), (6.0, 0.16, 3.3), mats["steel_dark"], parent=stadium_root, collection=col)
-    # Grey concrete party wall transitioning from NW gates to Studio Xavante apartment building (x = -57..-78)
-    add_box("NW_ConcretePartyWall", (-67.5, nwall_y + 0.25, 2.80), (21.5, 0.55, 5.6), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    # Grey concrete party wall transitioning from NW gates (-56.5) to Studio Xavante podium (-71.8)
+    add_box("NW_ConcretePartyWall", (-64.2, nwall_y + 0.25, 2.80), (15.5, 0.55, 5.6), mats["concrete_weathered"], parent=stadium_root, collection=col)
 
     add_box("West_ConcreteTower", (-15.0, -50.5, 5.8), (8.5, 6.2, 11.6), mats["concrete_weathered"], parent=stadium_root, collection=col)
 
@@ -2149,14 +2147,24 @@ def main():
 
     merge_meshes_by_material(col)
 
+    tmp_glb = OUTPUT_GLB + ".tmp.glb"
     bpy.ops.export_scene.gltf(
-        filepath=OUTPUT_GLB,
+        filepath=tmp_glb,
         export_format="GLB",
         export_apply=True,
         export_normals=True,
         export_materials="EXPORT",
         export_image_format="AUTO",
     )
+    import time
+    for attempt in range(5):
+        try:
+            os.replace(tmp_glb, OUTPUT_GLB)
+            break
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.5)
     size_mb = os.path.getsize(OUTPUT_GLB) / (1024 * 1024)
     print(f"[Export] Exported Street-View-refined GLB: {OUTPUT_GLB} ({size_mb:.2f} MB)")
 
