@@ -12,7 +12,7 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=25';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=35';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Física do jogador (em metros)
@@ -143,11 +143,11 @@ sunLight.position.set(140, 75, -160);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
 sunLight.shadow.camera.near = 20;
-sunLight.shadow.camera.far = 450;
-sunLight.shadow.camera.left = -130;
-sunLight.shadow.camera.right = 130;
-sunLight.shadow.camera.top = 130;
-sunLight.shadow.camera.bottom = -130;
+sunLight.shadow.camera.far = 550;
+sunLight.shadow.camera.left = -210;
+sunLight.shadow.camera.right = 210;
+sunLight.shadow.camera.top = 210;
+sunLight.shadow.camera.bottom = -210;
 sunLight.shadow.bias = -0.0005;
 sunLight.shadow.normalBias = 0.04;
 scene.add(sunLight);
@@ -478,38 +478,51 @@ function teleportTo(preset, notify = true) {
     player.position.set(0, y + 0.15, 0);
     player.velocity.set(0, 0, 0);
     setFlyMode(false, false);
-    lookAtPoint(new THREE.Vector3(56, y + 6, 0));
+    lookAtPoint(new THREE.Vector3(-19, y + 6, 53));
     if (notify) showToast('Teleporte: Centro do Campo');
   } else if (preset === 'sideline') {
-    const y = getPitchHeightAt(0, 32);
-    player.position.set(0, y + 0.15, 32);
+    const y = getPitchHeightAt(-39.5, 12.5);
+    player.position.set(-39.5, y + 0.15, 12.5);
     player.velocity.set(0, 0, 0);
     setFlyMode(false, false);
-    lookAtPoint(new THREE.Vector3(0, y + 3, -38));
+    lookAtPoint(new THREE.Vector3(42, y + 4, 15));
     if (notify) showToast('Teleporte: Lateral (Pavilhão Social)');
   } else if (preset === 'stands') {
-    const sx = 0;
-    const sz = -48;
-    const y = getSurfaceHeightAt(sx, sz);
+    const sx = 44.3;
+    const sz = 15.8;
+    const y = getSurfaceHeightAt(sx, sz, 25);
     player.position.set(sx, y + 0.25, sz);
     player.velocity.set(0, 0, 0);
     setFlyMode(false, false);
-    lookAtPoint(new THREE.Vector3(0, 1.5, 10));
-    if (notify) showToast('Teleporte: Arquibancada Norte');
+    lookAtPoint(new THREE.Vector3(-55, 6, 18));
+    if (notify) showToast('Teleporte: Arquibancada Leste');
   } else if (preset === 'aerial') {
-    player.position.set(78, 42, 72);
+    player.position.set(-96, 72, 118);
     player.velocity.set(0, 0, 0);
     setFlyMode(true, false);
-    lookAtPoint(new THREE.Vector3(0, 2, 0));
+    lookAtPoint(new THREE.Vector3(6, 4, -6));
     if (notify) showToast('Teleporte: Vista Aérea (Modo Voo)');
   } else if (preset === 'entrance') {
-    // Em frente à fachada "ESTÁDIO BENTO FREITAS" e à rampa do Pavilhão Social (rua Sul)
-    const y = getSurfaceHeightAt(54, 68, 10);
-    player.position.set(54, y + 0.15, 68);
+    // Ponto exato da R. Dr. João Pessoa (670) vendo a entrada recuada "ESTÁDIO BENTO FREITAS",
+    // o avanço do Pavilhão Social com galeria caminhável embaixo, a rampa e o recuo ao norte!
+    const ex = -84.6;
+    const ez = 45.2;
+    const y = getSurfaceHeightAt(ex, ez, 12);
+    player.position.set(ex, y + 0.15, ez);
     player.velocity.set(0, 0, 0);
     setFlyMode(false, false);
-    lookAtPoint(new THREE.Vector3(44, 5.5, 54));
-    if (notify) showToast('Teleporte: Entrada Principal e Rampa Social');
+    lookAtPoint(new THREE.Vector3(-67.0, 4.8, 16.0));
+    if (notify) showToast('Teleporte: Entrada Principal e Galeria das Sociais');
+  } else if (preset === 'posto') {
+    // Esquina NE: Posto do Brasil, Rua General Neto e ponte do Canal do Pepino
+    const px = 76.0;
+    const pz = -124.0;
+    const y = getSurfaceHeightAt(px, pz, 12);
+    player.position.set(px, y + 0.15, pz);
+    player.velocity.set(0, 0, 0);
+    setFlyMode(false, false);
+    lookAtPoint(new THREE.Vector3(60, 4.5, -104));
+    if (notify) showToast('Teleporte: Posto do Brasil / Esquina NE');
   }
 }
 
@@ -579,26 +592,26 @@ loader.load(
     stadiumBounds.getSize(stadiumSize);
     stadiumBounds.getCenter(stadiumCenter);
 
-    // Atualiza posição dos refletores noturnos de acordo com o tamanho real do estádio
-    const fx = stadiumSize.x * 0.36;
-    const fz = stadiumSize.z * 0.34;
-    const fy = stadiumBounds.max.y + 12;
+    // Posiciona refletores noturnos nas 3 torres reais + fileira na cobertura do Pavilhão Social
     const corners = [
-      [stadiumCenter.x + fx, fy, stadiumCenter.z + fz],
-      [stadiumCenter.x - fx, fy, stadiumCenter.z + fz],
-      [stadiumCenter.x + fx, fy, stadiumCenter.z - fz],
-      [stadiumCenter.x - fx, fy, stadiumCenter.z - fz],
+      [62, 36, -4],   // Torre NE (Leste-Norte)
+      [44, 36, 48],   // Torre SE (Leste-Sul)
+      [-31, 36, -39], // Torre NW (Oeste-Norte)
+      [-52, 20, 26],  // Refletores na cobertura do Pavilhão Social (SW)
     ];
     floodLights.forEach((light, i) => {
       light.position.set(...corners[i]);
     });
 
-    // Constrói árvore BVH para colisão em tempo real na malha exata do GLB
+    // Constrói árvore BVH para colisão em tempo real na malha exata do GLB (ignorando NoCollide_ como copas/redes)
     setLoadingUI('Construindo malha de colisão exata (BVH)...', 88);
     await new Promise((r) => setTimeout(r, 40));
 
     for (let i = 0; i < meshes.length; i++) {
       const mesh = meshes[i];
+      if (mesh.name && mesh.name.startsWith('NoCollide_')) {
+        continue;
+      }
       mesh.geometry.computeBoundsTree();
       mesh.updateMatrixWorld(true);
       const worldScale = new THREE.Vector3();
@@ -1021,6 +1034,8 @@ window.addEventListener('keydown', (e) => {
     teleportTo('aerial', true);
   } else if (e.code === 'Digit5' && !e.repeat) {
     teleportTo('entrance', true);
+  } else if (e.code === 'Digit6' && !e.repeat) {
+    teleportTo('posto', true);
   }
 });
 
@@ -1178,14 +1193,14 @@ function getCompassLabel(yaw) {
   const fx = -Math.sin(yaw);
   const fz = -Math.cos(yaw);
   const deg = ((Math.atan2(fx, -fz) * 180) / Math.PI + 360) % 360;
-  if (deg >= 337.5 || deg < 22.5) return 'Norte (Arquibancada)';
-  if (deg < 67.5) return 'Nordeste';
-  if (deg < 112.5) return 'Leste (A Maior e Mais Fiel)';
-  if (deg < 157.5) return 'Sudeste';
-  if (deg < 202.5) return 'Sul (Pavilhão Social)';
-  if (deg < 247.5) return 'Sudoeste';
-  if (deg < 292.5) return 'Oeste';
-  return 'Noroeste (Saída Ambulância)';
+  if (deg >= 337.5 || deg < 22.5) return 'Norte (Arq. Norte / Prédios)';
+  if (deg < 67.5) return 'Nordeste (Posto / Ambulância)';
+  if (deg < 112.5) return 'Leste (Arq. Leste / Canal)';
+  if (deg < 157.5) return 'Sudeste (Av. JK / Curva SE)';
+  if (deg < 202.5) return 'Sul (A Maior e Mais Fiel)';
+  if (deg < 247.5) return 'Sudoeste (Entrada / Butuí)';
+  if (deg < 292.5) return 'Oeste (Pavilhão / R. João Pessoa)';
+  return 'Noroeste (Cabines / 7 de Setembro)';
 }
 
 // Loop principal
