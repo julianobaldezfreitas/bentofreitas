@@ -12,7 +12,7 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=39';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=64';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Física do jogador (em metros)
@@ -44,9 +44,32 @@ const CANAL_POINTS_XZ = [
   [118.5, 225.0],
 ];
 
+// Referência georreferenciada do estádio (19.585°) e 4 portas interativas sob as escadas da Arquibancada Sul
+const PITCH_AZIMUTH_RAD = THREE.MathUtils.degToRad(19.585);
+const COS_AZ = Math.cos(PITCH_AZIMUTH_RAD);
+const SIN_AZ = Math.sin(PITCH_AZIMUTH_RAD);
+const DOOR_W = 1.40;
+const DOOR_H = 2.02;
+const DOOR_THICK = 0.08;
+const SOUTH_DOORS_SPEC = [
+  { id: 'E1', label: 'Acesso Sul 1 (Leste)', yStad: 27.5, hingeSide: 1 },
+  { id: 'E2', label: 'Acesso Sul 2 (Centro-Leste)', yStad: 9.5, hingeSide: -1 },
+  { id: 'W1', label: 'Acesso Sul 3 (Centro-Oeste)', yStad: -9.5, hingeSide: 1 },
+  { id: 'W2', label: 'Acesso Sul 4 (Oeste)', yStad: -26.5, hingeSide: -1 },
+];
+
+function stadiumToWorld(xStad, yStad, zStad = 0) {
+  return new THREE.Vector3(
+    -xStad * SIN_AZ + yStad * COS_AZ,
+    zStad,
+    xStad * COS_AZ + yStad * SIN_AZ
+  );
+}
+
 // Elementos de UI
 const canvas = document.getElementById('game-canvas');
 const waterOverlay = document.getElementById('water-overlay');
+const interactPrompt = document.getElementById('interact-prompt');
 const loadingScreen = document.getElementById('loading-screen');
 const loadingStatus = document.getElementById('loading-status');
 const progressBar = document.getElementById('progress-bar');
@@ -201,6 +224,277 @@ const waterUniforms = {
 let canalWaterMesh = null;
 let underwaterBubbles = null;
 let bubbleBaseOffsets = null;
+const interactiveDoors = [];
+let activeDoor = null;
+let chainlinkMeshMaterial = null;
+
+function createSouthEmergencyDoors() {
+  const matMetal = new THREE.MeshStandardMaterial({ color: 0x22272f, roughness: 0.52, metalness: 0.48 });
+  const matInset = new THREE.MeshStandardMaterial({ color: 0x161a20, roughness: 0.65, metalness: 0.35 });
+  const matRedTrim = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.62, metalness: 0.12 });
+  const matHandle = new THREE.MeshStandardMaterial({ color: 0xdbe2ea, roughness: 0.25, metalness: 0.85 });
+  const matGlass = new THREE.MeshStandardMaterial({ color: 0x182530, roughness: 0.15, metalness: 0.35 });
+  const matHinge = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4, metalness: 0.75 });
+
+  const baseYaw = -PITCH_AZIMUTH_RAD;
+  const allStandDoors = [
+    ...SOUTH_DOORS_SPEC.map((s) => ({ ...s, xDoor: 56.18, inwardSign: 1 })),
+    { id: 'NW2', yStad: -24.5, hingeSide: -1, label: 'Acesso Norte 1 (Oeste)', xDoor: -56.18, inwardSign: -1 },
+    { id: 'NW1', yStad: -9.0, hingeSide: 1, label: 'Acesso Norte 2 (Centro-Oeste)', xDoor: -56.18, inwardSign: -1 },
+    { id: 'NE2', yStad: 8.5, hingeSide: -1, label: 'Acesso Norte 3 (Centro-Leste)', xDoor: -56.18, inwardSign: -1 },
+    { id: 'NE1', yStad: 23.5, hingeSide: 1, label: 'Acesso Norte 4 (Leste)', xDoor: -56.18, inwardSign: -1 },
+  ];
+
+  for (const spec of allStandDoors) {
+    const hingeYStad = spec.yStad + spec.hingeSide * (DOOR_W * 0.5);
+    const hingeWorld = stadiumToWorld(spec.xDoor, hingeYStad, 0.02);
+    const centerWorld = stadiumToWorld(spec.xDoor, spec.yStad, 1.02);
+
+    const pivot = new THREE.Group();
+    pivot.name = `InteractiveDoor_${spec.id}`;
+    pivot.position.copy(hingeWorld);
+    pivot.rotation.y = baseYaw;
+
+    const leafCenterX = -spec.hingeSide * (DOOR_W * 0.5);
+    const latchX = -spec.hingeSide * (DOOR_W - 0.14);
+
+    // Folha metálica principal da porta
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W, DOOR_H, DOOR_THICK), matMetal);
+    leaf.position.set(leafCenterX, DOOR_H * 0.5, 0);
+    leaf.castShadow = true;
+    leaf.receiveShadow = true;
+    pivot.add(leaf);
+
+    // Painel baixo rebaixado e faixa vermelha de identificação Xavante nos dois lados
+    for (const faceSign of [-1, 1]) {
+      const zFace = faceSign * (DOOR_THICK * 0.5 + 0.006);
+      const lowPanel = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W - 0.26, 0.78, 0.014), matInset);
+      lowPanel.position.set(leafCenterX, 0.52, zFace);
+      pivot.add(lowPanel);
+
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W - 0.12, 0.16, 0.016), matRedTrim);
+      stripe.position.set(leafCenterX, 1.04, zFace);
+      pivot.add(stripe);
+
+      // Visor superior com 2 barras metálicas
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.34, 0.014), matGlass);
+      glass.position.set(leafCenterX, 1.56, zFace);
+      pivot.add(glass);
+
+      for (const barY of [1.48, 1.64]) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.70, 0.026, 0.024), matHandle);
+        bar.position.set(leafCenterX, barY, zFace + faceSign * 0.008);
+        pivot.add(bar);
+      }
+
+      // Espelho + maçaneta metálica (frente e verso)
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.20, 0.018), matHandle);
+      plate.position.set(latchX, 1.00, zFace + faceSign * 0.008);
+      pivot.add(plate);
+
+      const lever = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.028, 0.03), matHandle);
+      lever.position.set(latchX + spec.hingeSide * 0.05, 1.00, zFace + faceSign * 0.042);
+      pivot.add(lever);
+    }
+
+    // 3 dobradiças metálicas na lateral do pivô
+    for (const hy of [0.30, 1.02, 1.74]) {
+      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.12, 8), matHinge);
+      hinge.position.set(0, hy, 0);
+      pivot.add(hinge);
+    }
+
+    scene.add(pivot);
+    interactiveDoors.push({
+      ...spec,
+      pivot,
+      hingeWorld,
+      centerWorld,
+      baseYaw,
+      width: DOOR_W,
+      height: DOOR_H,
+      thick: DOOR_THICK,
+      openAngle: spec.inwardSign * spec.hingeSide * THREE.MathUtils.degToRad(95),
+      angle: 0,
+      isOpen: false,
+    });
+  }
+
+  // Porta de tela com contorno amarelo no muro preto NW (x_stad in [-23.0, -21.4], y_stad = -41.27):
+  // acesso interativo entre o campo e a área da torcida/pátio noroeste (abre 95° para dentro!)
+  const nwGateW = 1.56;
+  const nwGateH = 1.88;
+  const nwGateThick = 0.075;
+  const nwFrameT = 0.075;
+  const nwBaseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
+  const nwHingeWorld = stadiumToWorld(-22.98, -41.27, 0.02);
+  const nwCenterWorld = stadiumToWorld(-22.20, -41.27, 0.96);
+
+  const matYellowFrame = new THREE.MeshStandardMaterial({ color: 0xf5cc0f, roughness: 0.42, metalness: 0.25 });
+  const matGateMesh = chainlinkMeshMaterial
+    ? chainlinkMeshMaterial.clone()
+    : new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.45, metalness: 0.55, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
+  if (chainlinkMeshMaterial) {
+    matGateMesh.transparent = true;
+    matGateMesh.alphaTest = 0.15;
+    matGateMesh.depthWrite = true;
+    matGateMesh.side = THREE.DoubleSide;
+  }
+
+  const nwPivot = new THREE.Group();
+  nwPivot.name = 'InteractiveDoor_NW_YellowGate';
+  nwPivot.position.copy(nwHingeWorld);
+  nwPivot.rotation.y = nwBaseYaw;
+
+  const nwLeafCx = nwGateW * 0.5;
+  // Contorno metálico AMARELO nos 4 lados + travessa horizontal central
+  const frameL = new THREE.Mesh(new THREE.BoxGeometry(nwFrameT, nwGateH, nwGateThick), matYellowFrame);
+  frameL.position.set(nwFrameT * 0.5, nwGateH * 0.5, 0);
+  nwPivot.add(frameL);
+
+  const frameR = new THREE.Mesh(new THREE.BoxGeometry(nwFrameT, nwGateH, nwGateThick), matYellowFrame);
+  frameR.position.set(nwGateW - nwFrameT * 0.5, nwGateH * 0.5, 0);
+  nwPivot.add(frameR);
+
+  const frameT = new THREE.Mesh(new THREE.BoxGeometry(nwGateW, nwFrameT, nwGateThick), matYellowFrame);
+  frameT.position.set(nwLeafCx, nwGateH - nwFrameT * 0.5, 0);
+  nwPivot.add(frameT);
+
+  const frameB = new THREE.Mesh(new THREE.BoxGeometry(nwGateW, nwFrameT, nwGateThick), matYellowFrame);
+  frameB.position.set(nwLeafCx, nwFrameT * 0.5, 0);
+  nwPivot.add(frameB);
+
+  const midBar = new THREE.Mesh(new THREE.BoxGeometry(nwGateW - nwFrameT * 1.6, 0.05, 0.05), matYellowFrame);
+  midBar.position.set(nwLeafCx, nwGateH * 0.5, 0);
+  nwPivot.add(midBar);
+
+  // Painel interno em tela losangular metálica vazada (UVs métricos compatíveis com Pav_Alambrado_Mesh!)
+  const innerW = nwGateW - nwFrameT * 1.8;
+  const innerH = nwGateH - nwFrameT * 1.8;
+  const meshGeo = new THREE.PlaneGeometry(innerW, innerH);
+  const uvAttr = meshGeo.attributes.uv;
+  for (let ui = 0; ui < uvAttr.count; ui++) {
+    uvAttr.setXY(ui, uvAttr.getX(ui) * innerW * 1.9, uvAttr.getY(ui) * innerH * 1.9);
+  }
+  uvAttr.needsUpdate = true;
+  const meshPanel = new THREE.Mesh(meshGeo, matGateMesh);
+  meshPanel.position.set(nwLeafCx, nwGateH * 0.5, 0);
+  meshPanel.castShadow = false;
+  nwPivot.add(meshPanel);
+
+  // Maçaneta / trinco dos dois lados + 3 dobradiças metálicas
+  for (const faceSign of [-1, 1]) {
+    const latch = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.04, 0.04), matHandle);
+    latch.position.set(nwGateW - 0.12, nwGateH * 0.5, faceSign * (nwGateThick * 0.5 + 0.02));
+    nwPivot.add(latch);
+  }
+  for (const hy of [0.28, 0.94, 1.60]) {
+    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.12, 8), matHinge);
+    hinge.position.set(0, hy, 0);
+    nwPivot.add(hinge);
+  }
+
+  scene.add(nwPivot);
+  interactiveDoors.push({
+    id: 'NW_Gate',
+    label: 'Portão Noroeste (Campo / Torcida)',
+    hingeSide: -1,
+    pivot: nwPivot,
+    hingeWorld: nwHingeWorld,
+    centerWorld: nwCenterWorld,
+    baseYaw: nwBaseYaw,
+    width: nwGateW,
+    height: nwGateH,
+    thick: nwGateThick,
+    openAngle: -THREE.MathUtils.degToRad(95),
+    angle: 0,
+    isOpen: false,
+  });
+}
+
+function playDoorSound(opening) {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    // Clique metálico da fechadura
+    const clickOsc = ctx.createOscillator();
+    const clickGain = ctx.createGain();
+    clickOsc.type = 'triangle';
+    clickOsc.frequency.setValueAtTime(opening ? 520 : 380, now);
+    clickOsc.frequency.exponentialRampToValueAtTime(opening ? 220 : 140, now + 0.06);
+    clickGain.gain.setValueAtTime(0.12, now);
+    clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    clickOsc.connect(clickGain);
+    clickGain.connect(ctx.destination);
+    clickOsc.start(now);
+    clickOsc.stop(now + 0.08);
+
+    // Som suave do movimento metálico da folha
+    const swishOsc = ctx.createOscillator();
+    const swishGain = ctx.createGain();
+    swishOsc.type = 'sine';
+    swishOsc.frequency.setValueAtTime(opening ? 150 : 210, now + 0.05);
+    swishOsc.frequency.linearRampToValueAtTime(opening ? 210 : 120, now + 0.28);
+    swishGain.gain.setValueAtTime(0.045, now + 0.05);
+    swishGain.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
+    swishOsc.connect(swishGain);
+    swishGain.connect(ctx.destination);
+    swishOsc.start(now + 0.05);
+    swishOsc.stop(now + 0.31);
+  } catch {
+    // ignora erro de áudio
+  }
+}
+
+function toggleDoor(door) {
+  if (!door) return;
+  door.isOpen = !door.isOpen;
+  playDoorSound(door.isOpen);
+  showToast(door.isOpen ? `Porta aberta: ${door.label}` : `Porta fechada: ${door.label}`);
+  updateDoorPrompt();
+}
+
+function updateDoorPrompt() {
+  if (!interactPrompt) return;
+  if (!isPlaying || !activeDoor) {
+    interactPrompt.classList.add('hidden');
+    return;
+  }
+  const verb = activeDoor.isOpen ? 'Fechar porta' : 'Abrir porta';
+  const hint = isTouchViewport() ? 'Toque' : 'O / Clique';
+  interactPrompt.textContent = `${verb} — ${activeDoor.label} [${hint}]`;
+  interactPrompt.classList.remove('hidden');
+}
+
+function updateInteractiveDoors(dt) {
+  let nearest = null;
+  let nearestDist = 4.2;
+  const eyeX = player.position.x;
+  const eyeY = player.position.y + player.eyeHeight;
+  const eyeZ = player.position.z;
+  const lerpK = 1 - Math.exp(-8.5 * dt);
+
+  for (let i = 0; i < interactiveDoors.length; i++) {
+    const d = interactiveDoors[i];
+    const targetAngle = d.isOpen ? d.openAngle : 0;
+    if (Math.abs(targetAngle - d.angle) > 0.0005) {
+      d.angle += (targetAngle - d.angle) * lerpK;
+      d.pivot.rotation.y = d.baseYaw + d.angle;
+    }
+
+    const dist = Math.hypot(eyeX - d.centerWorld.x, eyeY - d.centerWorld.y, eyeZ - d.centerWorld.z);
+    if (dist < nearestDist) {
+      nearestDist = dist;
+      nearest = d;
+    }
+  }
+
+  if (nearest !== activeDoor) {
+    activeDoor = nearest;
+    updateDoorPrompt();
+  }
+}
 
 function createCanalWaterSurface() {
   const positions = [];
@@ -1127,6 +1421,13 @@ loader.load(
           }
           // Garante visibilidade de superfícies finas vistas por dentro/fora
           mat.side = THREE.DoubleSide;
+          if (mat.name === 'Mat_Chainlink_Mesh') {
+            mat.transparent = true;
+            mat.alphaTest = 0.15;
+            mat.depthWrite = true;
+            child.castShadow = false;
+            chainlinkMeshMaterial = mat;
+          }
           mat.needsUpdate = true;
         }
       }
@@ -1143,12 +1444,15 @@ loader.load(
     underwaterBubbles = createUnderwaterBubbles();
     scene.add(underwaterBubbles);
 
+    // Cria as 4 portas metálicas articuladas interativas abaixo das escadas de emergência da Arquibancada Sul
+    createSouthEmergencyDoors();
+
     // Posiciona refletores noturnos nas 3 torres reais + fileira na cobertura do Pavilhão Social
     const corners = [
       [62, 36, -4],   // Torre NE (Leste-Norte)
       [44, 36, 48],   // Torre SE (Leste-Sul)
       [-31, 36, -39], // Torre NW (Oeste-Norte)
-      [-52, 20, 26],  // Refletores na cobertura do Pavilhão Social (SW)
+      [-53, 20, 29],  // Refletores na cobertura do Pavilhão Social (SW)
     ];
     floodLights.forEach((light, i) => {
       light.position.set(...corners[i]);
@@ -1312,6 +1616,55 @@ function resolveCollisions() {
     }
   }
 
+  // Colisão dinâmica contra as portas/portões articulados (bloqueiam quando fechados, liberam passagem quando abertos!)
+  for (let i = 0; i < interactiveDoors.length; i++) {
+    const d = interactiveDoors[i];
+    const doorW = d.width ?? DOOR_W;
+    const doorH = d.height ?? DOOR_H;
+    const doorThick = d.thick ?? DOOR_THICK;
+    if (worldStart.y - PLAYER_RADIUS > doorH + 0.05 || worldEnd.y + PLAYER_RADIUS < 0) {
+      continue;
+    }
+    const dx = worldStart.x - d.hingeWorld.x;
+    const dz = worldStart.z - d.hingeWorld.z;
+    if (dx * dx + dz * dz > (doorW + PLAYER_RADIUS + 0.4) ** 2) {
+      continue;
+    }
+    const theta = d.baseYaw + d.angle;
+    const c = Math.cos(theta);
+    const s = Math.sin(theta);
+    const lx = dx * c - dz * s;
+    const lz = dx * s + dz * c;
+
+    const minX = d.hingeSide > 0 ? -doorW : 0;
+    const maxX = d.hingeSide > 0 ? 0 : doorW;
+    const halfT = doorThick * 0.5;
+    const clx = Math.max(minX, Math.min(maxX, lx));
+    const clz = Math.max(-halfT, Math.min(halfT, lz));
+    const ex = lx - clx;
+    const ez = lz - clz;
+    const distSq = ex * ex + ez * ez;
+
+    if (distSq < PLAYER_RADIUS * PLAYER_RADIUS) {
+      let plx = 0;
+      let plz = 0;
+      if (distSq > 1e-8) {
+        const dist = Math.sqrt(distSq);
+        const push = PLAYER_RADIUS - dist;
+        plx = (ex / dist) * push;
+        plz = (ez / dist) * push;
+      } else {
+        plz = (lz >= 0 ? 1 : -1) * (PLAYER_RADIUS + halfT);
+      }
+      const pwx = plx * c + plz * s;
+      const pwz = -plx * s + plz * c;
+      worldStart.x += pwx;
+      worldStart.z += pwz;
+      worldEnd.x += pwx;
+      worldEnd.z += pwz;
+    }
+  }
+
   player.position.set(worldStart.x, worldStart.y - PLAYER_RADIUS, worldStart.z);
   return hitGround;
 }
@@ -1383,6 +1736,12 @@ function exitToMenu() {
 
 playBtn.addEventListener('click', enterGame);
 if (hudMenuBtn) hudMenuBtn.addEventListener('click', exitToMenu);
+if (interactPrompt) {
+  interactPrompt.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (activeDoor) toggleDoor(activeDoor);
+  });
+}
 
 // Joystick analógico virtual (dedo esquerdo — multi-touch independente)
 if (joystickZone && joystickKnob) {
@@ -1501,12 +1860,22 @@ document.addEventListener('pointerlockchange', () => {
 });
 
 // Rotação por arraste no canvas (desktop sem Pointer Lock + dedo direito no celular)
+let pointerDownX = 0;
+let pointerDownY = 0;
 canvas.addEventListener('pointerdown', (e) => {
-  if (!isPlaying || isPointerLocked) return;
+  if (!isPlaying) return;
+  if (isPointerLocked) {
+    if (e.button === 0 && activeDoor) {
+      toggleDoor(activeDoor);
+    }
+    return;
+  }
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (e.pointerId === touchInput.joyPointerId) return;
   isDraggingLook = true;
   lookPointerId = e.pointerId;
+  pointerDownX = e.clientX;
+  pointerDownY = e.clientY;
   lastPointerX = e.clientX;
   lastPointerY = e.clientY;
   canvas.setPointerCapture?.(e.pointerId);
@@ -1527,6 +1896,10 @@ canvas.addEventListener('pointermove', (e) => {
 
 const endLookPointer = (e) => {
   if (e.pointerId !== lookPointerId) return;
+  const moved = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
+  if (e.type === 'pointerup' && moved < 6 && activeDoor) {
+    toggleDoor(activeDoor);
+  }
   isDraggingLook = false;
   lookPointerId = null;
 };
@@ -1568,6 +1941,8 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code === 'KeyF' && !e.repeat) {
     setFlyMode(!player.flyMode, true);
+  } else if ((e.code === 'KeyO' || e.code === 'Enter') && !e.repeat && isPlaying && activeDoor) {
+    toggleDoor(activeDoor);
   } else if (e.code === 'KeyT' && !e.repeat) {
     applyTimePreset(currentPresetIndex + 1, true);
   } else if (e.code === 'KeyM' && !e.repeat) {
@@ -1938,6 +2313,7 @@ function animate() {
       skyDome.position.copy(camera.position);
     } else {
       updatePlayer(dt);
+      updateInteractiveDoors(dt);
     }
   }
 

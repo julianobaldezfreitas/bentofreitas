@@ -77,6 +77,7 @@
             <div class="control-item"><kbd>Espaço</kbd><span>Pular / Subir (voo e água)</span></div>
             <div class="control-item"><kbd>C</kbd> / <kbd>Ctrl</kbd><span>Descer (voo) / Mergulhar</span></div>
             <div class="control-item"><kbd>F</kbd><span>Alternar Caminhar / Voar</span></div>
+            <div class="control-item"><kbd>O</kbd> / <kbd>Clique</kbd><span>Abrir / Fechar portas</span></div>
             <div class="control-item"><kbd>T</kbd><span>Mudar horário (Dia / Pôr do Sol / Noite)</span></div>
             <div class="control-item"><kbd>1</kbd>-<kbd>7</kbd><span>Pontos de teleporte</span></div>
             <div class="control-item"><kbd>-</kbd> / <kbd>+</kbd><span>Ajustar sensibilidade</span></div>
@@ -98,6 +99,7 @@
       <!-- HUD durante o jogo -->
       <div id="hud" class="hidden">
         <div id="crosshair"></div>
+        <button id="interact-prompt" class="interact-prompt hidden" type="button"></button>
 
         <div class="hud-top-left">
           <div class="hud-pill" id="mode-indicator">Modo: Caminhando</div>
@@ -132,6 +134,7 @@
           <span><kbd>Shift</kbd> Correr</span>
           <span><kbd>Espaço</kbd> Pular</span>
           <span><kbd>F</kbd> Voar</span>
+          <span><kbd>O</kbd> Portas</span>
           <span><kbd>T</kbd> Horário</span>
           <span><kbd>1-7</kbd> Teleporte</span>
           <span><kbd>ESC</kbd> Menu</span>
