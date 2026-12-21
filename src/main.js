@@ -12,7 +12,7 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=72';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=73';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Física do jogador (em metros)
@@ -1438,6 +1438,14 @@ loader.load(
             mat.depthWrite = true;
             child.castShadow = false;
             chainlinkMeshMaterial = mat;
+          }
+          if (mat.name === 'Mat_Pitch_Win_Glass') {
+            mat.transparent = true;
+            mat.opacity = 0.22;
+            mat.roughness = 0.08;
+            mat.metalness = 0.15;
+            mat.depthWrite = false;
+            child.castShadow = false;
           }
           mat.needsUpdate = true;
         }

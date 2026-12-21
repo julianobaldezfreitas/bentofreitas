@@ -736,6 +736,42 @@ def add_sloped_railing(name, p_start, p_end, mat_rail, height=1.1, post_spacing=
 # Stadium Architecture Builders
 # ---------------------------------------------------------------------------
 
+def add_curved_lower_wall_with_window(
+    prefix, pt_fn, a0, a1, base_z, mat_wall, mat_frame, mat_glass,
+    has_window=True, win_w=1.02, win_z0=1.60, win_z1=2.10, parent=None, collection=None,
+):
+    """Builds a curved lower black perimeter wall segment with a real see-through cutout window + 4-sided frame + clear glass."""
+    p0_in, p1_in = pt_fn(a0, -0.5), pt_fn(a1, -0.5)
+    p0_out, p1_out = pt_fn(a0, 0.05), pt_fn(a1, 0.05)
+    chord_len = math.hypot(p1_in[0] - p0_in[0], p1_in[1] - p0_in[1])
+    if (not has_window) or (chord_len < win_w + 0.45):
+        add_quad_prism(prefix, p0_in, p1_in, p1_out, p0_out, 0.0, base_z, mat_wall, parent=parent, collection=collection)
+        return
+
+    def lerp_pt(pa, pb, u):
+        return (pa[0] + (pb[0] - pa[0]) * u, pa[1] + (pb[1] - pa[1]) * u)
+
+    half_u = (win_w * 0.5) / chord_len
+    uL, uR = 0.5 - half_u, 0.5 + half_u
+    # Muro preto sólido à esquerda e à direita da janela, mais peitoril (0..win_z0) e verga (win_z1..base_z)
+    add_quad_prism(f"{prefix}_WallL", p0_in, lerp_pt(p0_in, p1_in, uL), lerp_pt(p0_out, p1_out, uL), p0_out, 0.0, base_z, mat_wall, parent=parent, collection=collection)
+    add_quad_prism(f"{prefix}_WallR", lerp_pt(p0_in, p1_in, uR), p1_in, p1_out, lerp_pt(p0_out, p1_out, uR), 0.0, base_z, mat_wall, parent=parent, collection=collection)
+    add_quad_prism(f"{prefix}_WallBot", lerp_pt(p0_in, p1_in, uL), lerp_pt(p0_in, p1_in, uR), lerp_pt(p0_out, p1_out, uR), lerp_pt(p0_out, p1_out, uL), 0.0, win_z0, mat_wall, parent=parent, collection=collection)
+    add_quad_prism(f"{prefix}_WallTop", lerp_pt(p0_in, p1_in, uL), lerp_pt(p0_in, p1_in, uR), lerp_pt(p0_out, p1_out, uR), lerp_pt(p0_out, p1_out, uL), win_z1, base_z, mat_wall, parent=parent, collection=collection)
+
+    # Moldura de concreto nos 4 lados atravessando toda a espessura do muro + vidro translúcido ao centro
+    p0_fi, p1_fi = pt_fn(a0, -0.53), pt_fn(a1, -0.53)
+    p0_fo, p1_fo = pt_fn(a0, 0.08), pt_fn(a1, 0.08)
+    ft_u = 0.055 / chord_len
+    add_quad_prism(f"{prefix}_WinSill", lerp_pt(p0_fi, p1_fi, uL), lerp_pt(p0_fi, p1_fi, uR), lerp_pt(p0_fo, p1_fo, uR), lerp_pt(p0_fo, p1_fo, uL), win_z0, win_z0 + 0.055, mat_frame, parent=parent, collection=collection)
+    add_quad_prism(f"{prefix}_WinHead", lerp_pt(p0_fi, p1_fi, uL), lerp_pt(p0_fi, p1_fi, uR), lerp_pt(p0_fo, p1_fo, uR), lerp_pt(p0_fo, p1_fo, uL), win_z1 - 0.055, win_z1, mat_frame, parent=parent, collection=collection)
+    add_quad_prism(f"{prefix}_WinJambL", lerp_pt(p0_fi, p1_fi, uL), lerp_pt(p0_fi, p1_fi, uL + ft_u), lerp_pt(p0_fo, p1_fo, uL + ft_u), lerp_pt(p0_fo, p1_fo, uL), win_z0 + 0.05, win_z1 - 0.05, mat_frame, parent=parent, collection=collection)
+    add_quad_prism(f"{prefix}_WinJambR", lerp_pt(p0_fi, p1_fi, uR - ft_u), lerp_pt(p0_fi, p1_fi, uR), lerp_pt(p0_fo, p1_fo, uR), lerp_pt(p0_fo, p1_fo, uR - ft_u), win_z0 + 0.05, win_z1 - 0.05, mat_frame, parent=parent, collection=collection)
+    p0_gi, p1_gi = pt_fn(a0, -0.24), pt_fn(a1, -0.24)
+    p0_go, p1_go = pt_fn(a0, -0.21), pt_fn(a1, -0.21)
+    add_quad_prism(f"{prefix}_WinGlass", lerp_pt(p0_gi, p1_gi, uL + ft_u), lerp_pt(p0_gi, p1_gi, uR - ft_u), lerp_pt(p0_go, p1_go, uR - ft_u), lerp_pt(p0_go, p1_go, uL + ft_u), win_z0 + 0.05, win_z1 - 0.05, mat_glass, parent=parent, collection=collection)
+
+
 def build_stepped_stand(
     name, length, num_steps, step_depth, step_height, base_z,
     mat_concrete, mat_wall, mat_rail, mat_parapet, origin, rot_z=0.0,
@@ -743,6 +779,8 @@ def build_stepped_stand(
     mat_back_ext=None, paint_red_tiers=False, open_back_frame=False,
     parapet_height=2.1, side_wall_left=True, side_wall_right=True,
     lower_door_positions=None, lower_door_w=1.48, lower_door_h=2.08,
+    lower_win_positions=None, lower_win_w=1.05, lower_win_z0=1.60, lower_win_z1=2.10,
+    mat_win_glass=None,
     parent_root=None, collection=None,
 ):
     parent = bpy.data.objects.new(name, None)
@@ -759,23 +797,49 @@ def build_stepped_stand(
     total_depth = num_steps * step_depth
     top_z = base_z + num_steps * step_height
 
-    # 1. Lower black perimeter wall (with optional real walk-through doorway cutouts) + railing
+    # 1. Lower black perimeter wall (with real walk-through doorway cutouts AND real see-through window cutouts!) + railing
+    openings = []
     if lower_door_positions:
-        sorted_doors = sorted(lower_door_positions)
+        for dx_d in lower_door_positions:
+            openings.append((dx_d, lower_door_w, "door"))
+    if lower_win_positions:
+        for wx_w in lower_win_positions:
+            openings.append((wx_w, lower_win_w, "win"))
+
+    if openings:
+        openings.sort(key=lambda item: item[0])
         cursor = -length / 2.0
-        half_dw = lower_door_w * 0.5
         seg_idx = 0
-        for dx_d in sorted_doors:
-            dl = max(cursor, dx_d - half_dw)
-            dr = min(length / 2.0, dx_d + half_dw)
-            if dl - cursor > 0.05:
-                link_child(add_box(f"{name}_LowerWall_s{seg_idx}", ((cursor + dl) * 0.5, -0.25, base_z / 2.0), (dl - cursor, 0.5, base_z), mat_wall, collection=collection))
+        win_idx = 0
+        for cx_o, ow, kind in openings:
+            ol = max(cursor, cx_o - ow * 0.5)
+            or_ = min(length / 2.0, cx_o + ow * 0.5)
+            if ol - cursor > 0.04:
+                link_child(add_box(f"{name}_LowerWall_s{seg_idx}", ((cursor + ol) * 0.5, -0.25, base_z / 2.0), (ol - cursor, 0.5, base_z), mat_wall, collection=collection))
                 seg_idx += 1
-            # Verga superior do muro acima do vão da porta (z = lower_door_h .. base_z)
-            lintel_h = max(0.12, base_z - lower_door_h)
-            link_child(add_box(f"{name}_LowerDoorLintel_{seg_idx}", ((dl + dr) * 0.5, -0.25, lower_door_h + lintel_h * 0.5), (dr - dl + 0.04, 0.5, lintel_h), mat_wall, collection=collection))
-            cursor = max(cursor, dr)
-        if length / 2.0 - cursor > 0.05:
+            if kind == "door":
+                # Verga superior do muro acima do vão da porta (z = lower_door_h .. base_z)
+                lintel_h = max(0.12, base_z - lower_door_h)
+                link_child(add_box(f"{name}_LowerDoorLintel_{seg_idx}", ((ol + or_) * 0.5, -0.25, lower_door_h + lintel_h * 0.5), (or_ - ol + 0.04, 0.5, lintel_h), mat_wall, collection=collection))
+            else:
+                # Janela real vazada de lado a lado (campo <-> interior da arquibancada!) com moldura nos 4 lados e vidro translúcido
+                w_span = or_ - ol
+                w_mid = (ol + or_) * 0.5
+                win_h = lower_win_z1 - lower_win_z0
+                link_child(add_box(f"{name}_WinWallBot_{win_idx}", (w_mid, -0.25, lower_win_z0 * 0.5), (w_span + 0.02, 0.5, lower_win_z0), mat_wall, collection=collection))
+                top_h = max(0.08, base_z - lower_win_z1)
+                link_child(add_box(f"{name}_WinWallTop_{win_idx}", (w_mid, -0.25, lower_win_z1 + top_h * 0.5), (w_span + 0.02, 0.5, top_h), mat_wall, collection=collection))
+                # Moldura de concreto nos 4 lados atravessando toda a espessura do muro (visível por dentro e por fora!)
+                ft = 0.055
+                link_child(add_box(f"{name}_WinSill_{win_idx}", (w_mid, -0.25, lower_win_z0 + ft * 0.5), (w_span + 0.04, 0.56, ft), mat_concrete, collection=collection))
+                link_child(add_box(f"{name}_WinHead_{win_idx}", (w_mid, -0.25, lower_win_z1 - ft * 0.5), (w_span + 0.04, 0.56, ft), mat_concrete, collection=collection))
+                link_child(add_box(f"{name}_WinJambL_{win_idx}", (ol + ft * 0.5, -0.25, lower_win_z0 + win_h * 0.5), (ft, 0.56, win_h - ft * 1.6), mat_concrete, collection=collection))
+                link_child(add_box(f"{name}_WinJambR_{win_idx}", (or_ - ft * 0.5, -0.25, lower_win_z0 + win_h * 0.5), (ft, 0.56, win_h - ft * 1.6), mat_concrete, collection=collection))
+                if mat_win_glass is not None:
+                    link_child(add_box(f"{name}_WinGlass_{win_idx}", (w_mid, -0.25, lower_win_z0 + win_h * 0.5), (max(0.1, w_span - ft * 2.0), 0.03, max(0.1, win_h - ft * 2.0)), mat_win_glass, collection=collection))
+                win_idx += 1
+            cursor = max(cursor, or_)
+        if length / 2.0 - cursor > 0.04:
             link_child(add_box(f"{name}_LowerWall_s{seg_idx}", ((cursor + length / 2.0) * 0.5, -0.25, base_z / 2.0), (length / 2.0 - cursor, 0.5, base_z), mat_wall, collection=collection))
     else:
         link_child(add_box(f"{name}_LowerWall", (0.0, -0.25, base_z / 2.0), (length, 0.5, base_z), mat_wall, collection=collection))
@@ -897,7 +961,7 @@ def build_stepped_stand(
 def build_continuous_corner(
     name, corner_inner, dir_a, dir_b, num_steps, step_depth, step_height,
     base_z, parapet_height, mat_concrete, mat_wall, mat_rail, mat_parapet,
-    mat_dark, mat_red, mat_yellow, mat_back_ext=None, segments=3, r_inner=4.2,
+    mat_dark, mat_red, mat_yellow, mat_back_ext=None, mat_win_glass=None, segments=3, r_inner=4.2,
     tunnel_opening=False, red_vomitory=False, parent_root=None, collection=None,
 ):
     cx, cy = corner_inner
@@ -924,17 +988,13 @@ def build_continuous_corner(
     for s in range(segments):
         t0, t1 = t_vals[s], t_vals[s + 1]
         if not (tunnel_opening and s == tunnel_seg):
-            add_quad_prism(f"{name}_LowerWall_{s}", arc_pt(t0, -0.5), arc_pt(t1, -0.5), arc_pt(t1, 0.05), arc_pt(t0, 0.05), 0.0, base_z, mat_wall, parent=parent_root, collection=collection)
+            has_win = ((r_inner >= 8.0) or (s == tunnel_seg)) and (mat_win_glass is not None)
+            add_curved_lower_wall_with_window(
+                f"{name}_LowerWall_{s}", arc_pt, t0, t1, base_z,
+                mat_wall, mat_concrete, mat_win_glass,
+                has_window=has_win, parent=parent_root, collection=collection,
+            )
             add_sloped_railing(f"{name}_FrontRail_{s}", (*arc_pt(t0, -0.08), base_z), (*arc_pt(t1, -0.08), base_z), mat_rail, height=1.08, post_spacing=2.2, parent=parent_root, collection=collection)
-            # Pequena janela voltada para o gramado nos segmentos curvos largos (ou no segmento central da Curva SE)
-            if (r_inner >= 8.0) or (s == tunnel_seg):
-                p_a, p_b = arc_pt(t0, -0.5), arc_pt(t1, -0.5)
-                seg_yaw = math.atan2(p_b[1] - p_a[1], p_b[0] - p_a[0])
-                mx, my = (p_a[0] + p_b[0]) * 0.5, (p_a[1] + p_b[1]) * 0.5
-                am = ang_a + diff * ((t0 + t1) * 0.5)
-                nx_in, ny_in = -math.cos(am), -math.sin(am)
-                add_box(f"{name}_PitchWinFrame_{s}", (mx + nx_in * 0.03, my + ny_in * 0.03, 1.85), (1.02, 0.10, 0.50), mat_concrete, rot_z=seg_yaw, parent=parent_root, collection=collection)
-                add_box(f"{name}_PitchWinGlass_{s}", (mx + nx_in * 0.06, my + ny_in * 0.06, 1.85), (0.86, 0.08, 0.36), mat_dark, rot_z=seg_yaw, parent=parent_root, collection=collection)
         for i in range(num_steps):
             if tunnel_opening and s == tunnel_seg and i < tunnel_tiers:
                 continue
@@ -2111,6 +2171,7 @@ def main():
         "ciclovia_red": make_material("Mat_Ciclovia_Red", (0.52, 0.17, 0.13), roughness=0.90),
         "metal_roof": make_material("Mat_Metal_Roof", (0.68, 0.70, 0.72), roughness=0.45, metallic=0.55),
         "glass_dark": make_material("Mat_Glass_Dark", (0.07, 0.11, 0.15), roughness=0.16, metallic=0.25),
+        "pitch_win_glass": make_material("Mat_Pitch_Win_Glass", (0.72, 0.86, 0.94), roughness=0.08, metallic=0.12, alpha=0.22),
         "balcony_glass": make_material("Mat_Balcony_Glass", (0.52, 0.62, 0.68), roughness=0.14, metallic=0.18, alpha=0.55),
         "sage_green": make_material("Mat_Wall_SageGreen", (0.44, 0.56, 0.42), roughness=0.82),
         "steel_dark": make_material("Mat_Steel_Dark", (0.14, 0.14, 0.15), roughness=0.55, metallic=0.65),
@@ -2193,6 +2254,8 @@ def main():
     east_len, east_cx = east_x_max - east_x_min, (east_x_min + east_x_max) * 0.5
     east_vom_xs = [-39.0, -23.5, -8.5, 10.0, 26.0, 41.5]
     east_vom_lxs = [wx - east_cx for wx in east_vom_xs]
+    east_win_xs = [-43.1, -32.3, -30.2, -19.6, -16.0, -12.4, -0.8, 2.2, 14.2, 18.0, 21.8, 32.7, 34.8, 45.6, 49.2]
+    east_win_lxs = [wx - east_cx for wx in east_win_xs]
     build_stepped_stand(
         name="Arquibancada_Leste", length=east_len, num_steps=bowl_steps, step_depth=bowl_step_d, step_height=bowl_step_h, base_z=bowl_base_z,
         mat_concrete=mats["concrete"], mat_wall=mats["wall_black"], mat_rail=mats["steel_dark"], mat_parapet=mats["black"],
@@ -2200,6 +2263,8 @@ def main():
         mat_yellow=mats["yellow_stair"], mat_red=mats["red_brasil"], mat_dark=mats["black"], mat_back_ext=mats["concrete_weathered"],
         paint_red_tiers=False, open_back_frame=True, parapet_height=2.2, side_wall_left=False, side_wall_right=False,
         lower_door_positions=east_vom_lxs, lower_door_w=1.48, lower_door_h=2.08,
+        lower_win_positions=east_win_lxs, lower_win_w=1.05, lower_win_z0=1.60, lower_win_z1=2.10,
+        mat_win_glass=mats["pitch_win_glass"],
         parent_root=stadium_root, collection=col,
     )
     # 6 ESCADAS VAZADAS DE FERRO DE ACESSO AO CAMPO + 6 PORTAS INTERATIVAS SOB OS VOMITÓRIOS DA GERAL!
@@ -2219,13 +2284,6 @@ def main():
         add_box(f"East_DoorFrameT_{etag}", (ex, 38.75, 2.06), (1.52, 0.56, 0.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"East_UnderLamp_{etag}", (ex, 41.2, 2.85), (1.10, 0.24, 0.06), mats["lamp"], parent=stadium_root, collection=col)
 
-    # PEQUENAS JANELAS VOLTADAS PARA O CAMPO NO MURO INFERIOR DA ARQUIBANCADA GERAL (LESTE)
-    # (Mesmo padrão da Sul e da Norte, distribuídas nos vãos livres entre as 6 escadas vazadas de ferro!)
-    east_win_xs = [-43.1, -32.3, -30.2, -19.6, -16.0, -12.4, -0.8, 2.2, 14.2, 18.0, 21.8, 32.7, 34.8, 45.6, 49.2]
-    for wi, wx in enumerate(east_win_xs):
-        add_box(f"East_PitchWinFrame_{wi:02d}", (wx, 38.47, 1.85), (1.05, 0.10, 0.52), mats["concrete"], parent=stadium_root, collection=col)
-        add_box(f"East_PitchWinGlass_{wi:02d}", (wx, 38.44, 1.85), (0.88, 0.08, 0.38), mats["glass_dark"], parent=stadium_root, collection=col)
-
     # 3. ARQUIBANCADA SUL ("A MAIOR E MAIS FIEL", 22 degraus — proporção real centralizada atrás do gol!)
     south_steps = 22
     south_depth = south_steps * bowl_step_d
@@ -2237,6 +2295,8 @@ def main():
     # Lembrando que com rot_z = -pi/2, y_stad = south_cy - lx:
     south_vom_ys = [27.5, 9.5, -9.5, -26.5]
     south_vom_lxs = [south_cy - wy for wy in south_vom_ys]
+    south_win_ys = [31.5, 19.6, 17.0, 5.8, 2.8, -2.8, -5.8, -17.0, -19.6, -29.8]
+    south_win_lxs = [south_cy - wy for wy in south_win_ys]
     build_stepped_stand(
         name="Arquibancada_Sul", length=south_len, num_steps=south_steps, step_depth=bowl_step_d, step_height=bowl_step_h, base_z=bowl_base_z,
         mat_concrete=mats["concrete"], mat_wall=mats["wall_black"], mat_rail=mats["steel_dark"], mat_parapet=mats["black"],
@@ -2244,6 +2304,8 @@ def main():
         mat_yellow=mats["yellow_stair"], mat_red=mats["red_brasil"], mat_dark=mats["black"], mat_back_ext=mats["concrete_weathered"],
         paint_red_tiers=False, parapet_height=south_parapet_h, side_wall_left=False, side_wall_right=False,
         lower_door_positions=south_vom_lxs, lower_door_w=1.48, lower_door_h=2.08,
+        lower_win_positions=south_win_lxs, lower_win_w=1.05, lower_win_z0=1.60, lower_win_z1=2.10,
+        mat_win_glass=mats["pitch_win_glass"],
         parent_root=stadium_root, collection=col,
     )
 
@@ -2281,21 +2343,7 @@ def main():
         add_box(f"South_UnderLamp_{etag}", (58.7, ey, 2.85), (0.24, 1.10, 0.06), mats["lamp"], parent=stadium_root, collection=col)
 
     # -----------------------------------------------------------------------
-    # 3A-2. PEQUENAS JANELAS VOLTADAS PARA O CAMPO NO MURO INFERIOR DA SUL
-    # (Discretas, na parte alta do muro de 2,45m, bem distribuídas entre as escadas)
-    # -----------------------------------------------------------------------
-    south_win_ys = [31.5, 19.6, 17.0, 5.8, 2.8, -2.8, -5.8, -17.0, -19.6, -29.8]
-    for wi, wy in enumerate(south_win_ys):
-        add_box(f"South_PitchWinFrame_{wi:02d}", (55.97, wy, 1.85), (0.10, 1.05, 0.52), mats["concrete"], parent=stadium_root, collection=col)
-        add_box(f"South_PitchWinGlass_{wi:02d}", (55.94, wy, 1.85), (0.08, 0.88, 0.38), mats["glass_dark"], parent=stadium_root, collection=col)
-
-    # -----------------------------------------------------------------------
     # 3A-3. INÍCIO DE CURVA NO CANTO SUDOESTE (2 segmentos curvos: 0° -> -24° -> -48°)
-    # - 100% FORA DO CAMPO (x >= 52.53, curva passa a >3.4m da bandeirinha em 52.5, -34.0!)
-    # - 17 degraus (com rebaixo diagonal na junção da mureta preta em y = -32.5)
-    # - Segmento 0 (0°..-24°): degraus curvando visivelmente para dentro + escada amarela
-    # - Segmento 1 (-24°..-48°): grande vomitório aberto integrado à curva (sem paredes
-    #   laterais salientes!), 6 degraus superiores curvando por cima e escada à Entrada Principal!
     # -----------------------------------------------------------------------
     sw_depth = sw_steps * bowl_step_d
     sw_top_z = bowl_base_z + sw_steps * bowl_step_h  # 10.61m (mureta até 12.81m)
@@ -2309,19 +2357,14 @@ def main():
         r = sw_r_inner + radial_offset
         return (sw_cx + math.cos(ang) * r, sw_cy + math.sin(ang) * r)
 
-    # Muro inferior curvo em 2 segmentos + guarda-corpo frontal + 2 janelinhas voltadas ao gramado
+    # Muro inferior curvo em 2 segmentos + guarda-corpo frontal + 2 janelinhas reais vazadas voltadas ao gramado!
     for seg_i, (a0, a1) in enumerate(((0.0, sw_ang_mid), (sw_ang_mid, sw_ang_end))):
-        add_quad_prism(f"SW_Curve_LowerWall_{seg_i}", sw_arc_pt(a0, -0.5), sw_arc_pt(a1, -0.5), sw_arc_pt(a1, 0.05), sw_arc_pt(a0, 0.05), 0.0, bowl_base_z, mats["wall_black"], parent=stadium_root, collection=col)
+        add_curved_lower_wall_with_window(
+            f"SW_Curve_LowerWall_{seg_i}", sw_arc_pt, a0, a1, bowl_base_z,
+            mats["wall_black"], mats["concrete"], mats["pitch_win_glass"],
+            has_window=True, parent=stadium_root, collection=col,
+        )
         add_sloped_railing(f"SW_Curve_FrontRail_{seg_i}", (*sw_arc_pt(a0, -0.08), bowl_base_z), (*sw_arc_pt(a1, -0.08), bowl_base_z), mats["steel_dark"], height=1.08, parent=stadium_root, collection=col)
-        p_a, p_b = sw_arc_pt(a0, -0.5), sw_arc_pt(a1, -0.5)
-        seg_yaw = math.atan2(p_b[1] - p_a[1], p_b[0] - p_a[0])
-        mx, my = (p_a[0] + p_b[0]) * 0.5, (p_a[1] + p_b[1]) * 0.5
-        am = (a0 + a1) * 0.5
-        nx_in, ny_in = -math.cos(am), -math.sin(am)
-        fx, fy = mx + nx_in * 0.03, my + ny_in * 0.03
-        gx, gy = mx + nx_in * 0.06, my + ny_in * 0.06
-        add_box(f"SW_PitchWinFrame_{seg_i}", (fx, fy, 1.85), (1.02, 0.10, 0.50), mats["concrete"], rot_z=seg_yaw, parent=stadium_root, collection=col)
-        add_box(f"SW_PitchWinGlass_{seg_i}", (gx, gy, 1.85), (0.86, 0.08, 0.36), mats["glass_dark"], rot_z=seg_yaw, parent=stadium_root, collection=col)
 
     # Grande vomitório aberto integrado ao 2º segmento da curva (ang in [-28°, -48°], degraus 0..10)
     # SEM paredes laterais projetadas para frente! Os 6 degraus superiores (11..16) passam por cima!
@@ -2596,6 +2639,8 @@ def main():
     # Lembrando que com rot_z = +pi/2, y_stad = north_cy + lx -> lx = y_stad - north_cy:
     north_vom_ys = [-24.5, -9.0, 8.5, 23.5]
     north_vom_lxs = [wy - north_cy for wy in north_vom_ys]
+    north_win_ys = [-28.6, -17.8, -15.6, -5.6, -2.6, 2.6, 5.6, 15.0, 17.0, 26.6]
+    north_win_lxs = [wy - north_cy for wy in north_win_ys]
     build_stepped_stand(
         name="Arquibancada_Norte", length=north_len, num_steps=bowl_steps, step_depth=bowl_step_d, step_height=bowl_step_h, base_z=bowl_base_z,
         mat_concrete=mats["concrete"], mat_wall=mats["wall_black"], mat_rail=mats["steel_dark"], mat_parapet=mats["black"],
@@ -2603,6 +2648,8 @@ def main():
         mat_yellow=mats["yellow_stair"], mat_red=mats["red_brasil"], mat_dark=mats["black"], mat_back_ext=mats["concrete_weathered"],
         paint_red_tiers=False, parapet_height=2.2, side_wall_left=False, side_wall_right=False,
         lower_door_positions=north_vom_lxs, lower_door_w=1.48, lower_door_h=2.08,
+        lower_win_positions=north_win_lxs, lower_win_w=1.05, lower_win_z0=1.60, lower_win_z1=2.10,
+        mat_win_glass=mats["pitch_win_glass"],
         parent_root=stadium_root, collection=col,
     )
     # 4 ESCADAS VERMELHAS DE ACESSO AO CAMPO + 4 PORTAS INTERATIVAS SOB OS VOMITÓRIOS (MESMO PADRÃO DA SUL!)
@@ -2620,13 +2667,6 @@ def main():
         add_box(f"North_DoorFrameR_{etag}", (-56.25, ey + 0.72, 1.04), (0.56, 0.08, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"North_DoorFrameT_{etag}", (-56.25, ey, 2.06), (0.56, 1.52, 0.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"North_UnderLamp_{etag}", (-58.7, ey, 2.85), (0.24, 1.10, 0.06), mats["lamp"], parent=stadium_root, collection=col)
-
-    # PEQUENAS JANELAS VOLTADAS PARA O CAMPO NO MURO INFERIOR DA ARQUIBANCADA NORTE
-    # (Mesmo padrão discreto da Arquibancada Sul, bem distribuídas nos trechos livres entre as 4 escadas!)
-    north_win_ys = [-28.6, -17.8, -15.6, -5.6, -2.6, 2.6, 5.6, 15.0, 17.0, 26.6]
-    for wi, wy in enumerate(north_win_ys):
-        add_box(f"North_PitchWinFrame_{wi:02d}", (-55.97, wy, 1.85), (0.10, 1.05, 0.52), mats["concrete"], parent=stadium_root, collection=col)
-        add_box(f"North_PitchWinGlass_{wi:02d}", (-55.94, wy, 1.85), (0.08, 0.88, 0.38), mats["glass_dark"], parent=stadium_root, collection=col)
 
     nw_r_inner, nw_ox, nw_oy = 12.0, -56.5 + 12.0, north_y_west
     nw_ang0 = math.pi
@@ -2649,19 +2689,14 @@ def main():
     nw_depth, nw_top_z = bowl_steps * bowl_step_d, bowl_base_z + bowl_steps * bowl_step_h
     nw_parapet_h = 2.2
 
-    # Muro inferior preto curvo em 2 segmentos + guarda-corpo frontal + 2 janelinhas voltadas ao campo!
+    # Muro inferior preto curvo em 2 segmentos + guarda-corpo frontal + 2 janelinhas reais vazadas voltadas ao campo!
     for seg_i, (a0, a1) in enumerate(((nw_ang0, nw_ang_mid), (nw_ang_mid, nw_ang1))):
-        add_quad_prism(f"NW_Curve_LowerWall_{seg_i}", nw_ang_pt(a0, -0.5), nw_ang_pt(a1, -0.5), nw_ang_pt(a1, 0.05), nw_ang_pt(a0, 0.05), 0.0, bowl_base_z, mats["wall_black"], parent=stadium_root, collection=col)
+        add_curved_lower_wall_with_window(
+            f"NW_Curve_LowerWall_{seg_i}", nw_ang_pt, a0, a1, bowl_base_z,
+            mats["wall_black"], mats["concrete"], mats["pitch_win_glass"],
+            has_window=True, parent=stadium_root, collection=col,
+        )
         add_sloped_railing(f"NW_Curve_FrontRail_{seg_i}", (*nw_ang_pt(a0, -0.08), bowl_base_z), (*nw_ang_pt(a1, -0.08), bowl_base_z), mats["steel_dark"], height=1.08, parent=stadium_root, collection=col)
-        p_a, p_b = nw_ang_pt(a0, -0.5), nw_ang_pt(a1, -0.5)
-        seg_yaw = math.atan2(p_b[1] - p_a[1], p_b[0] - p_a[0])
-        mx, my = (p_a[0] + p_b[0]) * 0.5, (p_a[1] + p_b[1]) * 0.5
-        am = (a0 + a1) * 0.5
-        nx_in, ny_in = -math.cos(am), -math.sin(am)
-        fx, fy = mx + nx_in * 0.03, my + ny_in * 0.03
-        gx, gy = mx + nx_in * 0.06, my + ny_in * 0.06
-        add_box(f"NW_PitchWinFrame_{seg_i}", (fx, fy, 1.85), (1.02, 0.10, 0.50), mats["concrete"], rot_z=seg_yaw, parent=stadium_root, collection=col)
-        add_box(f"NW_PitchWinGlass_{seg_i}", (gx, gy, 1.85), (0.86, 0.08, 0.36), mats["glass_dark"], rot_z=seg_yaw, parent=stadium_root, collection=col)
 
     # Degraus da Curva NW + Vomitório Grande integrado no Segmento 1 (207°..230°) sob os 6 degraus superiores!
     for i in range(bowl_steps):
@@ -2740,8 +2775,8 @@ def main():
         ox, oy = nst_nx * side * (nst_w * 0.48), nst_ny * side * (nst_w * 0.48)
         add_sloped_railing(f"NW_MainStair_Rail_{side:+.0f}", (nw_st_top[0] + ox, nw_st_top[1] + oy, nw_vom_floor_z), (nw_st_bot[0] + ox, nw_st_bot[1] + oy, 0.14), mats["steel_dark"], height=1.02, post_spacing=1.6, parent=stadium_root, collection=col)
 
-    build_continuous_corner("Curva_Sudeste", (56.5, 39.0), (0.0, 1.0), (1.0, 0.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], segments=3, r_inner=corner_r_se, red_vomitory=True, parent_root=stadium_root, collection=col)
-    build_continuous_corner("Curva_Nordeste", (-56.5, 39.0), (-1.0, 0.0), (0.0, 1.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], segments=3, r_inner=corner_r_ne, tunnel_opening=True, parent_root=stadium_root, collection=col)
+    build_continuous_corner("Curva_Sudeste", (56.5, 39.0), (0.0, 1.0), (1.0, 0.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], mat_win_glass=mats["pitch_win_glass"], segments=3, r_inner=corner_r_se, red_vomitory=True, parent_root=stadium_root, collection=col)
+    build_continuous_corner("Curva_Nordeste", (-56.5, 39.0), (-1.0, 0.0), (0.0, 1.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], mat_win_glass=mats["pitch_win_glass"], segments=3, r_inner=corner_r_ne, tunnel_opening=True, parent_root=stadium_root, collection=col)
 
     # 5. PAVILHÃO SOCIAL — RECUADO E ALINHADO EXATAMENTE ONDE TERMINA A CURVA DA ARQUIBANCADA SUL (y = -41.42)!
     # - Faixa de circulação ampla ao lado do campo (y = -38.8 .. -41.42) + corredor de circulação frontal antes
