@@ -626,6 +626,93 @@ def build_iron_emergency_stair(prefix, ey, dir_y, x_wall, pitch_dir, land_z, mat
             add_box(f"{prefix}_StairPicket_{sx_off:+.2f}_{pi:02d}", (rx, py, bz), (thick, thick, bh), mat_iron, parent=parent_root, collection=collection)
 
 
+def build_iron_emergency_stair_east(prefix, ex, dir_x, y_wall, land_z, mats, parent_root, collection):
+    """
+    Authentic open dark-iron pitch-access emergency stair along Arquibancada Leste ('Geral'):
+    Exact same standard as South & North stairs, oriented along X with pitch in -Y direction!
+    """
+    mat_iron = mats["steel_dark"]
+    land_d = 1.45
+    land_w = 2.25
+    land_y = y_wall - 0.85  # 38.15 (projetado para o gramado a partir de y_wall = 39.0)
+    outer_y = land_y - land_d * 0.46
+    inner_y = land_y + land_d * 0.46
+
+    # Plataforma metálica fina + 2 pilares esguios de ferro nas pontas externas
+    add_box(f"{prefix}_LandDeck", (ex, land_y, land_z - 0.06), (land_w, land_d, 0.12), mat_iron, parent=parent_root, collection=collection)
+    for px_off in (-land_w * 0.46, land_w * 0.46):
+        add_box(f"{prefix}_Post_{px_off:+.1f}", (ex + px_off, outer_y, land_z * 0.5), (0.09, 0.09, land_z), mat_iron, parent=parent_root, collection=collection)
+
+    def add_open_picket_rail(tag, p0, p1, z_base, rail_h=1.04, spacing=0.26):
+        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+        length = math.hypot(dx, dy)
+        yaw = math.atan2(dy, dx)
+        mx, my = (p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5
+        add_box(f"{tag}_Top", (mx, my, z_base + rail_h), (length + 0.04, 0.055, 0.055), mat_iron, rot_z=yaw, parent=parent_root, collection=collection)
+        add_box(f"{tag}_Bot", (mx, my, z_base + 0.14), (length, 0.04, 0.04), mat_iron, rot_z=yaw, parent=parent_root, collection=collection)
+        n_bars = max(2, int(round(length / spacing)))
+        for bi in range(n_bars + 1):
+            t = bi / float(n_bars)
+            bx = p0[0] + dx * t
+            by = p0[1] + dy * t
+            is_end = (bi == 0 or bi == n_bars)
+            thick = 0.055 if is_end else 0.028
+            bh = rail_h if is_end else (rail_h - 0.14)
+            bz = (z_base + rail_h * 0.5) if is_end else (z_base + 0.14 + bh * 0.5)
+            add_box(f"{tag}_Picket_{bi:02d}", (bx, by, bz), (thick, thick, bh), mat_iron, parent=parent_root, collection=collection)
+
+    x_closed = ex - dir_x * (land_w * 0.48)
+    x_open = ex + dir_x * (land_w * 0.48)
+    add_open_picket_rail(f"{prefix}_FrontRail", (x_closed, outer_y), (x_open, outer_y), land_z)
+    add_open_picket_rail(f"{prefix}_SideRail", (x_closed, inner_y), (x_closed, outer_y), land_z)
+
+    n_esteps = 10
+    run_len = 4.30
+    stair_y = land_y - 0.12
+    stair_w = 1.22
+    x_start = ex + dir_x * (land_w * 0.5)
+    x_end = x_start + dir_x * run_len
+
+    # Longarinas metálicas laterais inclinadas (rot_y: +X desce quando dir_x = +1!)
+    str_len = math.hypot(run_len, land_z)
+    str_pitch = math.atan2(land_z, run_len) * dir_x
+    for sy_off in (-stair_w * 0.46, stair_w * 0.46):
+        add_box(
+            f"{prefix}_Stringer_{sy_off:+.2f}",
+            ((x_start + x_end) * 0.5, stair_y + sy_off, land_z * 0.5 - 0.06),
+            (str_len + 0.12, 0.055, 0.16),
+            mat_iron,
+            rot_y=str_pitch,
+            parent=parent_root,
+            collection=collection,
+        )
+
+    # 10 degraus vazados finos de ferro
+    for si in range(n_esteps):
+        t1 = (si + 1) / float(n_esteps)
+        tm = (si + 0.5) / float(n_esteps)
+        sx = x_start + dir_x * (tm * run_len)
+        sz_top = land_z * (1.0 - t1) + 0.06
+        add_box(f"{prefix}_Step_{si:02d}", (sx, stair_y, sz_top - 0.035), (run_len / n_esteps * 0.78, stair_w, 0.07), mat_iron, parent=parent_root, collection=collection)
+
+    # Guarda-corpos inclinados vazados de ferro nos 2 lados da escada
+    rail_h = 1.04
+    n_pickets = 15
+    for sy_off in (-stair_w * 0.48, stair_w * 0.48):
+        ry = stair_y + sy_off
+        add_box(f"{prefix}_StairTop_{sy_off:+.2f}", ((x_start + x_end) * 0.5, ry, land_z * 0.5 + rail_h), (str_len + 0.08, 0.055, 0.055), mat_iron, rot_y=str_pitch, parent=parent_root, collection=collection)
+        add_box(f"{prefix}_StairBot_{sy_off:+.2f}", ((x_start + x_end) * 0.5, ry, land_z * 0.5 + 0.18), (str_len + 0.04, 0.04, 0.04), mat_iron, rot_y=str_pitch, parent=parent_root, collection=collection)
+        for pi in range(n_pickets + 1):
+            t = pi / float(n_pickets)
+            px = x_start + dir_x * (t * run_len)
+            pz_base = land_z * (1.0 - t) + 0.04
+            is_end = (pi == 0 or pi == n_pickets)
+            thick = 0.055 if is_end else 0.028
+            bh = rail_h if is_end else (rail_h - 0.16)
+            bz = (pz_base + rail_h * 0.5) if is_end else (pz_base + 0.16 + bh * 0.5)
+            add_box(f"{prefix}_StairPicket_{sy_off:+.2f}_{pi:02d}", (px, ry, bz), (thick, thick, bh), mat_iron, parent=parent_root, collection=collection)
+
+
 def add_sloped_railing(name, p_start, p_end, mat_rail, height=1.1, post_spacing=2.0, parent=None, collection=None):
     v0 = Vector(p_start)
     v1 = Vector(p_end)
@@ -728,6 +815,9 @@ def build_stepped_stand(
     # 3. Structural concrete pillar-beam frame underneath (visible from Rua Xavier Ferreira!)
     pillar_spacing = 7.5
     ext_mat = mat_back_ext or mat_concrete
+    if lower_door_positions:
+        # Piso contínuo de concreto sob toda a arquibancada (libera acesso real caminhável pelas portas!)
+        link_child(add_box(f"{name}_UnderConcourseFloor", (0.0, total_depth * 0.5, -0.01), (length + 0.4, total_depth + 0.8, 0.08), mat_back_ext or mat_concrete, collection=collection))
     for px in np.arange(-length / 2.0 + 2.0, length / 2.0, pillar_spacing):
         if vomitory_positions and any(abs(float(px) - vx) < 2.2 for vx in vomitory_positions):
             continue
@@ -829,14 +919,26 @@ def build_continuous_corner(
     t_vals = [k / segments for k in range(segments + 1)]
     tunnel_seg = segments // 2
     tunnel_tiers = 8
+    se_vom_tiers = 10  # 10 degraus abertos + 6 degraus superiores passando por cima (fiel à foto aérea da Curva SE!)
 
     for s in range(segments):
         t0, t1 = t_vals[s], t_vals[s + 1]
         if not (tunnel_opening and s == tunnel_seg):
             add_quad_prism(f"{name}_LowerWall_{s}", arc_pt(t0, -0.5), arc_pt(t1, -0.5), arc_pt(t1, 0.05), arc_pt(t0, 0.05), 0.0, base_z, mat_wall, parent=parent_root, collection=collection)
             add_sloped_railing(f"{name}_FrontRail_{s}", (*arc_pt(t0, -0.08), base_z), (*arc_pt(t1, -0.08), base_z), mat_rail, height=1.08, post_spacing=2.2, parent=parent_root, collection=collection)
+            # Pequena janela voltada para o gramado nos segmentos curvos largos (ou no segmento central da Curva SE)
+            if (r_inner >= 8.0) or (s == tunnel_seg):
+                p_a, p_b = arc_pt(t0, -0.5), arc_pt(t1, -0.5)
+                seg_yaw = math.atan2(p_b[1] - p_a[1], p_b[0] - p_a[0])
+                mx, my = (p_a[0] + p_b[0]) * 0.5, (p_a[1] + p_b[1]) * 0.5
+                am = ang_a + diff * ((t0 + t1) * 0.5)
+                nx_in, ny_in = -math.cos(am), -math.sin(am)
+                add_box(f"{name}_PitchWinFrame_{s}", (mx + nx_in * 0.03, my + ny_in * 0.03, 1.85), (1.02, 0.10, 0.50), mat_concrete, rot_z=seg_yaw, parent=parent_root, collection=collection)
+                add_box(f"{name}_PitchWinGlass_{s}", (mx + nx_in * 0.06, my + ny_in * 0.06, 1.85), (0.86, 0.08, 0.36), mat_dark, rot_z=seg_yaw, parent=parent_root, collection=collection)
         for i in range(num_steps):
             if tunnel_opening and s == tunnel_seg and i < tunnel_tiers:
+                continue
+            if red_vomitory and s == tunnel_seg and (1 <= i < se_vom_tiers):
                 continue
             r0, r1 = i * step_depth, (i + 1) * step_depth + 0.04
             z_top = base_z + (i + 1) * step_height
@@ -861,18 +963,44 @@ def build_continuous_corner(
                 add_quad_prism(f"{name}_TunnelStair_{side_t0:.2f}_{i:02d}", arc_pt(side_t0, i * step_depth), arc_pt(side_t1, i * step_depth), arc_pt(side_t1, (i + 1) * step_depth), arc_pt(side_t0, (i + 1) * step_depth), z_top - 0.05, z_top, mat_yellow, parent=parent_root, collection=collection)
 
     if red_vomitory:
-        tm, tw = 0.5, 0.16
-        r0, r1 = 4.5 * step_depth, 7.5 * step_depth
-        z_front, z_back = base_z + 4.5 * step_height, base_z + 7.5 * step_height
-        z_floor = max(0.3, z_front - 2.0)
-        add_quad_prism(f"{name}_RedVomFloor", arc_pt(tm - tw, r0), arc_pt(tm + tw, r0), arc_pt(tm + tw, r1 + 0.3), arc_pt(tm - tw, r1 + 0.3), z_floor - 0.2, z_floor, mat_dark, parent=parent_root, collection=collection)
-        add_quad_prism(f"{name}_RedVomWallL", arc_pt(tm - tw - 0.03, r0), arc_pt(tm - tw, r0), arc_pt(tm - tw, r1 + 0.2), arc_pt(tm - tw - 0.03, r1 + 0.2), z_floor, z_back + 0.45, mat_red, parent=parent_root, collection=collection)
-        add_quad_prism(f"{name}_RedVomWallR", arc_pt(tm + tw, r0), arc_pt(tm + tw + 0.03, r0), arc_pt(tm + tw + 0.03, r1 + 0.2), arc_pt(tm + tw, r1 + 0.2), z_floor, z_back + 0.45, mat_red, parent=parent_root, collection=collection)
-        add_quad_prism(f"{name}_RedVomBackLintel", arc_pt(tm - tw - 0.03, r1), arc_pt(tm + tw + 0.03, r1), arc_pt(tm + tw + 0.03, r1 + 0.28), arc_pt(tm - tw - 0.03, r1 + 0.28), z_floor + 2.1, z_back + 0.45, mat_red, parent=parent_root, collection=collection)
-        add_quad_prism(f"{name}_RedVomDoorDark", arc_pt(tm - tw * 0.85, r1 + 0.18), arc_pt(tm + tw * 0.85, r1 + 0.18), arc_pt(tm + tw * 0.85, r1 + 1.0), arc_pt(tm - tw * 0.85, r1 + 1.0), z_floor, z_floor + 2.1, mat_dark, parent=parent_root, collection=collection)
-        add_sloped_railing(f"{name}_RedVomRailL", (*arc_pt(tm - tw - 0.015, r0), z_front + 0.45), (*arc_pt(tm - tw - 0.015, r1 + 0.14), z_back + 0.45), mat_rail, height=0.65, parent=parent_root, collection=collection)
-        add_sloped_railing(f"{name}_RedVomRailR", (*arc_pt(tm + tw + 0.015, r0), z_front + 0.45), (*arc_pt(tm + tw + 0.015, r1 + 0.14), z_back + 0.45), mat_rail, height=0.65, parent=parent_root, collection=collection)
-        add_sloped_railing(f"{name}_RedVomRailBack", (*arc_pt(tm - tw - 0.015, r1 + 0.14), z_back + 0.45), (*arc_pt(tm + tw + 0.015, r1 + 0.14), z_back + 0.45), mat_rail, height=0.65, parent=parent_root, collection=collection)
+        # Vomitório real da Curva Sudeste (interseção Geral x Sul — fiel à foto aérea!):
+        # - Recorte nos degraus 1..9 do segmento central (s == 1): o último degrau inferior (i == 0) permanece
+        #   contínuo para passagem livre dos torcedores entre a Geral e a Sul!
+        # - Sem guarda-corpos laterais (apenas paredes laterais vermelhas + guarda-corpo no topo da verga vermelha)
+        t0, t1 = t_vals[tunnel_seg], t_vals[tunnel_seg + 1]
+        r_start = 1.0 * step_depth  # começa após o último degrau inferior (i == 0) livre para circulação!
+        r_vom = se_vom_tiers * step_depth
+        z_floor_se = base_z + step_height  # 2.93m (exatamente nivelado com o topo do degrau 0 de passagem!)
+        z_vom_top = base_z + se_vom_tiers * step_height
+        # Piso plano de concreto do vomitório nivelado com o degrau 0 de passagem até o interior do túnel
+        add_quad_prism(f"{name}_RedVomFloor", arc_pt(t0, r_start), arc_pt(t1, r_start), arc_pt(t1, r_vom + 3.2), arc_pt(t0, r_vom + 3.2), z_floor_se - 0.45, z_floor_se, mat_concrete, parent=parent_root, collection=collection)
+        # Paredes laterais vermelhas inclinadas fechando os cortes dos degraus 1..9 (não invadem o degrau 0!)
+        for i in range(1, se_vom_tiers):
+            r0_s, r1_s = i * step_depth, (i + 1) * step_depth + 0.04
+            z_step_top = base_z + (i + 1) * step_height + 0.32
+            add_quad_prism(f"{name}_RedVomCheekL_{i:02d}", arc_pt(t0 - 0.015, r0_s), arc_pt(t0 + 0.022, r0_s), arc_pt(t0 + 0.022, r1_s), arc_pt(t0 - 0.015, r1_s), z_floor_se, z_step_top, mat_red, parent=parent_root, collection=collection)
+            add_quad_prism(f"{name}_RedVomCheekR_{i:02d}", arc_pt(t1 - 0.022, r0_s), arc_pt(t1 + 0.015, r0_s), arc_pt(t1 + 0.015, r1_s), arc_pt(t1 - 0.022, r1_s), z_floor_se, z_step_top, mat_red, parent=parent_root, collection=collection)
+        # Viga vermelha horizontal (verga) sob o 11º degrau + boca profunda escura do túnel sob os 6 degraus superiores
+        add_quad_prism(f"{name}_RedVomLintel", arc_pt(t0 - 0.015, r_vom - 0.30), arc_pt(t1 + 0.015, r_vom - 0.30), arc_pt(t1 + 0.015, r_vom + 0.45), arc_pt(t0 - 0.015, r_vom + 0.45), z_vom_top - 0.92, z_vom_top + 0.12, mat_red, parent=parent_root, collection=collection)
+        # Paredes internas do túnel de acesso sob os degraus superiores (r_vom .. r_vom + 3.4)
+        add_quad_prism(f"{name}_RedVomTunL", arc_pt(t0, r_vom + 0.2), arc_pt(t0 + 0.03, r_vom + 0.2), arc_pt(t0 + 0.03, r_vom + 3.4), arc_pt(t0, r_vom + 3.4), z_floor_se, z_vom_top - 0.85, mat_red, parent=parent_root, collection=collection)
+        add_quad_prism(f"{name}_RedVomTunR", arc_pt(t1 - 0.03, r_vom + 0.2), arc_pt(t1, r_vom + 0.2), arc_pt(t1, r_vom + 3.4), arc_pt(t1 - 0.03, r_vom + 3.4), z_floor_se, z_vom_top - 0.85, mat_red, parent=parent_root, collection=collection)
+        add_quad_prism(f"{name}_RedVomTunBack", arc_pt(t0, r_vom + 3.1), arc_pt(t1, r_vom + 3.1), arc_pt(t1, r_vom + 3.6), arc_pt(t0, r_vom + 3.6), z_floor_se, z_vom_top - 0.85, mat_dark, parent=parent_root, collection=collection)
+        # Guarda-corpo preto de metal SOMENTE sobre a parte vermelha do vomitório (em U: laterais i=1..9 + topo da verga!)
+        rail_h_vom = 0.82
+        z_rail_start = base_z + 1.5 * step_height + 0.32
+        z_rail_end = z_vom_top + 0.12
+        add_sloped_railing(f"{name}_RedVomRailL", (*arc_pt(t0 + 0.003, r_start), z_rail_start), (*arc_pt(t0 + 0.003, r_vom - 0.08), z_rail_end), mat_rail, height=rail_h_vom, post_spacing=1.5, parent=parent_root, collection=collection)
+        add_sloped_railing(f"{name}_RedVomRailR", (*arc_pt(t1 - 0.003, r_start), z_rail_start), (*arc_pt(t1 - 0.003, r_vom - 0.08), z_rail_end), mat_rail, height=rail_h_vom, post_spacing=1.5, parent=parent_root, collection=collection)
+        add_sloped_railing(f"{name}_RedVomRailTop", (*arc_pt(t0 + 0.003, r_vom - 0.08), z_rail_end), (*arc_pt(t1 - 0.003, r_vom - 0.08), z_rail_end), mat_rail, height=rail_h_vom, post_spacing=1.5, parent=parent_root, collection=collection)
+        # Escada amarela marcante alinhada exatamente sobre a corda reta do segmento Sul (direito na foto!)
+        def seg2_pt(u, rad):
+            pa, pb = arc_pt(t1, rad), arc_pt(1.0, rad)
+            return (pa[0] + (pb[0] - pa[0]) * u, pa[1] + (pb[1] - pa[1]) * u)
+        for i in range(num_steps):
+            r0_y, r1_y = i * step_depth + 0.02, (i + 1) * step_depth - 0.02
+            z_st = base_z + (i + 1) * step_height + 0.045
+            add_quad_prism(f"{name}_RedVomYellowStair_{i:02d}", seg2_pt(0.03, r0_y), seg2_pt(0.36, r0_y), seg2_pt(0.36, r1_y), seg2_pt(0.03, r1_y), z_st - 0.06, z_st, mat_yellow, parent=parent_root, collection=collection)
 
 
 def build_goal(name, x_pos, facing_dir, mat_white, mat_net, parent_root=None, collection=None):
@@ -2057,21 +2185,46 @@ def main():
     bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z = 16, 0.92, 0.48, 2.45
     corner_r_se, corner_r_ne = 4.2, 10.5
 
-    # 2. ARQUIBANCADA LESTE (open 2-tier raw grey concrete pillar-beam rear frame visible from Rua Xavier Ferreira!)
+    # 2. ARQUIBANCADA LESTE ("GERAL" — 6 vomitórios na distribuição real da foto + 6 escadas vazadas de ferro + 6 portas!)
+    # - Vai do túnel da ambulância (x = -46.0) até a Curva Sudeste (x = +52.3) -> 98.3m, centro em east_cx = +3.15
+    # - Distribuição real da foto: 1º vomitório próximo ao túnel (-39.0), vão central mais largo (-8.5 .. +10.0)
+    #   emoldurando o meio-campo (x = 0) e 6º vomitório próximo à Curva SE (+41.5)!
     east_x_min, east_x_max = -56.5 + corner_r_ne, 56.5 - corner_r_se
     east_len, east_cx = east_x_max - east_x_min, (east_x_min + east_x_max) * 0.5
+    east_vom_xs = [-39.0, -23.5, -8.5, 10.0, 26.0, 41.5]
+    east_vom_lxs = [wx - east_cx for wx in east_vom_xs]
     build_stepped_stand(
         name="Arquibancada_Leste", length=east_len, num_steps=bowl_steps, step_depth=bowl_step_d, step_height=bowl_step_h, base_z=bowl_base_z,
         mat_concrete=mats["concrete"], mat_wall=mats["wall_black"], mat_rail=mats["steel_dark"], mat_parapet=mats["black"],
-        origin=(east_cx, 39.0, 0.0), rot_z=0.0, vomitory_positions=[-35.0, -19.0, -3.0, 13.0, 29.0, 41.0],
+        origin=(east_cx, 39.0, 0.0), rot_z=0.0, vomitory_positions=east_vom_lxs,
         mat_yellow=mats["yellow_stair"], mat_red=mats["red_brasil"], mat_dark=mats["black"], mat_back_ext=mats["concrete_weathered"],
-        paint_red_tiers=False, open_back_frame=True, parapet_height=2.2, side_wall_left=False, side_wall_right=False, parent_root=stadium_root, collection=col,
+        paint_red_tiers=False, open_back_frame=True, parapet_height=2.2, side_wall_left=False, side_wall_right=False,
+        lower_door_positions=east_vom_lxs, lower_door_w=1.48, lower_door_h=2.08,
+        parent_root=stadium_root, collection=col,
     )
-    for sx in (-36.0, 8.0):
-        add_box(f"Sign_Osirnet_E_{sx}", (sx, 53.55, 11.25), (7.6, 0.28, 1.85), mats["black"], parent=stadium_root, collection=col)
-        add_box(f"Sign_Osirnet_RedL_{sx}", (sx - 3.55, 53.50, 11.25), (0.55, 0.32, 1.85), mats["red_brasil"], parent=stadium_root, collection=col)
-        add_box(f"Sign_Osirnet_RedR_{sx}", (sx + 3.55, 53.50, 11.25), (0.55, 0.32, 1.85), mats["red_brasil"], parent=stadium_root, collection=col)
-        add_3d_text(f"Text_Osirnet_E_{sx}", "osirnet", (sx, 53.32, 11.20), (math.pi / 2.0, 0.0, 0.0), 1.05, mats["white"], extrude=0.05, parent=stadium_root, collection=col)
+    # 6 ESCADAS VAZADAS DE FERRO DE ACESSO AO CAMPO + 6 PORTAS INTERATIVAS SOB OS VOMITÓRIOS DA GERAL!
+    east_emerg_spec = [
+        ("GE1", -39.0, +1.0),  # norte 1 (próximo ao túnel) -> desce para sul
+        ("GE2", -23.5, -1.0),  # norte 2 -> desce para norte (par simétrico com GE1)
+        ("GE3",  -8.5, +1.0),  # centro-norte -> desce para sul (emoldura o meio-campo)
+        ("GE4",  10.0, -1.0),  # centro-sul -> desce para norte (par simétrico com GE3)
+        ("GE5",  26.0, +1.0),  # sul 1 -> desce para sul
+        ("GE6",  41.5, -1.0),  # sul 2 (próximo à Curva SE) -> desce para norte (par simétrico com GE5)
+    ]
+    for etag, ex, dir_x in east_emerg_spec:
+        build_iron_emergency_stair_east(f"East_Emerg_{etag}", ex, dir_x, 39.0, bowl_base_z, mats, stadium_root, col)
+        # Batente metálico real no vão de 1.48x2.08m dando acesso livre direto à parte abaixo da Arquibancada Leste!
+        add_box(f"East_DoorFrameL_{etag}", (ex - 0.72, 38.75, 1.04), (0.08, 0.56, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
+        add_box(f"East_DoorFrameR_{etag}", (ex + 0.72, 38.75, 1.04), (0.08, 0.56, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
+        add_box(f"East_DoorFrameT_{etag}", (ex, 38.75, 2.06), (1.52, 0.56, 0.08), mats["steel_dark"], parent=stadium_root, collection=col)
+        add_box(f"East_UnderLamp_{etag}", (ex, 41.2, 2.85), (1.10, 0.24, 0.06), mats["lamp"], parent=stadium_root, collection=col)
+
+    # PEQUENAS JANELAS VOLTADAS PARA O CAMPO NO MURO INFERIOR DA ARQUIBANCADA GERAL (LESTE)
+    # (Mesmo padrão da Sul e da Norte, distribuídas nos vãos livres entre as 6 escadas vazadas de ferro!)
+    east_win_xs = [-43.1, -32.3, -30.2, -19.6, -16.0, -12.4, -0.8, 2.2, 14.2, 18.0, 21.8, 32.7, 34.8, 45.6, 49.2]
+    for wi, wx in enumerate(east_win_xs):
+        add_box(f"East_PitchWinFrame_{wi:02d}", (wx, 38.47, 1.85), (1.05, 0.10, 0.52), mats["concrete"], parent=stadium_root, collection=col)
+        add_box(f"East_PitchWinGlass_{wi:02d}", (wx, 38.44, 1.85), (0.88, 0.08, 0.38), mats["glass_dark"], parent=stadium_root, collection=col)
 
     # 3. ARQUIBANCADA SUL ("A MAIOR E MAIS FIEL", 22 degraus — proporção real centralizada atrás do gol!)
     south_steps = 22
@@ -2120,19 +2273,12 @@ def main():
     ]
     for etag, ey, dir_y in emerg_stairs_spec:
         build_iron_emergency_stair(f"South_Emerg_{etag}", ey, dir_y, 56.5, -1.0, bowl_base_z, mats, stadium_root, col)
-        # Batente metálico real no vão de 1.48x2.08m + sala/corredor interno iluminado sob a Arquibancada Sul
+        # Batente metálico real no vão de 1.48x2.08m dando acesso livre direto à parte abaixo da Arquibancada Sul!
         # (A folha articulada da porta é montada dinamicamente em Three.js para abrir e fechar em tempo real!)
         add_box(f"South_DoorFrameL_{etag}", (56.25, ey - 0.72, 1.04), (0.56, 0.08, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"South_DoorFrameR_{etag}", (56.25, ey + 0.72, 1.04), (0.56, 0.08, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"South_DoorFrameT_{etag}", (56.25, ey, 2.06), (0.56, 1.52, 0.08), mats["steel_dark"], parent=stadium_root, collection=col)
-        # Corredor/acesso interno caminhável (x = 56.5 .. 60.5, largura 3.0m, altura livre 2.22m)
-        add_box(f"South_RoomFloor_{etag}", (58.5, ey, -0.02), (4.2, 3.2, 0.10), mats["concrete_weathered"], parent=stadium_root, collection=col)
-        add_box(f"South_RoomCeil_{etag}", (58.5, ey, 2.24), (4.2, 3.2, 0.10), mats["concrete_dark"], parent=stadium_root, collection=col)
-        add_box(f"South_RoomBack_{etag}", (60.55, ey, 1.12), (0.18, 3.2, 2.26), mats["concrete"], parent=stadium_root, collection=col)
-        add_box(f"South_RoomBackStripe_{etag}", (60.44, ey, 1.15), (0.04, 3.0, 0.36), mats["red_brasil"], parent=stadium_root, collection=col)
-        add_box(f"South_RoomSideL_{etag}", (58.5, ey - 1.55, 1.12), (4.2, 0.16, 2.26), mats["concrete"], parent=stadium_root, collection=col)
-        add_box(f"South_RoomSideR_{etag}", (58.5, ey + 1.55, 1.12), (4.2, 0.16, 2.26), mats["concrete"], parent=stadium_root, collection=col)
-        add_box(f"South_RoomLamp_{etag}", (58.4, ey, 2.16), (0.95, 0.22, 0.06), mats["lamp"], parent=stadium_root, collection=col)
+        add_box(f"South_UnderLamp_{etag}", (58.7, ey, 2.85), (0.24, 1.10, 0.06), mats["lamp"], parent=stadium_root, collection=col)
 
     # -----------------------------------------------------------------------
     # 3A-2. PEQUENAS JANELAS VOLTADAS PARA O CAMPO NO MURO INFERIOR DA SUL
@@ -2469,17 +2615,11 @@ def main():
     ]
     for etag, ey, dir_y in north_emerg_spec:
         build_iron_emergency_stair(f"North_Emerg_{etag}", ey, dir_y, -56.5, +1.0, bowl_base_z, mats, stadium_root, col)
-        # Batente metálico real no vão de 1.48x2.08m + sala/corredor interno iluminado sob a Arquibancada Norte
+        # Batente metálico real no vão de 1.48x2.08m dando acesso livre direto à parte abaixo da Arquibancada Norte!
         add_box(f"North_DoorFrameL_{etag}", (-56.25, ey - 0.72, 1.04), (0.56, 0.08, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"North_DoorFrameR_{etag}", (-56.25, ey + 0.72, 1.04), (0.56, 0.08, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"North_DoorFrameT_{etag}", (-56.25, ey, 2.06), (0.56, 1.52, 0.08), mats["steel_dark"], parent=stadium_root, collection=col)
-        add_box(f"North_RoomFloor_{etag}", (-58.5, ey, -0.02), (4.2, 3.2, 0.10), mats["concrete_weathered"], parent=stadium_root, collection=col)
-        add_box(f"North_RoomCeil_{etag}", (-58.5, ey, 2.24), (4.2, 3.2, 0.10), mats["concrete_dark"], parent=stadium_root, collection=col)
-        add_box(f"North_RoomBack_{etag}", (-60.55, ey, 1.12), (0.18, 3.2, 2.26), mats["concrete"], parent=stadium_root, collection=col)
-        add_box(f"North_RoomBackStripe_{etag}", (-60.44, ey, 1.15), (0.04, 3.0, 0.36), mats["red_brasil"], parent=stadium_root, collection=col)
-        add_box(f"North_RoomSideL_{etag}", (-58.5, ey - 1.55, 1.12), (4.2, 0.16, 2.26), mats["concrete"], parent=stadium_root, collection=col)
-        add_box(f"North_RoomSideR_{etag}", (-58.5, ey + 1.55, 1.12), (4.2, 0.16, 2.26), mats["concrete"], parent=stadium_root, collection=col)
-        add_box(f"North_RoomLamp_{etag}", (-58.4, ey, 2.16), (0.95, 0.22, 0.06), mats["lamp"], parent=stadium_root, collection=col)
+        add_box(f"North_UnderLamp_{etag}", (-58.7, ey, 2.85), (0.24, 1.10, 0.06), mats["lamp"], parent=stadium_root, collection=col)
 
     # PEQUENAS JANELAS VOLTADAS PARA O CAMPO NO MURO INFERIOR DA ARQUIBANCADA NORTE
     # (Mesmo padrão discreto da Arquibancada Sul, bem distribuídas nos trechos livres entre as 4 escadas!)

@@ -12,7 +12,7 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=64';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=72';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Física do jogador (em metros)
@@ -237,23 +237,34 @@ function createSouthEmergencyDoors() {
   const matHinge = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4, metalness: 0.75 });
 
   const baseYaw = -PITCH_AZIMUTH_RAD;
+  const eastBaseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
   const allStandDoors = [
-    ...SOUTH_DOORS_SPEC.map((s) => ({ ...s, xDoor: 56.18, inwardSign: 1 })),
-    { id: 'NW2', yStad: -24.5, hingeSide: -1, label: 'Acesso Norte 1 (Oeste)', xDoor: -56.18, inwardSign: -1 },
-    { id: 'NW1', yStad: -9.0, hingeSide: 1, label: 'Acesso Norte 2 (Centro-Oeste)', xDoor: -56.18, inwardSign: -1 },
-    { id: 'NE2', yStad: 8.5, hingeSide: -1, label: 'Acesso Norte 3 (Centro-Leste)', xDoor: -56.18, inwardSign: -1 },
-    { id: 'NE1', yStad: 23.5, hingeSide: 1, label: 'Acesso Norte 4 (Leste)', xDoor: -56.18, inwardSign: -1 },
+    ...SOUTH_DOORS_SPEC.map((s) => ({ ...s, axis: 'y', xDoor: 56.18, inwardSign: 1, yaw: baseYaw })),
+    { id: 'NW2', axis: 'y', yStad: -24.5, hingeSide: -1, label: 'Acesso Norte 1 (Oeste)', xDoor: -56.18, inwardSign: -1, yaw: baseYaw },
+    { id: 'NW1', axis: 'y', yStad: -9.0, hingeSide: 1, label: 'Acesso Norte 2 (Centro-Oeste)', xDoor: -56.18, inwardSign: -1, yaw: baseYaw },
+    { id: 'NE2', axis: 'y', yStad: 8.5, hingeSide: -1, label: 'Acesso Norte 3 (Centro-Leste)', xDoor: -56.18, inwardSign: -1, yaw: baseYaw },
+    { id: 'NE1', axis: 'y', yStad: 23.5, hingeSide: 1, label: 'Acesso Norte 4 (Leste)', xDoor: -56.18, inwardSign: -1, yaw: baseYaw },
+    { id: 'GE1', axis: 'x', xStad: -39.0, hingeSide: -1, label: 'Acesso Geral 1 (Norte)', yDoor: 38.68, inwardSign: -1, yaw: eastBaseYaw },
+    { id: 'GE2', axis: 'x', xStad: -23.5, hingeSide: 1, label: 'Acesso Geral 2 (Norte-Centro)', yDoor: 38.68, inwardSign: -1, yaw: eastBaseYaw },
+    { id: 'GE3', axis: 'x', xStad: -8.5, hingeSide: -1, label: 'Acesso Geral 3 (Meio-Norte)', yDoor: 38.68, inwardSign: -1, yaw: eastBaseYaw },
+    { id: 'GE4', axis: 'x', xStad: 10.0, hingeSide: 1, label: 'Acesso Geral 4 (Meio-Sul)', yDoor: 38.68, inwardSign: -1, yaw: eastBaseYaw },
+    { id: 'GE5', axis: 'x', xStad: 26.0, hingeSide: -1, label: 'Acesso Geral 5 (Sul-Centro)', yDoor: 38.68, inwardSign: -1, yaw: eastBaseYaw },
+    { id: 'GE6', axis: 'x', xStad: 41.5, hingeSide: 1, label: 'Acesso Geral 6 (Sul)', yDoor: 38.68, inwardSign: -1, yaw: eastBaseYaw },
   ];
 
   for (const spec of allStandDoors) {
-    const hingeYStad = spec.yStad + spec.hingeSide * (DOOR_W * 0.5);
-    const hingeWorld = stadiumToWorld(spec.xDoor, hingeYStad, 0.02);
-    const centerWorld = stadiumToWorld(spec.xDoor, spec.yStad, 1.02);
+    const isX = spec.axis === 'x';
+    const hingeWorld = isX
+      ? stadiumToWorld(spec.xStad + spec.hingeSide * (DOOR_W * 0.5), spec.yDoor, 0.02)
+      : stadiumToWorld(spec.xDoor, spec.yStad + spec.hingeSide * (DOOR_W * 0.5), 0.02);
+    const centerWorld = isX
+      ? stadiumToWorld(spec.xStad, spec.yDoor, 1.02)
+      : stadiumToWorld(spec.xDoor, spec.yStad, 1.02);
 
     const pivot = new THREE.Group();
     pivot.name = `InteractiveDoor_${spec.id}`;
     pivot.position.copy(hingeWorld);
-    pivot.rotation.y = baseYaw;
+    pivot.rotation.y = spec.yaw;
 
     const leafCenterX = -spec.hingeSide * (DOOR_W * 0.5);
     const latchX = -spec.hingeSide * (DOOR_W - 0.14);
@@ -310,7 +321,7 @@ function createSouthEmergencyDoors() {
       pivot,
       hingeWorld,
       centerWorld,
-      baseYaw,
+      baseYaw: spec.yaw,
       width: DOOR_W,
       height: DOOR_H,
       thick: DOOR_THICK,
