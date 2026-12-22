@@ -12,7 +12,8 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=79';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=85';
+const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=85';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Física do jogador (em metros)
@@ -1376,6 +1377,12 @@ function teleportTo(preset, notify = true) {
     lookAtPoint(new THREE.Vector3(103.5, -0.5, -4.0));
     if (notify) showToast('Teleporte: Canal do Pepino (pule na água para nadar!)');
   }
+  if (typeof pavChairState !== 'undefined') {
+    pavChairState.needsForceUpdate = true;
+    if (preset === 'sideline' || preset === 'entrance' || preset === 'stands') {
+      loadPavSocialChairsLazy();
+    }
+  }
 }
 
 function setFlyMode(enabled, notify = true) {
@@ -1509,6 +1516,7 @@ loader.load(
     setTimeout(() => {
       loadingScreen.classList.add('hidden');
       menuScreen.classList.remove('hidden');
+      scheduleLazyChairLoad();
     }, 250);
   },
   (xhr) => {
@@ -2289,6 +2297,201 @@ function getCompassLabel(yaw) {
   return 'Noroeste (Cabines / 7 de Setembro)';
 }
 
+// ---------------------------------------------------------------------------
+// Lazy Loading + 3 Níveis de LOD + Frustum/Distance Culling para Cadeiras
+// ---------------------------------------------------------------------------
+const pavChairState = {
+  loadStarted: false,
+  loaded: false,
+  lod0Mesh: null,
+  lod1Mesh: null,
+  lod2Mesh: null,
+  matrices: [],
+  centers: null,
+  lastCamPos: new THREE.Vector3(1e9, 1e9, 1e9),
+  lastCamQuat: new THREE.Quaternion(),
+  needsForceUpdate: false,
+};
+
+const _chairProjScreen = new THREE.Matrix4();
+const _chairFrustum = new THREE.Frustum();
+const _chairSphere = new THREE.Sphere(new THREE.Vector3(), 0.68);
+const _chairTmpPos = new THREE.Vector3();
+
+function createChairPBRMaterial(baseMat) {
+  const chairMat = baseMat.clone();
+  chairMat.side = THREE.DoubleSide;
+  chairMat.roughness = 0.36;
+  chairMat.metalness = 0.24;
+  chairMat.envMapIntensity = 1.45;
+  const grainCanvas = document.createElement('canvas');
+  grainCanvas.width = 128;
+  grainCanvas.height = 128;
+  const gCtx = grainCanvas.getContext('2d');
+  const gImg = gCtx.createImageData(128, 128);
+  for (let p = 0; p < gImg.data.length; p += 4) {
+    const v = 118 + Math.floor(Math.random() * 20);
+    gImg.data[p] = v;
+    gImg.data[p + 1] = v;
+    gImg.data[p + 2] = v;
+    gImg.data[p + 3] = 255;
+  }
+  gCtx.putImageData(gImg, 0, 0);
+  const grainTex = new THREE.CanvasTexture(grainCanvas);
+  grainTex.wrapS = THREE.RepeatWrapping;
+  grainTex.wrapT = THREE.RepeatWrapping;
+  grainTex.repeat.set(3, 3);
+  chairMat.bumpMap = grainTex;
+  chairMat.bumpScale = 0.0022;
+  chairMat.needsUpdate = true;
+  return chairMat;
+}
+
+function loadPavSocialChairsLazy() {
+  if (pavChairState.loadStarted) return;
+  pavChairState.loadStarted = true;
+  loader.load(
+    CHAIRS_URL,
+    (chairsGltf) => {
+      const root = chairsGltf.scene;
+      root.scale.setScalar(STADIUM_SCALE);
+      root.updateMatrixWorld(true);
+
+      let lod0Geo = null;
+      let lod1Geo = null;
+      let lod2Geo = null;
+      let rawMat = null;
+      const nodes = [];
+
+      root.traverse((child) => {
+        if (!child.isMesh) return;
+        if (child.name === 'Pav_Chair_Proto_LOD1') {
+          lod1Geo = child.geometry;
+          if (!rawMat) rawMat = Array.isArray(child.material) ? child.material[0] : child.material;
+        } else if (child.name === 'Pav_Chair_Proto_LOD2') {
+          lod2Geo = child.geometry;
+          if (!rawMat) rawMat = Array.isArray(child.material) ? child.material[0] : child.material;
+        } else if (child.name && child.name.startsWith('NoCollide_Pav_Chair_')) {
+          if (!lod0Geo) lod0Geo = child.geometry;
+          if (!rawMat) rawMat = Array.isArray(child.material) ? child.material[0] : child.material;
+          nodes.push(child);
+        }
+      });
+
+      if (!lod0Geo || !rawMat || nodes.length === 0) return;
+      if (!lod1Geo) lod1Geo = lod0Geo;
+      if (!lod2Geo) lod2Geo = lod1Geo;
+
+      const chairMat = createChairPBRMaterial(rawMat);
+      if (lod0Geo.attributes && lod0Geo.attributes.color) {
+        chairMat.vertexColors = true;
+      }
+
+      const count = nodes.length;
+      const matrices = new Array(count);
+      const centers = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const mw = nodes[i].matrixWorld.clone();
+        matrices[i] = mw;
+        _chairTmpPos.setFromMatrixPosition(mw);
+        centers[i * 3] = _chairTmpPos.x;
+        centers[i * 3 + 1] = _chairTmpPos.y + 0.45;
+        centers[i * 3 + 2] = _chairTmpPos.z;
+      }
+
+      // Adia criação dos pools em 1 frame para zero engasgo após o download
+      requestAnimationFrame(() => {
+        const makePool = (poolName, geo, castShadow) => {
+          const im = new THREE.InstancedMesh(geo, chairMat, count);
+          im.name = poolName;
+          im.count = 0;
+          im.visible = false;
+          im.frustumCulled = false;
+          im.castShadow = castShadow;
+          im.receiveShadow = true;
+          scene.add(im);
+          return im;
+        };
+
+        pavChairState.matrices = matrices;
+        pavChairState.centers = centers;
+        pavChairState.lod0Mesh = makePool('Pav_Chairs_LOD0', lod0Geo, true);
+        pavChairState.lod1Mesh = makePool('Pav_Chairs_LOD1', lod1Geo, false);
+        pavChairState.lod2Mesh = makePool('Pav_Chairs_LOD2', lod2Geo, false);
+        pavChairState.loaded = true;
+        pavChairState.needsForceUpdate = true;
+        updatePavChairLODs(true);
+      });
+    },
+    undefined,
+    () => {
+      pavChairState.loadStarted = false;
+    }
+  );
+}
+
+function scheduleLazyChairLoad() {
+  if (pavChairState.loadStarted) return;
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(() => loadPavSocialChairsLazy(), { timeout: 1400 });
+  } else {
+    setTimeout(loadPavSocialChairsLazy, 600);
+  }
+}
+
+function updatePavChairLODs(force = false) {
+  if (!pavChairState.loaded) return;
+  const camPos = camera.position;
+  const camQuat = camera.quaternion;
+  const movedSq = camPos.distanceToSquared(pavChairState.lastCamPos);
+  const rotDiff = 1.0 - Math.abs(camQuat.dot(pavChairState.lastCamQuat));
+  if (!force && !pavChairState.needsForceUpdate && movedSq < 0.1225 && rotDiff < 0.00035) {
+    return;
+  }
+
+  pavChairState.needsForceUpdate = false;
+  pavChairState.lastCamPos.copy(camPos);
+  pavChairState.lastCamQuat.copy(camQuat);
+
+  camera.updateMatrixWorld();
+  _chairProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  _chairFrustum.setFromProjectionMatrix(_chairProjScreen);
+
+  const { matrices, centers, lod0Mesh, lod1Mesh, lod2Mesh } = pavChairState;
+  const count = matrices.length;
+  let n0 = 0;
+  let n1 = 0;
+  let n2 = 0;
+
+  for (let i = 0; i < count; i++) {
+    const i3 = i * 3;
+    _chairSphere.center.set(centers[i3], centers[i3 + 1], centers[i3 + 2]);
+    if (!_chairFrustum.intersectsSphere(_chairSphere)) continue;
+
+    const d2 = _chairSphere.center.distanceToSquared(camPos);
+    if (d2 > 13924) continue; // > 118m: fora do alcance útil
+    if (d2 <= 324) {
+      lod0Mesh.setMatrixAt(n0++, matrices[i]); // <= 18m: Hero detalhada + sombra
+    } else if (d2 <= 2304) {
+      lod1Mesh.setMatrixAt(n1++, matrices[i]); // 18m..48m: LOD médio
+    } else {
+      lod2Mesh.setMatrixAt(n2++, matrices[i]); // 48m..118m: Proxy ultra-leve (~60 tris)
+    }
+  }
+
+  lod0Mesh.count = n0;
+  lod0Mesh.visible = n0 > 0;
+  if (n0 > 0) lod0Mesh.instanceMatrix.needsUpdate = true;
+
+  lod1Mesh.count = n1;
+  lod1Mesh.visible = n1 > 0;
+  if (n1 > 0) lod1Mesh.instanceMatrix.needsUpdate = true;
+
+  lod2Mesh.count = n2;
+  lod2Mesh.visible = n2 > 0;
+  if (n2 > 0) lod2Mesh.instanceMatrix.needsUpdate = true;
+}
+
 // Loop principal
 const clock = new THREE.Clock();
 let fpsFrames = 0;
@@ -2336,6 +2539,7 @@ function animate() {
     }
   }
 
+  updatePavChairLODs(false);
   renderer.render(scene, camera);
 
   // Atualiza indicadores do HUD

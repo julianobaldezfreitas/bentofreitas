@@ -177,6 +177,23 @@ def make_pitch_texture(width=2048, height=1024):
     return _make_packed_tex_material("Mat_Pitch_Turf", "Pitch_FIFA_Texture", rgba, roughness=0.92)
 
 
+def make_chair_steel_material():
+    """Sun-aged satin brick-red painted steel texture matching Estádio Bento Freitas Pavilhão Social chairs."""
+    w, h = 256, 256
+    rng = np.random.default_rng(2026)
+    arr = np.ones((h, w, 4), dtype=np.float32)
+    micro = rng.normal(0.0, 0.016, size=(h, w)).astype(np.float32)
+    streak = rng.normal(0.0, 0.014, size=(1, w)).astype(np.float32)
+    # Subtle powder-coat / sun-weathered paint tonal modulation in authentic coral-crimson range
+    base_r = np.clip(0.71 + micro + streak * 0.8, 0.58, 0.82)
+    base_g = np.clip(0.22 + micro * 0.55 + streak * 0.4, 0.14, 0.31)
+    base_b = np.clip(0.18 + micro * 0.45 + streak * 0.35, 0.11, 0.27)
+    arr[:, :, 0] = base_r
+    arr[:, :, 1] = base_g
+    arr[:, :, 2] = base_b
+    return _make_packed_tex_material("Mat_Social_SeatRed", "Pav_Chair_PaintedSteel_Tex", arr, roughness=0.40, metallic=0.22)
+
+
 def make_solar_panel_material():
     w, h = 256, 256
     arr = np.zeros((h, w, 4), dtype=np.float32)
@@ -2106,6 +2123,7 @@ def build_surrounding_buildings_and_pois(mats, col):
 def merge_meshes_by_material(col):
     bpy.context.view_layer.update()
     groups = {}
+    merged_objs = []
     mesh_objs = [o for o in list(col.objects) if o.type == "MESH"]
     for obj in mesh_objs:
         mat = obj.data.materials[0] if len(obj.data.materials) > 0 else None
@@ -2113,7 +2131,6 @@ def merge_meshes_by_material(col):
         is_nocollide = obj.name.startswith("NoCollide_")
         groups.setdefault((is_nocollide, mat_name), (mat, []))[1].append(obj)
 
-    merged_objs = []
     for (is_nocollide, mat_name), (mat, objs) in groups.items():
         new_name = f"{'NoCollide_' if is_nocollide else 'World_'}{mat_name}"
         bm = bmesh.new()
@@ -2177,7 +2194,7 @@ def main():
         "wall_black": make_material("Mat_Wall_BlackPitch", (0.06, 0.06, 0.07), roughness=0.78),
         "red_brasil": make_material("Mat_Brasil_Red", (0.68, 0.08, 0.09), roughness=0.72),
         "red_coral_deck": make_material("Mat_Stand_RedDeck", (0.58, 0.15, 0.14), roughness=0.84),
-        "seat_red": make_material("Mat_Social_SeatRed", (0.52, 0.05, 0.06), roughness=0.55),
+        "seat_red": make_chair_steel_material(),
         "pink_wall": make_material("Mat_West_RedWall", (0.68, 0.16, 0.18), roughness=0.82),
         "yellow_stair": make_material("Mat_Yellow_Stair", (0.90, 0.66, 0.12), roughness=0.78),
         "black": make_material("Mat_Black_Matte", (0.06, 0.06, 0.07), roughness=0.75),
@@ -2807,12 +2824,12 @@ def main():
     pav_len, pav_cx, pav_y_front = 27.0, 38.2, west_align_y  # x_stad in [+24.7, +51.7]
     pav_y_inner = -55.4   # Recessed ground-floor inner wall (aligned with entrance & north wall!)
     pav_y_outer = -59.8   # Advancing upper facade overhanging the walkable sidewalk colonnade!
-    pav_h = 15.8
+    pav_h = 20.2
     colonnade_h = 3.70
 
-    low_steps, low_d, low_h, low_base_z = 8, 0.58, 0.41, 0.05
-    low_top_z = low_base_z + low_steps * low_h  # 3.33m (mesma altura superior, começando direto do chão!)
-    low_y_end = west_tiers_y0 - low_steps * low_d  # -47.64
+    low_steps, low_d, low_h, low_base_z = 10, 0.50, 0.48, 0.05
+    low_top_z = low_base_z + low_steps * low_h  # 4.85m (mais alta para alinhar o pavilhão com a foto real!)
+    low_y_end = west_tiers_y0 - low_steps * low_d  # -48.00
 
     # CONTENÇÃO EM TELA (ALAMBRADO) INDO DIRETO NO CHÃO (sem base preta!), começando COLADA na Arquibancada Sul
     # (x = +52.35) até o fim do Pavilhão Social (x = +24.70), com a MESMA altura (1.90m) do muro do banco de reservas!
@@ -2856,51 +2873,461 @@ def main():
     for i in range(low_steps):
         y_pos, z_top = west_tiers_y0 - (i + 0.5) * low_d, low_base_z + (i + 1) * low_h
         add_box(f"Pav_Low_Tier_{i:02d}", (pav_cx, y_pos, z_top / 2.0), (pav_len, low_d + 0.03, z_top), mats["red_brasil"], parent=stadium_root, collection=col)
-    for sx in (pav_cx - 6.8, pav_cx + 6.8):
+    for sx in (pav_cx - 5.8, pav_cx + 5.8):
         for i in range(low_steps):
-            add_box(f"Pav_Low_Stair_{sx}_{i:02d}", (sx, west_tiers_y0 - (i + 0.5) * low_d, low_base_z + (i + 1) * low_h + 0.025), (1.5, low_d * 0.95, 0.05), mats["yellow_stair"], parent=stadium_root, collection=col)
+            add_box(f"Pav_Low_Stair_{sx}_{i:02d}", (sx, west_tiers_y0 - (i + 0.5) * low_d, low_base_z + (i + 1) * low_h + 0.025), (1.05, low_d * 0.95, 0.05), mats["yellow_stair"], parent=stadium_root, collection=col)
 
-    mid_z_bot, mid_z_top = low_top_z, 6.15
+    mid_z_bot, mid_z_top = low_top_z, 7.55  # alinha a base do Pavilhão com o topo do vomitório SW (~7.7m na foto real!)
     add_box("Pav_Mid_BlackFascia", (pav_cx, low_y_end - 0.55, (mid_z_bot + mid_z_top) / 2.0), (pav_len, 1.1, mid_z_top - mid_z_bot), mats["black"], parent=stadium_root, collection=col)
-    add_box("Pav_Mid_Walkway", (pav_cx, low_y_end - 0.75, mid_z_top + 0.1), (pav_len, 1.55, 0.22), mats["concrete"], parent=stadium_root, collection=col)
+    add_box("Pav_Mid_BoothFrame", (pav_cx + 9.2, low_y_end + 0.01, 6.20), (3.1, 0.14, 1.50), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    add_box("Pav_Mid_BoothGlass", (pav_cx + 9.2, low_y_end + 0.04, 6.20), (2.8, 0.12, 1.24), mats["glass_dark"], parent=stadium_root, collection=col)
+    add_box("Pav_Mid_Walkway", (pav_cx, low_y_end - 0.72, mid_z_top + 0.1), (pav_len, 1.50, 0.22), mats["concrete"], parent=stadium_root, collection=col)
     add_box("Pav_Mid_RailTop", (pav_cx, low_y_end + 0.05, mid_z_top + 1.15), (pav_len, 0.08, 0.08), mats["steel_dark"], parent=stadium_root, collection=col)
     for rx in np.arange(pav_cx - pav_len / 2.0 + 1.0, pav_cx + pav_len / 2.0, 3.2):
         add_box("Pav_Mid_RailPost", (float(rx), low_y_end + 0.05, mid_z_top + 0.65), (0.07, 0.07, 1.0), mats["steel_dark"], parent=stadium_root, collection=col)
 
-    # Elevated Social Grandstand (10 red tiers, ALL above z=6.0m so ground colonnade z=0..3.7m is 100% open & walkable!)
-    # Termina em y = -49.12 - 10 * 1.02 = -59.32 (48cm dentro de pav_y_outer = -59.8!)
-    up_steps, up_d, up_h = 10, 1.02, 0.60
-    up_y_start, up_base_z = low_y_end - 1.50, mid_z_top + 0.2  # -49.12
+    # Elevated Social Grandstand (14 concrete steps with red risers + ~709 realistic red chairs matching photo!)
+    # Termina em y = -49.45 - 14 * 0.70 = -59.25 (rente à face interna da fachada externa em -59.275!)
+    up_steps, up_d, up_h = 14, 0.70, 0.60
+    up_y_start, up_base_z = low_y_end - 1.45, mid_z_top + 0.2  # -49.45, 7.75m -> topo 16.15m!
     up_top_z = up_base_z + up_steps * up_h
+
+    def make_pavilhao_chair_mesh(mat_chair):
+        """High-detail smooth-shaded 3D bmesh model of the Bento Freitas Pavilhão Social chair."""
+        bm = bmesh.new()
+        col_layer = bm.loops.layers.color.new("Color")
+
+        def bm_box(cx, cy, cz, sx, sy, sz, ao=1.0, chamfer=0.0):
+            hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+            vs = [
+                bm.verts.new((cx - hx, cy - hy, cz - hz)),
+                bm.verts.new((cx + hx, cy - hy, cz - hz)),
+                bm.verts.new((cx + hx, cy + hy, cz - hz)),
+                bm.verts.new((cx - hx, cy + hy, cz - hz)),
+                bm.verts.new((cx - hx, cy - hy, cz + hz)),
+                bm.verts.new((cx + hx, cy - hy, cz + hz)),
+                bm.verts.new((cx + hx, cy + hy, cz + hz)),
+                bm.verts.new((cx - hx, cy + hy, cz + hz)),
+            ]
+            faces = []
+            for f_idx in ((3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
+                f = bm.faces.new([vs[k] for k in f_idx])
+                f.smooth = True
+                for lp in f.loops:
+                    lp[col_layer] = (ao, ao, ao, 1.0)
+                faces.append(f)
+            if chamfer > 0.0:
+                vs_set = set(vs)
+                edges_top = [e for e in bm.edges if all(v in vs_set and abs(v.co.z - (cz + hz)) < 1e-4 for v in e.verts)]
+                if edges_top:
+                    bmesh.ops.bevel(bm, geom=edges_top, offset=chamfer, segments=1, affect="EDGES")
+
+        def bm_dome_rivet(cx, cy, cz, r_base=0.0095, h_dome=0.0065, normal_dir=(0.0, 1.0, 0.0)):
+            """Smooth hemispherical rivet/bolt cap oriented along normal_dir."""
+            nd = Vector(normal_dir).normalized()
+            ref = Vector((1.0, 0.0, 0.0)) if abs(nd.x) < 0.8 else Vector((0.0, 0.0, 1.0))
+            u_ax = nd.cross(ref).normalized()
+            v_ax = nd.cross(u_ax).normalized()
+            center = Vector((cx, cy, cz))
+            n_seg = 8
+            ring0 = []
+            ring1 = []
+            for k in range(n_seg):
+                a = 2.0 * math.pi * k / n_seg
+                dir_r = u_ax * math.cos(a) + v_ax * math.sin(a)
+                ring0.append(bm.verts.new(center + dir_r * r_base - nd * 0.001))
+                ring1.append(bm.verts.new(center + dir_r * (r_base * 0.62) + nd * (h_dome * 0.72)))
+            v_top = bm.verts.new(center + nd * h_dome)
+            for k in range(n_seg):
+                kn = (k + 1) % n_seg
+                for verts, ao_v in (((ring0[k], ring0[kn], ring1[kn], ring1[k]), 0.92), ((ring1[k], ring1[kn], v_top), 1.0)):
+                    f = bm.faces.new(verts)
+                    f.smooth = True
+                    for lp in f.loops:
+                        lp[col_layer] = (ao_v, ao_v, ao_v, 1.0)
+
+        def bm_sweep_yz(samples, ao_fn=None):
+            """Sweeps a rectangular cross-section along YZ curve samples: (y, z, x0, x1, half_t)."""
+            n = len(samples)
+            rings = []
+            for idx, (py, pz, x0, x1, half_t) in enumerate(samples):
+                y_prev, z_prev = samples[max(0, idx - 1)][:2]
+                y_next, z_next = samples[min(n - 1, idx + 1)][:2]
+                dy, dz = y_next - y_prev, z_next - z_prev
+                ln = math.hypot(dy, dz) or 1.0
+                ny, nz = -dz / ln, dy / ln
+                yu, zu = py + ny * half_t, pz + nz * half_t
+                yd, zd = py - ny * half_t, pz - nz * half_t
+                rings.append((
+                    bm.verts.new((x0, yu, zu)),
+                    bm.verts.new((x1, yu, zu)),
+                    bm.verts.new((x1, yd, zd)),
+                    bm.verts.new((x0, yd, zd)),
+                ))
+            for idx in range(n - 1):
+                ao_v = ao_fn(idx / max(1, n - 1)) if ao_fn else 1.0
+                r_a, r_b = rings[idx], rings[idx + 1]
+                for quad in (
+                    (r_a[0], r_b[0], r_b[1], r_a[1]),
+                    (r_a[2], r_b[2], r_b[3], r_a[3]),
+                    (r_a[3], r_b[3], r_b[0], r_a[0]),
+                    (r_a[1], r_b[1], r_b[2], r_a[2]),
+                ):
+                    f = bm.faces.new(quad)
+                    f.smooth = True
+                    for lp in f.loops:
+                        lp[col_layer] = (ao_v, ao_v, ao_v, 1.0)
+            for end_quad in ((rings[0][3], rings[0][0], rings[0][1], rings[0][2]), (rings[-1][1], rings[-1][0], rings[-1][3], rings[-1][2])):
+                f = bm.faces.new(end_quad)
+                f.smooth = True
+                for lp in f.loops:
+                    lp[col_layer] = (0.85, 0.85, 0.85, 1.0)
+
+        # 1. Smooth ')―(' Hourglass curved steel leg frames + chamfered bolted feet + hex mounting bolts
+        leg_t_vals = [k / 11.0 for k in range(12)]
+        for sx in (-0.205, 0.205):
+            x0, x1 = sx - 0.011, sx + 0.011
+            # Front leg arc (quadratic Bezier from foot -> pinch waist -> front seat frame)
+            f_samples = []
+            for t in leg_t_vals:
+                u = 1.0 - t
+                py = u * u * 0.220 + 2.0 * u * t * (-0.015) + t * t * 0.178
+                pz = u * u * 0.018 + 2.0 * u * t * 0.210 + t * t * 0.398
+                f_samples.append((py, pz, x0, x1, 0.0135))
+            bm_sweep_yz(f_samples, ao_fn=lambda t: 0.72 + 0.24 * t)
+
+            # Rear leg arc (quadratic Bezier from rear foot -> pinch waist -> rear seat frame)
+            r_samples = []
+            for t in leg_t_vals:
+                u = 1.0 - t
+                py = u * u * (-0.210) + 2.0 * u * t * 0.015 + t * t * (-0.180)
+                pz = u * u * 0.018 + 2.0 * u * t * 0.210 + t * t * 0.410
+                r_samples.append((py, pz, x0, x1, 0.0135))
+            bm_sweep_yz(r_samples, ao_fn=lambda t: 0.72 + 0.24 * t)
+
+            # Pinched hourglass central horizontal tie crossbar
+            bm_box(sx, 0.00, 0.212, 0.022, 0.135, 0.032, ao=0.80)
+
+            # Chamfered bolted mounting feet + raised mounting bolt heads
+            bm_box(sx, 0.232, 0.008, 0.048, 0.078, 0.016, ao=0.72, chamfer=0.004)
+            bm_box(sx, -0.222, 0.008, 0.048, 0.074, 0.016, ao=0.72, chamfer=0.004)
+            bm_dome_rivet(sx, 0.252, 0.016, r_base=0.0085, h_dome=0.007, normal_dir=(0.0, 0.0, 1.0))
+            bm_dome_rivet(sx, -0.240, 0.016, r_base=0.0085, h_dome=0.007, normal_dir=(0.0, 0.0, 1.0))
+
+        # 2. High-res 2D-dished formed sheet-metal seat pan with smooth waterfall rolled front lip + 4 rivets
+        seat_prof = [
+            (-0.188, 0.426), (-0.150, 0.408), (-0.095, 0.396), (-0.025, 0.390),
+            (0.055, 0.392), (0.130, 0.398), (0.182, 0.400), (0.208, 0.394),
+            (0.224, 0.378), (0.230, 0.354), (0.224, 0.336),
+        ]
+        seat_xs = [-0.222, -0.155, -0.080, 0.0, 0.080, 0.155, 0.222]
+        n_sp, n_sx = len(seat_prof), len(seat_xs)
+        st_top = [[None] * n_sx for _ in range(n_sp)]
+        st_bot = [[None] * n_sx for _ in range(n_sp)]
+        for ip, (py, pz) in enumerate(seat_prof):
+            p_prev, p_next = seat_prof[max(0, ip - 1)], seat_prof[min(n_sp - 1, ip + 1)]
+            dy, dz = p_next[0] - p_prev[0], p_next[1] - p_prev[1]
+            ln = math.hypot(dy, dz) or 1.0
+            ny, nz = -dz / ln, dy / ln
+            for ix, xk in enumerate(seat_xs):
+                scoop = -0.010 * (1.0 - (xk / 0.222) ** 2) * (1.0 if 1 <= ip <= 7 else 0.45)
+                st_top[ip][ix] = bm.verts.new((xk, py + ny * 0.0085, pz + nz * 0.0085 + scoop))
+                st_bot[ip][ix] = bm.verts.new((xk, py - ny * 0.0085, pz - nz * 0.0085 + scoop))
+        for ip in range(n_sp - 1):
+            for ix in range(n_sx - 1):
+                f_t = bm.faces.new((st_top[ip][ix], st_top[ip + 1][ix], st_top[ip + 1][ix + 1], st_top[ip][ix + 1]))
+                f_b = bm.faces.new((st_bot[ip][ix + 1], st_bot[ip + 1][ix + 1], st_bot[ip + 1][ix], st_bot[ip][ix]))
+                f_t.smooth = True
+                f_b.smooth = True
+                ao_t = 0.90 + 0.10 * (ip / max(1, n_sp - 2))
+                for lp in f_t.loops:
+                    lp[col_layer] = (ao_t, ao_t, ao_t, 1.0)
+                for lp in f_b.loops:
+                    lp[col_layer] = (0.68, 0.68, 0.68, 1.0)
+        for ip in range(n_sp - 1):
+            for q_side in (
+                (st_bot[ip][0], st_bot[ip + 1][0], st_top[ip + 1][0], st_top[ip][0]),
+                (st_top[ip][-1], st_top[ip + 1][-1], st_bot[ip + 1][-1], st_bot[ip][-1]),
+            ):
+                f = bm.faces.new(q_side)
+                f.smooth = True
+                for lp in f.loops:
+                    lp[col_layer] = (0.88, 0.88, 0.88, 1.0)
+        for ix in range(n_sx - 1):
+            for q_end in (
+                (st_bot[0][ix], st_top[0][ix], st_top[0][ix + 1], st_bot[0][ix + 1]),
+                (st_top[-1][ix], st_bot[-1][ix], st_bot[-1][ix + 1], st_top[-1][ix + 1]),
+            ):
+                f = bm.faces.new(q_end)
+                f.smooth = True
+                for lp in f.loops:
+                    lp[col_layer] = (0.86, 0.86, 0.86, 1.0)
+        for rx in (-0.194, 0.194):
+            for ry, rz in ((-0.140, 0.411), (0.115, 0.402)):
+                bm_dome_rivet(rx, ry, rz, r_base=0.0085, h_dome=0.0055, normal_dir=(0.0, 0.0, 1.0))
+
+        # 3. Flared sculpted saddle armrests + curved front C-support + smooth rear uprights
+        for sx in (-0.205, 0.205):
+            # Flared saddle armrest (widens cleanly from 2.8cm at upright to 4.4cm front handrest paddle!)
+            arm_t = [k / 11.0 for k in range(12)]
+            arm_samples = []
+            for t in arm_t:
+                u = 1.0 - t
+                py = u * u * (-0.208) + 2.0 * u * t * (-0.050) + t * t * 0.116
+                pz = u * u * 0.632 + 2.0 * u * t * 0.505 + t * t * 0.612
+                hw = 0.014 + 0.008 * math.sin(math.pi * min(1.0, t * 0.9 + 0.1)) + 0.004 * t
+                arm_samples.append((py, pz, sx - hw, sx + hw, 0.0085))
+            bm_sweep_yz(arm_samples, ao_fn=lambda t: 0.92 + 0.08 * t)
+
+            # Curved front C-arch supporting the armrest from the front side edge of the seat pan
+            strut_samples = []
+            for t in [k / 9.0 for k in range(10)]:
+                u = 1.0 - t
+                py = u * u * 0.082 + 2.0 * u * t * 0.165 + t * t * 0.115
+                pz = u * u * 0.598 + 2.0 * u * t * 0.505 + t * t * 0.402
+                strut_samples.append((py, pz, sx - 0.012, sx + 0.012, 0.010))
+            bm_sweep_yz(strut_samples, ao_fn=lambda t: 0.88 + 0.08 * (1.0 - t))
+
+            # Smooth reclined rear backrest upright (slightly proud above backrest top just like photo!)
+            up_samples = []
+            for t in [k / 8.0 for k in range(9)]:
+                u = 1.0 - t
+                py = u * u * (-0.178) + 2.0 * u * t * (-0.212) + t * t * (-0.252)
+                pz = u * u * 0.405 + 2.0 * u * t * 0.655 + t * t * 0.914
+                up_samples.append((py, pz, sx - 0.013, sx + 0.013, 0.012))
+            bm_sweep_yz(up_samples, ao_fn=lambda t: 0.86 + 0.14 * t)
+
+        # 4. Rounded-corner curved rectangular backrest plate (open gap z=0.42..0.675 below) + 4 dome rivets
+        bk_w, bk_z0, bk_z1 = 0.232, 0.675, 0.900
+        bk_rad = 0.022
+        xs_bk = [-bk_w + bk_rad * k for k in (0.0, 0.35, 1.0)] + [-0.145, -0.072, 0.0, 0.072, 0.145] + [bk_w - bk_rad * k for k in (1.0, 0.35, 0.0)]
+        zs_bk = [bk_z0, bk_z0 + bk_rad * 0.35, bk_z0 + bk_rad, 0.750, 0.825, bk_z1 - bk_rad, bk_z1 - bk_rad * 0.35, bk_z1]
+        # Inset corner vertical bounds per column so the 4 corners form real smooth rounded quarters
+        vb_grid_f = [[None] * len(xs_bk) for _ in range(len(zs_bk))]
+        vb_grid_b = [[None] * len(xs_bk) for _ in range(len(zs_bk))]
+        half_th = 0.0085
+        for iz, zk in enumerate(zs_bk):
+            for ix, xk in enumerate(xs_bk):
+                dx_c = max(0.0, abs(xk) - (bk_w - bk_rad))
+                if zk < bk_z0 + bk_rad:
+                    dz_c = (bk_z0 + bk_rad) - zk
+                    z_eff = max(zk, (bk_z0 + bk_rad) - math.sqrt(max(0.0, bk_rad * bk_rad - dx_c * dx_c)))
+                elif zk > bk_z1 - bk_rad:
+                    z_eff = min(zk, (bk_z1 - bk_rad) + math.sqrt(max(0.0, bk_rad * bk_rad - dx_c * dx_c)))
+                else:
+                    z_eff = zk
+                frac_z = (z_eff - 0.675) / (0.900 - 0.675)
+                y_plane = -0.214 - 0.032 * frac_z
+                bow = -0.026 * (1.0 - (xk / bk_w) ** 2)
+                vb_grid_f[iz][ix] = bm.verts.new((xk, y_plane + bow + half_th, z_eff))
+                vb_grid_b[iz][ix] = bm.verts.new((xk, y_plane + bow - half_th, z_eff))
+        for iz in range(len(zs_bk) - 1):
+            for ix in range(len(xs_bk) - 1):
+                f_f = bm.faces.new((vb_grid_f[iz][ix], vb_grid_f[iz][ix + 1], vb_grid_f[iz + 1][ix + 1], vb_grid_f[iz + 1][ix]))
+                f_b = bm.faces.new((vb_grid_b[iz][ix + 1], vb_grid_b[iz][ix], vb_grid_b[iz + 1][ix], vb_grid_b[iz + 1][ix + 1]))
+                f_f.smooth = True
+                f_b.smooth = True
+                for lp in f_f.loops:
+                    lp[col_layer] = (1.0, 1.0, 1.0, 1.0)
+                for lp in f_b.loops:
+                    lp[col_layer] = (0.88, 0.88, 0.88, 1.0)
+        for ix in range(len(xs_bk) - 1):
+            for q_rim in (
+                (vb_grid_b[0][ix], vb_grid_f[0][ix], vb_grid_f[0][ix + 1], vb_grid_b[0][ix + 1]),
+                (vb_grid_f[-1][ix], vb_grid_b[-1][ix], vb_grid_b[-1][ix + 1], vb_grid_f[-1][ix + 1]),
+            ):
+                f = bm.faces.new(q_rim)
+                f.smooth = True
+                for lp in f.loops:
+                    lp[col_layer] = (0.92, 0.92, 0.92, 1.0)
+        for iz in range(len(zs_bk) - 1):
+            for q_rim in (
+                (vb_grid_b[iz][0], vb_grid_b[iz + 1][0], vb_grid_f[iz + 1][0], vb_grid_f[iz][0]),
+                (vb_grid_f[iz][-1], vb_grid_f[iz + 1][-1], vb_grid_b[iz + 1][-1], vb_grid_b[iz][-1]),
+            ):
+                f = bm.faces.new(q_rim)
+                f.smooth = True
+                for lp in f.loops:
+                    lp[col_layer] = (0.92, 0.92, 0.92, 1.0)
+
+        # 4 real painted dome rivets on backrest front face
+        for rx in (-0.195, 0.195):
+            r_bow = -0.026 * (1.0 - (rx / bk_w) ** 2)
+            for rz in (0.703, 0.870):
+                frac_z = (rz - 0.675) / (0.900 - 0.675)
+                ry_f = -0.214 - 0.032 * frac_z + r_bow + half_th
+                bm_dome_rivet(rx, ry_f, rz, r_base=0.009, h_dome=0.006, normal_dir=(0.0, 1.0, 0.12))
+
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        # Mantém quinas vivas >40° nítidas enquanto superfícies e curvas ficam perfeitamente suaves!
+        sharp_edges = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > math.radians(40.0)]
+        if sharp_edges:
+            bmesh.ops.split_edges(bm, edges=sharp_edges)
+        _apply_box_uv(bm, scale=2.2)
+        mesh = bpy.data.meshes.new("Pav_Chair_MeshTemplate")
+        bm.to_mesh(mesh)
+        bm.free()
+        for ca in list(mesh.color_attributes):
+            if ca.name != "Color" and len(mesh.color_attributes) > 1:
+                mesh.color_attributes.remove(ca)
+        mesh.materials.append(mat_chair)
+        return mesh
+
+    pav_chair_mesh = make_pavilhao_chair_mesh(mats["seat_red"])
+
+    def make_pavilhao_chair_lod1_mesh(mat_chair):
+        """Mid-range (~260 tris) Pavilhão Social chair LOD for 18m..48m."""
+        bm = bmesh.new()
+        col_layer = bm.loops.layers.color.new("Color")
+
+        def bm_box(cx, cy, cz, sx, sy, sz, ao=1.0):
+            hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+            vs = [
+                bm.verts.new((cx - hx, cy - hy, cz - hz)), bm.verts.new((cx + hx, cy - hy, cz - hz)),
+                bm.verts.new((cx + hx, cy + hy, cz - hz)), bm.verts.new((cx - hx, cy + hy, cz - hz)),
+                bm.verts.new((cx - hx, cy - hy, cz + hz)), bm.verts.new((cx + hx, cy - hy, cz + hz)),
+                bm.verts.new((cx + hx, cy + hy, cz + hz)), bm.verts.new((cx - hx, cy + hy, cz + hz)),
+            ]
+            for f_idx in ((3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
+                f = bm.faces.new([vs[k] for k in f_idx])
+                f.smooth = True
+                for lp in f.loops:
+                    lp[col_layer] = (ao, ao, ao, 1.0)
+
+        def bm_sweep(samples):
+            n = len(samples)
+            rings = []
+            for idx, (py, pz, x0, x1, ht) in enumerate(samples):
+                yp, zp = samples[max(0, idx - 1)][:2]
+                yn, zn = samples[min(n - 1, idx + 1)][:2]
+                dy, dz = yn - yp, zn - zp
+                ln = math.hypot(dy, dz) or 1.0
+                ny, nz = -dz / ln, dy / ln
+                rings.append((
+                    bm.verts.new((x0, py + ny * ht, pz + nz * ht)),
+                    bm.verts.new((x1, py + ny * ht, pz + nz * ht)),
+                    bm.verts.new((x1, py - ny * ht, pz - nz * ht)),
+                    bm.verts.new((x0, py - ny * ht, pz - nz * ht)),
+                ))
+            for idx in range(n - 1):
+                ra, rb = rings[idx], rings[idx + 1]
+                for quad in ((ra[0], rb[0], rb[1], ra[1]), (ra[2], rb[2], rb[3], ra[3]), (ra[3], rb[3], rb[0], ra[0]), (ra[1], rb[1], rb[2], ra[2])):
+                    f = bm.faces.new(quad)
+                    f.smooth = True
+                    for lp in f.loops:
+                        lp[col_layer] = (1.0, 1.0, 1.0, 1.0)
+            for eq in ((rings[0][3], rings[0][0], rings[0][1], rings[0][2]), (rings[-1][1], rings[-1][0], rings[-1][3], rings[-1][2])):
+                f = bm.faces.new(eq)
+                for lp in f.loops:
+                    lp[col_layer] = (1.0, 1.0, 1.0, 1.0)
+
+        for sx in (-0.205, 0.205):
+            x0, x1 = sx - 0.012, sx + 0.012
+            bm_sweep([(0.220, 0.018, x0, x1, 0.014), (0.055, 0.210, x0, x1, 0.014), (0.178, 0.398, x0, x1, 0.014)])
+            bm_sweep([(-0.210, 0.018, x0, x1, 0.014), (-0.055, 0.210, x0, x1, 0.014), (-0.180, 0.410, x0, x1, 0.014)])
+            bm_box(sx, 0.0, 0.212, 0.022, 0.13, 0.032)
+            bm_sweep([(-0.208, 0.632, sx - 0.016, sx + 0.016, 0.009), (-0.045, 0.542, sx - 0.020, sx + 0.020, 0.009), (0.116, 0.612, sx - 0.018, sx + 0.018, 0.009)])
+            bm_sweep([(0.082, 0.598, sx - 0.012, sx + 0.012, 0.010), (0.145, 0.500, sx - 0.012, sx + 0.012, 0.010), (0.115, 0.402, sx - 0.012, sx + 0.012, 0.010)])
+            bm_sweep([(-0.178, 0.405, sx - 0.013, sx + 0.013, 0.012), (-0.252, 0.914, sx - 0.013, sx + 0.013, 0.012)])
+        bm_sweep([(-0.188, 0.422, -0.222, 0.222, 0.009), (-0.020, 0.388, -0.222, 0.222, 0.009), (0.195, 0.398, -0.222, 0.222, 0.009), (0.226, 0.345, -0.222, 0.222, 0.009)])
+        bm_box(0.0, -0.235, 0.788, 0.464, 0.020, 0.225)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        sharp_e = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > math.radians(40.0)]
+        if sharp_e:
+            bmesh.ops.split_edges(bm, edges=sharp_e)
+        _apply_box_uv(bm, scale=2.2)
+        mesh = bpy.data.meshes.new("Pav_Chair_LOD1_Mesh")
+        bm.to_mesh(mesh)
+        bm.free()
+        mesh.materials.append(mat_chair)
+        return mesh
+
+    def make_pavilhao_chair_lod2_mesh(mat_chair):
+        """Far (~60 tris) Pavilhão Social chair LOD for >48m stadium views."""
+        bm = bmesh.new()
+        col_layer = bm.loops.layers.color.new("Color")
+
+        def bm_box(cx, cy, cz, sx, sy, sz):
+            hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+            vs = [
+                bm.verts.new((cx - hx, cy - hy, cz - hz)), bm.verts.new((cx + hx, cy - hy, cz - hz)),
+                bm.verts.new((cx + hx, cy + hy, cz - hz)), bm.verts.new((cx - hx, cy + hy, cz - hz)),
+                bm.verts.new((cx - hx, cy - hy, cz + hz)), bm.verts.new((cx + hx, cy - hy, cz + hz)),
+                bm.verts.new((cx + hx, cy + hy, cz + hz)), bm.verts.new((cx - hx, cy + hy, cz + hz)),
+            ]
+            for f_idx in ((3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
+                f = bm.faces.new([vs[k] for k in f_idx])
+                for lp in f.loops:
+                    lp[col_layer] = (1.0, 1.0, 1.0, 1.0)
+
+        bm_box(0.0, 0.015, 0.395, 0.44, 0.39, 0.024)
+        bm_box(0.0, -0.232, 0.788, 0.464, 0.022, 0.225)
+        for sx in (-0.205, 0.205):
+            bm_box(sx, 0.0, 0.20, 0.028, 0.38, 0.40)
+            bm_box(sx, -0.05, 0.585, 0.032, 0.30, 0.024)
+            bm_box(sx, -0.21, 0.65, 0.026, 0.026, 0.50)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        _apply_box_uv(bm, scale=2.2)
+        mesh = bpy.data.meshes.new("Pav_Chair_LOD2_Mesh")
+        bm.to_mesh(mesh)
+        bm.free()
+        mesh.materials.append(mat_chair)
+        return mesh
+
+    pav_chair_lod1_mesh = make_pavilhao_chair_lod1_mesh(mats["seat_red"])
+    pav_chair_lod2_mesh = make_pavilhao_chair_lod2_mesh(mats["seat_red"])
+
+    def place_chair_span(row_idx, x_start, x_end, y_pos, z_top):
+        pitch = 0.45
+        n_chairs = max(1, int((x_end - x_start) / pitch) + 1)
+        span_len = (n_chairs - 1) * pitch
+        cx0 = (x_start + x_end - span_len) * 0.5
+        cy = y_pos - 0.04
+        for k in range(n_chairs):
+            cx = cx0 + k * pitch
+            obj = bpy.data.objects.new(f"NoCollide_Pav_Chair_r{row_idx:02d}_{int(round((cx + 100) * 100)):05d}", pav_chair_mesh)
+            col.objects.link(obj)
+            obj.location = Vector((cx, cy, z_top))
+            obj.scale = Vector((0.94, 1.0, 1.0))
+            obj.parent = stadium_root
+
     for i in range(up_steps):
         y_pos, z_top = up_y_start - (i + 0.5) * up_d, up_base_z + (i + 1) * up_h
         if i >= 3:
-            add_box(f"Pav_Up_Tier_{i:02d}", (pav_cx, y_pos, z_top - 0.35), (pav_len, up_d + 0.04, 0.70), mats["red_brasil"], parent=stadium_root, collection=col)
-            add_box(f"Pav_Up_SeatRow_{i:02d}", (pav_cx, y_pos - 0.15, z_top + 0.22), (pav_len - 1.4, 0.28, 0.36), mats["seat_red"], parent=stadium_root, collection=col)
+            add_box(f"Pav_Up_Tier_{i:02d}", (pav_cx, y_pos, z_top - 0.35), (pav_len, up_d + 0.04, 0.70), mats["concrete"], parent=stadium_root, collection=col)
+            add_box(f"Pav_Up_RiserRed_{i:02d}", (pav_cx, y_pos + up_d * 0.5 + 0.015, z_top - 0.33), (pav_len, 0.04, 0.62), mats["red_brasil"], parent=stadium_root, collection=col)
+            place_chair_span(i, pav_cx - 13.15, pav_cx - 6.60, y_pos, z_top)
+            place_chair_span(i, pav_cx - 5.00, pav_cx + 5.00, y_pos, z_top)
+            place_chair_span(i, pav_cx + 6.60, pav_cx + 13.15, y_pos, z_top)
         else:
-            side_w, seat_w = (pav_len - 5.68) / 2.0, (pav_len - 5.68) / 2.0 - 0.8
-            add_box(f"Pav_Up_TierL_{i:02d}", (pav_cx - 2.84 - side_w / 2.0, y_pos, z_top - 0.35), (side_w, up_d + 0.04, 0.70), mats["red_brasil"], parent=stadium_root, collection=col)
-            add_box(f"Pav_Up_TierR_{i:02d}", (pav_cx + 2.84 + side_w / 2.0, y_pos, z_top - 0.35), (side_w, up_d + 0.04, 0.70), mats["red_brasil"], parent=stadium_root, collection=col)
-            add_box(f"Pav_Up_SeatRowL_{i:02d}", (pav_cx - 2.84 - side_w / 2.0, y_pos - 0.15, z_top + 0.22), (seat_w, 0.28, 0.36), mats["seat_red"], parent=stadium_root, collection=col)
-            add_box(f"Pav_Up_SeatRowR_{i:02d}", (pav_cx + 2.84 + side_w / 2.0, y_pos - 0.15, z_top + 0.22), (seat_w, 0.28, 0.36), mats["seat_red"], parent=stadium_root, collection=col)
+            side_w = (pav_len - 4.08) / 2.0
+            add_box(f"Pav_Up_TierL_{i:02d}", (pav_cx - 2.04 - side_w / 2.0, y_pos, z_top - 0.35), (side_w, up_d + 0.04, 0.70), mats["concrete"], parent=stadium_root, collection=col)
+            add_box(f"Pav_Up_TierR_{i:02d}", (pav_cx + 2.04 + side_w / 2.0, y_pos, z_top - 0.35), (side_w, up_d + 0.04, 0.70), mats["concrete"], parent=stadium_root, collection=col)
+            add_box(f"Pav_Up_RiserRedL_{i:02d}", (pav_cx - 2.04 - side_w / 2.0, y_pos + up_d * 0.5 + 0.015, z_top - 0.33), (side_w, 0.04, 0.62), mats["red_brasil"], parent=stadium_root, collection=col)
+            add_box(f"Pav_Up_RiserRedR_{i:02d}", (pav_cx + 2.04 + side_w / 2.0, y_pos + up_d * 0.5 + 0.015, z_top - 0.33), (side_w, 0.04, 0.62), mats["red_brasil"], parent=stadium_root, collection=col)
+            place_chair_span(i, pav_cx - 13.15, pav_cx - 6.60, y_pos, z_top)
+            place_chair_span(i, pav_cx - 5.00, pav_cx - 2.32, y_pos, z_top)
+            place_chair_span(i, pav_cx + 2.32, pav_cx + 5.00, y_pos, z_top)
+            place_chair_span(i, pav_cx + 6.60, pav_cx + 13.15, y_pos, z_top)
 
-    add_box("Pav_Up_VomFloor", (pav_cx, up_y_start - 1.5, up_base_z - 0.15), (5.2, 3.0, 0.3), mats["black"], parent=stadium_root, collection=col)
-    add_box("Pav_Up_VomBackDark", (pav_cx, up_y_start - 3.0, up_base_z + 0.95), (5.2, 0.25, 2.0), mats["black"], parent=stadium_root, collection=col)
+    add_box("Pav_Up_VomFloor", (pav_cx, up_y_start - 1.5 * up_d, up_base_z - 0.15), (3.6, 3.0 * up_d, 0.3), mats["black"], parent=stadium_root, collection=col)
+    add_box("Pav_Up_VomBackDark", (pav_cx, up_y_start - 3.0 * up_d, up_base_z + 0.95), (3.6, 0.25, 2.0), mats["black"], parent=stadium_root, collection=col)
     for i in range(3):
         vy_step = up_y_start - (i + 0.5) * up_d
-        vh_step = (i + 2) * up_h  # sobe 1.20m, 1.80m, 2.40m (rente ao topo do degrau 3 = 8.75m!)
-        add_box(f"Pav_Up_VomL_{i:02d}", (pav_cx - 2.72, vy_step, up_base_z + vh_step * 0.5), (0.24, up_d + 0.04, vh_step), mats["concrete"], parent=stadium_root, collection=col)
-        add_box(f"Pav_Up_VomR_{i:02d}", (pav_cx + 2.72, vy_step, up_base_z + vh_step * 0.5), (0.24, up_d + 0.04, vh_step), mats["concrete"], parent=stadium_root, collection=col)
+        vh_step = (i + 2) * up_h
+        add_box(f"Pav_Up_VomL_{i:02d}", (pav_cx - 1.92, vy_step, up_base_z + vh_step * 0.5), (0.24, up_d + 0.04, vh_step), mats["concrete"], parent=stadium_root, collection=col)
+        add_box(f"Pav_Up_VomR_{i:02d}", (pav_cx + 1.92, vy_step, up_base_z + vh_step * 0.5), (0.24, up_d + 0.04, vh_step), mats["concrete"], parent=stadium_root, collection=col)
     # Guarda-corpo preto de metal em U ao redor do vomitório do Pavilhão Social
     pav_vom_y_back = up_y_start - 3.0 * up_d
-    pav_vom_z_front = up_base_z + 2.0 * up_h  # 7.55m (topo frontal da mureta)
-    pav_vom_z_back = up_base_z + 4.0 * up_h   # 8.75m (topo do degrau 3 atrás do vomitório)
-    add_sloped_railing("Pav_Up_Vom_RailL", (pav_cx - 2.72, up_y_start - 0.10, pav_vom_z_front), (pav_cx - 2.72, pav_vom_y_back, pav_vom_z_back), mats["steel_dark"], height=0.88, post_spacing=1.5, parent=stadium_root, collection=col)
-    add_sloped_railing("Pav_Up_Vom_RailR", (pav_cx + 2.72, up_y_start - 0.10, pav_vom_z_front), (pav_cx + 2.72, pav_vom_y_back, pav_vom_z_back), mats["steel_dark"], height=0.88, post_spacing=1.5, parent=stadium_root, collection=col)
-    add_sloped_railing("Pav_Up_Vom_RailBack", (pav_cx - 2.72, pav_vom_y_back, pav_vom_z_back), (pav_cx + 2.72, pav_vom_y_back, pav_vom_z_back), mats["steel_dark"], height=0.88, post_spacing=1.5, parent=stadium_root, collection=col)
-    for sx in (pav_cx - 6.8, pav_cx + 6.8):
+    pav_vom_z_front = up_base_z + 2.0 * up_h
+    pav_vom_z_back = up_base_z + 4.0 * up_h
+    add_sloped_railing("Pav_Up_Vom_RailL", (pav_cx - 1.92, up_y_start - 0.10, pav_vom_z_front), (pav_cx - 1.92, pav_vom_y_back, pav_vom_z_back), mats["steel_dark"], height=0.88, post_spacing=1.5, parent=stadium_root, collection=col)
+    add_sloped_railing("Pav_Up_Vom_RailR", (pav_cx + 1.92, up_y_start - 0.10, pav_vom_z_front), (pav_cx + 1.92, pav_vom_y_back, pav_vom_z_back), mats["steel_dark"], height=0.88, post_spacing=1.5, parent=stadium_root, collection=col)
+    add_sloped_railing("Pav_Up_Vom_RailBack", (pav_cx - 1.92, pav_vom_y_back, pav_vom_z_back), (pav_cx + 1.92, pav_vom_y_back, pav_vom_z_back), mats["steel_dark"], height=0.88, post_spacing=1.5, parent=stadium_root, collection=col)
+    for sx in (pav_cx - 5.8, pav_cx + 5.8):
         for i in range(up_steps):
-            add_box(f"Pav_Up_Stair_{sx}_{i:02d}", (sx, up_y_start - (i + 0.5) * up_d, up_base_z + (i + 1) * up_h + 0.03), (1.5, up_d * 0.96, 0.06), mats["yellow_stair"], parent=stadium_root, collection=col)
+            add_box(f"Pav_Up_Stair_{sx}_{i:02d}", (sx, up_y_start - (i + 0.5) * up_d, up_base_z + (i + 1) * up_h + 0.03), (1.05, up_d * 0.96, 0.06), mats["yellow_stair"], parent=stadium_root, collection=col)
     up_y_top_mid = up_y_start - (up_steps - 0.5) * up_d  # centro do último degrau (-58.81)
     up_y_back = up_y_start - up_steps * up_d             # fundo do último degrau (-59.32), encostado na fachada traseira
     for side in (-1.0, 1.0):
@@ -2933,9 +3360,14 @@ def main():
     # Dark-grey longitudinal fascia beam along outer colonnade edge
     add_box("Pavilhao_OuterBeamLong", (pav_cx, pav_y_outer + 0.35, colonnade_h - 0.05), (pav_len + 0.3, 0.65, 0.62), mats["apt_dark"], parent=stadium_root, collection=col)
 
-    # 5E. ADVANCING UPPER STORIES (z = 3.70 .. 15.8m) AT y_stad = -59.8 OVERHANGING THE COLONNADE!
+    # 5E. ADVANCING UPPER STORIES AT y_stad = -59.8 OVERHANGING THE COLONNADE
+    # A parede traseira sobe até ~0.85m acima do último degrau (z = 17.00m); acima disso (17.00..20.2m)
+    # o fundo é 100% VAZADO para a rua/céu entre os 6 pilares de concreto e a viga superior do teto (imagem 2)!
     num_bays = 5
-    add_box("Pavilhao_UpperFacade", (pav_cx, pav_y_outer + 0.25, colonnade_h + (pav_h - colonnade_h) * 0.5), (pav_len, 0.55, pav_h - colonnade_h), mats["red_brasil"], parent=stadium_root, collection=col)
+    upper_wall_top_z = up_top_z + 0.85  # 17.00m (mureta baixa atrás da 14ª fileira)
+    add_box("Pavilhao_UpperFacade", (pav_cx, pav_y_outer + 0.25, colonnade_h + (upper_wall_top_z - colonnade_h) * 0.5), (pav_len, 0.55, upper_wall_top_z - colonnade_h), mats["red_brasil"], parent=stadium_root, collection=col)
+    add_box("Pavilhao_RoofBackBeam", (pav_cx, pav_y_outer + 0.22, pav_h - 0.12), (pav_len + 0.4, 0.62, 0.68), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    add_sloped_railing("Pavilhao_Back_TopRail", (pav_cx - pav_len / 2.0 + 0.1, pav_y_outer + 0.25, upper_wall_top_z), (pav_cx + pav_len / 2.0 - 0.1, pav_y_outer + 0.25, upper_wall_top_z), mats["steel_dark"], height=0.80, post_spacing=2.7, parent=stadium_root, collection=col)
     # End walls ABOVE the colonnade: stepped strictly UNDER the upper seating tiers (leaving both sides of Pavilhão Social open with metal guardrails!)
     for end_tag, end_x in (("SouthEnd", pav_cx + pav_len / 2.0 - 0.25), ("NorthEnd", pav_cx - pav_len / 2.0 + 0.25)):
         for i in range(up_steps):
@@ -2960,15 +3392,15 @@ def main():
         add_box(f"Pavilhao_ColPillar_{i}", (px, pav_y_outer + 0.35, colonnade_h * 0.5), (0.58, 0.58, colonnade_h), mats["apt_dark"], parent=stadium_root, collection=col)
         # Transverse dark-grey ceiling beam spanning from outer column to inner recessed wall
         add_box(f"Pavilhao_TransBeam_{i}", (px, col_cy, colonnade_h - 0.05), (0.48, col_depth, 0.52), mats["apt_dark"], parent=stadium_root, collection=col)
-        # Upper weathered grey concrete structural pier/buttress fin (above colonnade -> roof!)
-        add_box(f"Pavilhao_UpperButtress_{i}", (px, pav_y_outer - 0.15, colonnade_h + (pav_h - colonnade_h) * 0.5 + 0.2), (0.78, 1.05, (pav_h - colonnade_h) + 0.6), mats["concrete_weathered"], parent=stadium_root, collection=col)
+        # Upper weathered grey concrete structural pier/buttress column rising ALL the way to the roof through the open upper gallery!
+        add_box(f"Pavilhao_UpperButtress_{i}", (px, pav_y_outer - 0.05, colonnade_h + (pav_h - colonnade_h) * 0.5 + 0.15), (0.66, 0.86, (pav_h - colonnade_h) + 0.5), mats["concrete_weathered"], parent=stadium_root, collection=col)
         # Cantilevered concrete roof ribs
         add_box(f"Pavilhao_RoofRib_{i}", (px, roof_cy, pav_h + 0.45), (0.62, roof_depth + 0.8, 0.95), mats["concrete_weathered"], rot_x=math.radians(3.0), parent=stadium_root, collection=col)
 
-    # Horizontal concrete floor bands + ribbon windows & exterior AC units on advancing upper facade
-    for band_z in (7.4, 11.4, 14.5):
+    # Horizontal concrete floor bands + ribbon windows & exterior AC units up to the open gallery sill (z=17.0m)
+    for band_z in (7.8, 12.2, 16.85):
         add_box(f"Pavilhao_FloorBand_{band_z:.1f}", (pav_cx, pav_y_outer - 0.04, band_z), (pav_len + 0.2, 0.22, 0.42), mats["concrete_weathered"], parent=stadium_root, collection=col)
-    for floor_z in (5.6, 9.4):
+    for floor_z in (5.6, 10.0, 14.4):
         for bay in range(num_bays):
             bx = pav_cx - pav_len / 2.0 + (bay + 0.5) * (pav_len / num_bays)
             add_box(f"Pavilhao_WinFrame_{floor_z}_{bay}", (bx, pav_y_outer - 0.02, floor_z), (4.85, 0.14, 1.75), mats["white"], parent=stadium_root, collection=col)
@@ -3193,6 +3625,50 @@ def main():
 
     bpy.ops.wm.save_as_mainfile(filepath=OUTPUT_BLEND)
     print(f"[Save] Saved editable Blender project: {OUTPUT_BLEND}")
+
+    # Exporta arquivo separado ultra-leve para Lazy Loading + 3 LODs das cadeiras do Pavilhão Social!
+    public_dir = os.path.join(ROOT_DIR, "public")
+    os.makedirs(public_dir, exist_ok=True)
+    chairs_glb = os.path.join(public_dir, "Pav_Social_Chairs.glb")
+    chair_objs = [o for o in list(col.objects) if o.name.startswith("NoCollide_Pav_Chair_")]
+    if chair_objs:
+        bpy.context.view_layer.update()
+        for co in chair_objs:
+            mw = co.matrix_world.copy()
+            co.parent = None
+            co.matrix_world = mw
+        proto_lod1 = bpy.data.objects.new("Pav_Chair_Proto_LOD1", pav_chair_lod1_mesh)
+        proto_lod2 = bpy.data.objects.new("Pav_Chair_Proto_LOD2", pav_chair_lod2_mesh)
+        col.objects.link(proto_lod1)
+        col.objects.link(proto_lod2)
+        bpy.ops.object.select_all(action="DESELECT")
+        for co in chair_objs:
+            co.select_set(True)
+        proto_lod1.select_set(True)
+        proto_lod2.select_set(True)
+        tmp_chairs = chairs_glb + ".tmp.glb"
+        bpy.ops.export_scene.gltf(
+            filepath=tmp_chairs,
+            export_format="GLB",
+            use_selection=True,
+            export_apply=True,
+            export_normals=True,
+            export_materials="EXPORT",
+            export_image_format="AUTO",
+        )
+        import time as _t
+        for attempt in range(5):
+            try:
+                os.replace(tmp_chairs, chairs_glb)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                _t.sleep(0.5)
+        chairs_kb = os.path.getsize(chairs_glb) / 1024.0
+        print(f"[Export] Exported lazy-load chair LODs GLB: {chairs_glb} ({chairs_kb:.1f} KB, {len(chair_objs)} instances)")
+        for rem in chair_objs + [proto_lod1, proto_lod2]:
+            bpy.data.objects.remove(rem, do_unlink=True)
 
     merge_meshes_by_material(col)
 
