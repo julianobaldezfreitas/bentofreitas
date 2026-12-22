@@ -1003,20 +1003,36 @@ def build_continuous_corner(
             r0, r1 = i * step_depth, (i + 1) * step_depth + 0.04
             z_top = base_z + (i + 1) * step_height
             add_quad_prism(f"{name}_Tier_{i:02d}_s{s}", arc_pt(t0, r0), arc_pt(t1, r0), arc_pt(t1, r1), arc_pt(t0, r1), z_top - (step_height + 0.55), z_top, mat_concrete, parent=parent_root, collection=collection)
-        add_quad_prism(f"{name}_ParapetIn_{s}", arc_pt(t0, total_depth), arc_pt(t1, total_depth), arc_pt(t1, total_depth + 0.30), arc_pt(t0, total_depth + 0.30), 0.0, top_z + parapet_height, mat_parapet, parent=parent_root, collection=collection)
+        z_par_in_bot = (top_z - 1.2) if (tunnel_opening and s == tunnel_seg) else 0.0
+        z_par_out_bot = (base_z + tunnel_tiers * step_height - 0.9) if (tunnel_opening and s == tunnel_seg) else 0.0
+        add_quad_prism(f"{name}_ParapetIn_{s}", arc_pt(t0, total_depth), arc_pt(t1, total_depth), arc_pt(t1, total_depth + 0.30), arc_pt(t0, total_depth + 0.30), z_par_in_bot, top_z + parapet_height, mat_parapet, parent=parent_root, collection=collection)
         if mat_back_ext is not None:
-            add_quad_prism(f"{name}_ParapetOut_{s}", arc_pt(t0, total_depth + 0.28), arc_pt(t1, total_depth + 0.28), arc_pt(t1, total_depth + 0.58), arc_pt(t0, total_depth + 0.58), 0.0, top_z + parapet_height, mat_back_ext, parent=parent_root, collection=collection)
+            add_quad_prism(f"{name}_ParapetOut_{s}", arc_pt(t0, total_depth + 0.28), arc_pt(t1, total_depth + 0.28), arc_pt(t1, total_depth + 0.58), arc_pt(t0, total_depth + 0.58), z_par_out_bot, top_z + parapet_height, mat_back_ext, parent=parent_root, collection=collection)
 
     if tunnel_opening:
+        # Túnel VAZADO ao nível do chão para acesso de ambulâncias/veículos atravessando toda a Curva Nordeste até a rua!
         t0, t1 = t_vals[tunnel_seg], t_vals[tunnel_seg + 1]
         r_tun = tunnel_tiers * step_depth
         z_tun_top = base_z + tunnel_tiers * step_height
-        add_quad_prism(f"{name}_TunnelWallL", arc_pt(t0 - 0.02, -0.4), arc_pt(t0 + 0.02, -0.4), arc_pt(t0 + 0.02, r_tun + 0.4), arc_pt(t0 - 0.02, r_tun + 0.4), 0.0, z_tun_top + 0.6, mat_wall, parent=parent_root, collection=collection)
-        add_quad_prism(f"{name}_TunnelWallR", arc_pt(t1 - 0.02, -0.4), arc_pt(t1 + 0.02, -0.4), arc_pt(t1 + 0.02, r_tun + 0.4), arc_pt(t1 - 0.02, r_tun + 0.4), 0.0, z_tun_top + 0.6, mat_wall, parent=parent_root, collection=collection)
-        add_quad_prism(f"{name}_TunnelBackDark", arc_pt(t0, r_tun + 0.2), arc_pt(t1, r_tun + 0.2), arc_pt(t1, r_tun + 2.2), arc_pt(t0, r_tun + 2.2), 0.0, z_tun_top - 0.2, mat_dark, parent=parent_root, collection=collection)
-        add_quad_prism(f"{name}_TunnelLintel", arc_pt(t0 - 0.02, r_tun - 0.4), arc_pt(t1 + 0.02, r_tun - 0.4), arc_pt(t1 + 0.02, r_tun + 0.6), arc_pt(t0 - 0.02, r_tun + 0.6), z_tun_top - 0.9, z_tun_top + 0.35, mat_concrete, parent=parent_root, collection=collection)
+        z_tun_ceil = z_tun_top - 0.90  # 5.39m de vão livre contínuo até o exterior
+        # Piso contínuo ao nível do chão atravessando do campo até o exterior
+        add_quad_prism(f"{name}_TunnelDriveway", arc_pt(t0, -0.8), arc_pt(t1, -0.8), arc_pt(t1, total_depth + 3.0), arc_pt(t0, total_depth + 3.0), -0.10, 0.05, mat_concrete, parent=parent_root, collection=collection)
+        # Paredes laterais escalonadas acompanhando os degraus (sem blocos altos tapando!)
+        for i in range(tunnel_tiers):
+            r0_t = -0.4 if i == 0 else i * step_depth
+            r1_t = (i + 1) * step_depth + 0.04
+            z_w_top = base_z + (i + 1) * step_height + 0.15
+            add_quad_prism(f"{name}_TunnelWallL_{i:02d}", arc_pt(t0 - 0.02, r0_t), arc_pt(t0 + 0.02, r0_t), arc_pt(t0 + 0.02, r1_t), arc_pt(t0 - 0.02, r1_t), 0.0, z_w_top, mat_wall, parent=parent_root, collection=collection)
+            add_quad_prism(f"{name}_TunnelWallR_{i:02d}", arc_pt(t1 - 0.02, r0_t), arc_pt(t1 + 0.02, r0_t), arc_pt(t1 + 0.02, r1_t), arc_pt(t1 - 0.02, r1_t), 0.0, z_w_top, mat_wall, parent=parent_root, collection=collection)
+        # Paredes internas revestindo as laterais do túnel vazado sob os degraus superiores até o pórtico externo
+        add_quad_prism(f"{name}_TunnelInnerWallL", arc_pt(t0 - 0.02, r_tun), arc_pt(t0 + 0.02, r_tun), arc_pt(t0 + 0.02, total_depth + 0.30), arc_pt(t0 - 0.02, total_depth + 0.30), 0.0, z_tun_ceil + 0.4, mat_concrete, parent=parent_root, collection=collection)
+        add_quad_prism(f"{name}_TunnelInnerWallR", arc_pt(t1 - 0.02, r_tun), arc_pt(t1 + 0.02, r_tun), arc_pt(t1 + 0.02, total_depth + 0.30), arc_pt(t1 - 0.02, total_depth + 0.30), 0.0, z_tun_ceil + 0.4, mat_concrete, parent=parent_root, collection=collection)
+        # Verga estrutural superior sob o 9º degrau (túnel 100% vazado abaixo dela!)
+        add_quad_prism(f"{name}_TunnelLintel", arc_pt(t0 - 0.02, r_tun - 0.35), arc_pt(t1 + 0.02, r_tun - 0.35), arc_pt(t1 + 0.02, r_tun + 0.55), arc_pt(t0 - 0.02, r_tun + 0.55), z_tun_ceil, z_tun_top + 0.15, mat_concrete, parent=parent_root, collection=collection)
+        # Guarda-corpo preto de metal em U fechando os 3 lados da arquibancada sobre o túnel da ambulância
         for edge_t in (t0, t1):
-            add_sloped_railing(f"{name}_TunnelRail_{edge_t:.2f}", (*arc_pt(edge_t, 0.0), base_z), (*arc_pt(edge_t, r_tun), z_tun_top), mat_rail, height=1.05, parent=parent_root, collection=collection)
+            add_sloped_railing(f"{name}_TunnelRail_{edge_t:.2f}", (*arc_pt(edge_t, -0.08), base_z + 0.25), (*arc_pt(edge_t, r_tun - 0.12), z_tun_top + 0.15), mat_rail, height=1.05, post_spacing=1.6, parent=parent_root, collection=collection)
+        add_sloped_railing(f"{name}_TunnelRail_Top", (*arc_pt(t0, r_tun - 0.12), z_tun_top + 0.15), (*arc_pt(t1, r_tun - 0.12), z_tun_top + 0.15), mat_rail, height=1.05, post_spacing=1.5, parent=parent_root, collection=collection)
         for side_t0, side_t1 in ((max(0.0, t0 - 0.14), t0 - 0.02), (t1 + 0.02, min(1.0, t1 + 0.14))):
             for i in range(num_steps):
                 z_top = base_z + (i + 1) * step_height + 0.03
@@ -2395,6 +2411,11 @@ def main():
     lintel_z_top = bowl_base_z + sw_vom_i1 * bowl_step_h
     add_quad_prism("SW_MainVom_Floor", sw_arc_pt(sw_ang_vom0, 0.0), sw_arc_pt(sw_ang_end, 0.0), sw_arc_pt(sw_ang_end, vr1 + 0.4), sw_arc_pt(sw_ang_vom0, vr1 + 0.4), sw_vom_floor_z - 0.35, sw_vom_floor_z, mats["concrete"], parent=stadium_root, collection=col)
     add_quad_prism("SW_MainVom_TopBeam", sw_arc_pt(sw_ang_vom0, vr1 - 0.30), sw_arc_pt(sw_ang_end, vr1 - 0.30), sw_arc_pt(sw_ang_end, vr1 + 0.35), sw_arc_pt(sw_ang_vom0, vr1 + 0.35), lintel_z_top - 0.85, lintel_z_top, mats["red_brasil"], parent=stadium_root, collection=col)
+    # Guarda-corpo preto de metal no vomitório do canto Sul (começa a partir do 2º degrau deixando o 1º degrau livre para passagem!)
+    sw_vom_rail_a = sw_ang_vom0 + 0.008
+    sw_vom_rail_r0 = bowl_step_d + 0.14  # deixa todo o 1º degrau (0..0.92m) livre para circulação (>1.07m de vão)
+    add_sloped_railing("SW_MainVom_LeftRail", (*sw_arc_pt(sw_vom_rail_a, sw_vom_rail_r0), bowl_base_z + 1.5 * bowl_step_h), (*sw_arc_pt(sw_vom_rail_a, vr1 - 0.12), lintel_z_top), mats["steel_dark"], height=1.12, post_spacing=1.6, parent=stadium_root, collection=col)
+    add_sloped_railing("SW_MainVom_TopRail", (*sw_arc_pt(sw_vom_rail_a, vr1 - 0.12), lintel_z_top), (*sw_arc_pt(sw_ang_end, vr1 - 0.12), lintel_z_top), mats["steel_dark"], height=1.12, post_spacing=1.5, parent=stadium_root, collection=col)
 
     # FECHAMENTO LATERAL DIREITO (borda -48°) + COLUNA INCLINADA ESTRUTURAL (conforme marcação azul!)
     # Fecha toda a lateral do vomitório voltada ao Pavilhão Social, deixando acesso APENAS pela escada no fundo!
@@ -2689,38 +2710,46 @@ def main():
     nw_depth, nw_top_z = bowl_steps * bowl_step_d, bowl_base_z + bowl_steps * bowl_step_h
     nw_parapet_h = 2.2
 
-    # Muro inferior preto curvo em 2 segmentos + guarda-corpo frontal + 2 janelinhas reais vazadas voltadas ao campo!
-    for seg_i, (a0, a1) in enumerate(((nw_ang0, nw_ang_mid), (nw_ang_mid, nw_ang1))):
-        add_curved_lower_wall_with_window(
-            f"NW_Curve_LowerWall_{seg_i}", nw_ang_pt, a0, a1, bowl_base_z,
-            mats["wall_black"], mats["concrete"], mats["pitch_win_glass"],
-            has_window=True, parent=stadium_root, collection=col,
-        )
-        add_sloped_railing(f"NW_Curve_FrontRail_{seg_i}", (*nw_ang_pt(a0, -0.08), bowl_base_z), (*nw_ang_pt(a1, -0.08), bowl_base_z), mats["steel_dark"], height=1.08, parent=stadium_root, collection=col)
+    # Muro inferior preto curvo + guarda-corpo frontal:
+    # - Segmento 0 (180° -> 204°): muro fechado com janelinha real vazada + guarda-corpo frontal
+    # - Trecho estreito 204° -> 207° sob a escada amarela: mureta fechada + guarda-corpo frontal
+    # - Vão 207° -> 230°: 100% ABERTO AO NÍVEL DO CHÃO para entrada de veículos / ambulância direto ao campo!
+    add_curved_lower_wall_with_window(
+        "NW_Curve_LowerWall_0", nw_ang_pt, nw_ang0, nw_ang_mid, bowl_base_z,
+        mats["wall_black"], mats["concrete"], mats["pitch_win_glass"],
+        has_window=True, parent=stadium_root, collection=col,
+    )
+    add_sloped_railing("NW_Curve_FrontRail_0", (*nw_ang_pt(nw_ang0, -0.08), bowl_base_z), (*nw_ang_pt(nw_ang_mid, -0.08), bowl_base_z), mats["steel_dark"], height=1.08, parent=stadium_root, collection=col)
+    add_quad_prism("NW_Curve_LowerWall_1L", nw_ang_pt(nw_ang_mid, -0.5), nw_ang_pt(nw_ang_vom0, -0.5), nw_ang_pt(nw_ang_vom0, 0.05), nw_ang_pt(nw_ang_mid, 0.05), 0.0, bowl_base_z, mats["wall_black"], parent=stadium_root, collection=col)
+    add_sloped_railing("NW_Curve_FrontRail_1L", (*nw_ang_pt(nw_ang_mid, -0.08), bowl_base_z), (*nw_ang_pt(nw_ang_vom0, -0.08), bowl_base_z), mats["steel_dark"], height=1.08, post_spacing=1.0, parent=stadium_root, collection=col)
 
-    # Degraus da Curva NW + Vomitório Grande integrado no Segmento 1 (207°..230°) sob os 6 degraus superiores!
+    # Degraus da Curva NW + Vão de Entrada de Ambulância/Veículos (207°..230°) ao nível do chão sob os 6 degraus superiores!
     for i in range(bowl_steps):
         r0, r1 = i * bowl_step_d, (i + 1) * bowl_step_d + 0.04
         z_top = bowl_base_z + (i + 1) * bowl_step_h
         # Segmento 0 (180° -> 204°): curva completa em todos os 17 degraus
         add_quad_prism(f"NW_Curve_Seg0_Tier_{i:02d}", nw_ang_pt(nw_ang0, r0), nw_ang_pt(nw_ang_mid, r0), nw_ang_pt(nw_ang_mid, r1), nw_ang_pt(nw_ang0, r1), z_top - (bowl_step_h + 0.55), z_top, mats["concrete"], parent=stadium_root, collection=col)
         if i < nw_vom_i1:
-            # Segmento 1 (204° -> 207°): faixa da escada na dobra; de 207° a 230° abre o grande vomitório NW!
+            # Segmento 1 (204° -> 207°): faixa da escada na dobra; de 207° a 230° é o vão aberto da ambulância!
             add_quad_prism(f"NW_Curve_Seg1L_Tier_{i:02d}", nw_ang_pt(nw_ang_mid, r0), nw_ang_pt(nw_ang_vom0, r0), nw_ang_pt(nw_ang_vom0, r1), nw_ang_pt(nw_ang_mid, r1), z_top - (bowl_step_h + 0.55), z_top, mats["concrete"], parent=stadium_root, collection=col)
-            # Bochecha lateral interna vermelha inclinada junto à abertura do vomitório grande (idêntica à imagem 3!)
-            add_quad_prism(f"NW_MainVom_RedCheek_{i:02d}", nw_ang_pt(nw_ang_vom0 - 0.018, r0), nw_ang_pt(nw_ang_vom0, r0), nw_ang_pt(nw_ang_vom0, r1), nw_ang_pt(nw_ang_vom0 - 0.018, r1), nw_vom_floor_z, z_top + 0.18, mats["pink_wall"], parent=stadium_root, collection=col)
+            # Parede lateral vermelha descendo até o chão (z=0) separando a arquibancada do túnel de ambulância!
+            add_quad_prism(f"NW_MainVom_RedCheek_{i:02d}", nw_ang_pt(nw_ang_vom0 - 0.018, r0), nw_ang_pt(nw_ang_vom0, r0), nw_ang_pt(nw_ang_vom0, r1), nw_ang_pt(nw_ang_vom0 - 0.018, r1), 0.0, z_top + 0.18, mats["pink_wall"], parent=stadium_root, collection=col)
         else:
-            # 6 degraus superiores (11..16) continuam a curva completa de 204° até 230° sobre o vomitório grande!
+            # 6 degraus superiores (11..16) continuam a curva completa de 204° até 230° sobre o vão de veículos!
             add_quad_prism(f"NW_Curve_Seg1_Tier_{i:02d}", nw_ang_pt(nw_ang_mid, r0), nw_ang_pt(nw_ang1, r0), nw_ang_pt(nw_ang1, r1), nw_ang_pt(nw_ang_mid, r1), z_top - (bowl_step_h + 0.55), z_top, mats["concrete"], parent=stadium_root, collection=col)
         # Escada amarela subindo na dobra da curva NW (200° -> 207°, fiel às fotos reais!)
         add_quad_prism(f"NW_Curve_Stair_{i:02d}", nw_ang_pt(nw_ang_stair0, i * bowl_step_d), nw_ang_pt(nw_ang_vom0, i * bowl_step_d), nw_ang_pt(nw_ang_vom0, (i + 1) * bowl_step_d), nw_ang_pt(nw_ang_stair0, (i + 1) * bowl_step_d), z_top - 0.02, z_top + 0.03, mats["yellow_stair"], parent=stadium_root, collection=col)
 
-    # Piso plano do grande vomitório NW + viga horizontal de concreto e faixa escura sob o degrau 11 (imagens 2 e 3!)
+    # Piso contínuo ao nível do chão (z=0.05m) para entrada de ambulância/veículos + viga horizontal sob o degrau 11
     nw_vr1 = nw_vom_i1 * bowl_step_d
     nw_lintel_z = bowl_base_z + nw_vom_i1 * bowl_step_h
-    add_quad_prism("NW_MainVom_Floor", nw_ang_pt(nw_ang_vom0, 0.0), nw_ang_pt(nw_ang1, 0.0), nw_ang_pt(nw_ang1, nw_vr1 + 0.4), nw_ang_pt(nw_ang_vom0, nw_vr1 + 0.4), nw_vom_floor_z - 0.35, nw_vom_floor_z, mats["concrete"], parent=stadium_root, collection=col)
+    add_quad_prism("NW_Ambulance_Driveway", nw_ang_pt(nw_ang_vom0, -0.8), nw_ang_pt(nw_ang1, -0.8), nw_ang_pt(nw_ang1, 18.2), nw_ang_pt(nw_ang_vom0, 18.2), -0.10, 0.05, mats["concrete"], parent=stadium_root, collection=col)
     add_quad_prism("NW_MainVom_LintelBeam", nw_ang_pt(nw_ang_vom0, nw_vr1 - 0.32), nw_ang_pt(nw_ang1, nw_vr1 - 0.32), nw_ang_pt(nw_ang1, nw_vr1 + 0.35), nw_ang_pt(nw_ang_vom0, nw_vr1 + 0.35), nw_lintel_z - 0.95, nw_lintel_z, mats["concrete_weathered"], parent=stadium_root, collection=col)
     add_quad_prism("NW_MainVom_BannerStrip", nw_ang_pt(nw_ang_vom0, nw_vr1 - 0.38), nw_ang_pt(nw_ang1, nw_vr1 - 0.38), nw_ang_pt(nw_ang1, nw_vr1 - 0.30), nw_ang_pt(nw_ang_vom0, nw_vr1 - 0.30), nw_lintel_z - 0.88, nw_lintel_z - 0.06, mats["apt_dark"], parent=stadium_root, collection=col)
+    # Guarda-corpo preto de metal 100% FECHADO para os torcedores na arquibancada (da grade frontal até a viga superior!)
+    nw_vom_rail_a = nw_ang_vom0 - 0.009
+    add_sloped_railing("NW_MainVom_RightRail", (*nw_ang_pt(nw_vom_rail_a, -0.08), bowl_base_z + 0.10), (*nw_ang_pt(nw_vom_rail_a, nw_vr1 - 0.12), nw_lintel_z + 0.05), mats["steel_dark"], height=1.12, post_spacing=1.6, parent=stadium_root, collection=col)
+    add_sloped_railing("NW_MainVom_TopRail", (*nw_ang_pt(nw_vom_rail_a, nw_vr1 - 0.12), nw_lintel_z + 0.05), (*nw_ang_pt(nw_ang1, nw_vr1 - 0.12), nw_lintel_z + 0.05), mats["steel_dark"], height=1.12, post_spacing=1.5, parent=stadium_root, collection=col)
 
     # VIGA INCLINADA DE CONCRETO APARENTE + PÓRTICO ESTRUTURAL NA BORDA LIVRE OESTE (230°, assinatura da imagem 3!)
     nw_p0 = nw_ang_pt(nw_ang1, 0.0)
@@ -2757,23 +2786,7 @@ def main():
         add_quad_prism(f"NW_Curve_ParapetOut_{seg_i}", nw_ang_pt(a0, nw_depth + 0.28), nw_ang_pt(a1, nw_depth + 0.28), nw_ang_pt(a1, nw_depth + 0.58), nw_ang_pt(a0, nw_depth + 0.58), z_out_bot, nw_top_z + nw_parapet_h, mats["concrete_weathered"], parent=stadium_root, collection=col)
     add_sloped_railing("NW_Curve_EndRail", (*nw_ang_pt(nw_ang1, 0.0), bowl_base_z + 0.25), (*nw_ang_pt(nw_ang1, nw_depth), nw_top_z), mats["steel_dark"], height=1.15, parent=stadium_root, collection=col)
 
-    # Escadaria de acesso do grande vomitório NW descendo sob os 6 degraus superiores até o pátio NW
-    nw_vom_mid_ang = (nw_ang_vom0 + nw_ang1) * 0.5
-    nw_st_top = nw_ang_pt(nw_vom_mid_ang, nw_vr1 + 0.25)
-    nw_st_bot = nw_ang_pt(nw_vom_mid_ang, 18.2)
-    nst_dx, nst_dy = nw_st_bot[0] - nw_st_top[0], nw_st_bot[1] - nw_st_top[1]
-    nst_len = math.hypot(nst_dx, nst_dy)
-    nst_yaw = math.atan2(nst_dy, nst_dx)
-    nst_nx, nst_ny = -nst_dy / nst_len, nst_dx / nst_len
-    nst_w = 4.4
-    for mi in range(10):
-        t1 = (mi + 1) / 10.0
-        tm = (mi + 0.5) / 10.0
-        mz_t = nw_vom_floor_z * (1.0 - t1) + 0.14 * t1
-        add_box(f"NW_MainStair_Step_{mi:02d}", (nw_st_top[0] + nst_dx * tm, nw_st_top[1] + nst_dy * tm, mz_t * 0.5), (nst_len / 10.0 + 0.08, nst_w, max(0.22, mz_t)), mats["concrete"], rot_z=nst_yaw, parent=stadium_root, collection=col)
-    for side in (-1.0, 1.0):
-        ox, oy = nst_nx * side * (nst_w * 0.48), nst_ny * side * (nst_w * 0.48)
-        add_sloped_railing(f"NW_MainStair_Rail_{side:+.0f}", (nw_st_top[0] + ox, nw_st_top[1] + oy, nw_vom_floor_z), (nw_st_bot[0] + ox, nw_st_bot[1] + oy, 0.14), mats["steel_dark"], height=1.02, post_spacing=1.6, parent=stadium_root, collection=col)
+    # (Sem escadaria traseira: o vão Noroeste é entrada direta ao nível do chão para ambulância e veículos de serviço!)
 
     build_continuous_corner("Curva_Sudeste", (56.5, 39.0), (0.0, 1.0), (1.0, 0.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], mat_win_glass=mats["pitch_win_glass"], segments=3, r_inner=corner_r_se, red_vomitory=True, parent_root=stadium_root, collection=col)
     build_continuous_corner("Curva_Nordeste", (-56.5, 39.0), (-1.0, 0.0), (0.0, 1.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], mat_win_glass=mats["pitch_win_glass"], segments=3, r_inner=corner_r_ne, tunnel_opening=True, parent_root=stadium_root, collection=col)
@@ -2865,23 +2878,39 @@ def main():
             add_box(f"Pav_Up_Tier_{i:02d}", (pav_cx, y_pos, z_top - 0.35), (pav_len, up_d + 0.04, 0.70), mats["red_brasil"], parent=stadium_root, collection=col)
             add_box(f"Pav_Up_SeatRow_{i:02d}", (pav_cx, y_pos - 0.15, z_top + 0.22), (pav_len - 1.4, 0.28, 0.36), mats["seat_red"], parent=stadium_root, collection=col)
         else:
-            side_w, seat_w = (pav_len - 5.2) / 2.0, (pav_len - 5.2) / 2.0 - 1.0
-            add_box(f"Pav_Up_TierL_{i:02d}", (pav_cx - 2.6 - side_w / 2.0, y_pos, z_top - 0.35), (side_w, up_d + 0.04, 0.70), mats["red_brasil"], parent=stadium_root, collection=col)
-            add_box(f"Pav_Up_TierR_{i:02d}", (pav_cx + 2.6 + side_w / 2.0, y_pos, z_top - 0.35), (side_w, up_d + 0.04, 0.70), mats["red_brasil"], parent=stadium_root, collection=col)
-            add_box(f"Pav_Up_SeatRowL_{i:02d}", (pav_cx - 2.6 - side_w / 2.0, y_pos - 0.15, z_top + 0.22), (seat_w, 0.28, 0.36), mats["seat_red"], parent=stadium_root, collection=col)
-            add_box(f"Pav_Up_SeatRowR_{i:02d}", (pav_cx + 2.6 + side_w / 2.0, y_pos - 0.15, z_top + 0.22), (seat_w, 0.28, 0.36), mats["seat_red"], parent=stadium_root, collection=col)
+            side_w, seat_w = (pav_len - 5.68) / 2.0, (pav_len - 5.68) / 2.0 - 0.8
+            add_box(f"Pav_Up_TierL_{i:02d}", (pav_cx - 2.84 - side_w / 2.0, y_pos, z_top - 0.35), (side_w, up_d + 0.04, 0.70), mats["red_brasil"], parent=stadium_root, collection=col)
+            add_box(f"Pav_Up_TierR_{i:02d}", (pav_cx + 2.84 + side_w / 2.0, y_pos, z_top - 0.35), (side_w, up_d + 0.04, 0.70), mats["red_brasil"], parent=stadium_root, collection=col)
+            add_box(f"Pav_Up_SeatRowL_{i:02d}", (pav_cx - 2.84 - side_w / 2.0, y_pos - 0.15, z_top + 0.22), (seat_w, 0.28, 0.36), mats["seat_red"], parent=stadium_root, collection=col)
+            add_box(f"Pav_Up_SeatRowR_{i:02d}", (pav_cx + 2.84 + side_w / 2.0, y_pos - 0.15, z_top + 0.22), (seat_w, 0.28, 0.36), mats["seat_red"], parent=stadium_root, collection=col)
 
     add_box("Pav_Up_VomFloor", (pav_cx, up_y_start - 1.5, up_base_z - 0.15), (5.2, 3.0, 0.3), mats["black"], parent=stadium_root, collection=col)
     add_box("Pav_Up_VomBackDark", (pav_cx, up_y_start - 3.0, up_base_z + 0.95), (5.2, 0.25, 2.0), mats["black"], parent=stadium_root, collection=col)
-    add_box("Pav_Up_VomL", (pav_cx - 2.72, up_y_start - 1.5, up_base_z + 0.75), (0.24, 3.1, 1.5), mats["concrete"], parent=stadium_root, collection=col)
-    add_box("Pav_Up_VomR", (pav_cx + 2.72, up_y_start - 1.5, up_base_z + 0.75), (0.24, 3.1, 1.5), mats["concrete"], parent=stadium_root, collection=col)
+    for i in range(3):
+        vy_step = up_y_start - (i + 0.5) * up_d
+        vh_step = (i + 2) * up_h  # sobe 1.20m, 1.80m, 2.40m (rente ao topo do degrau 3 = 8.75m!)
+        add_box(f"Pav_Up_VomL_{i:02d}", (pav_cx - 2.72, vy_step, up_base_z + vh_step * 0.5), (0.24, up_d + 0.04, vh_step), mats["concrete"], parent=stadium_root, collection=col)
+        add_box(f"Pav_Up_VomR_{i:02d}", (pav_cx + 2.72, vy_step, up_base_z + vh_step * 0.5), (0.24, up_d + 0.04, vh_step), mats["concrete"], parent=stadium_root, collection=col)
+    # Guarda-corpo preto de metal em U ao redor do vomitório do Pavilhão Social
+    pav_vom_y_back = up_y_start - 3.0 * up_d
+    pav_vom_z_front = up_base_z + 2.0 * up_h  # 7.55m (topo frontal da mureta)
+    pav_vom_z_back = up_base_z + 4.0 * up_h   # 8.75m (topo do degrau 3 atrás do vomitório)
+    add_sloped_railing("Pav_Up_Vom_RailL", (pav_cx - 2.72, up_y_start - 0.10, pav_vom_z_front), (pav_cx - 2.72, pav_vom_y_back, pav_vom_z_back), mats["steel_dark"], height=0.88, post_spacing=1.5, parent=stadium_root, collection=col)
+    add_sloped_railing("Pav_Up_Vom_RailR", (pav_cx + 2.72, up_y_start - 0.10, pav_vom_z_front), (pav_cx + 2.72, pav_vom_y_back, pav_vom_z_back), mats["steel_dark"], height=0.88, post_spacing=1.5, parent=stadium_root, collection=col)
+    add_sloped_railing("Pav_Up_Vom_RailBack", (pav_cx - 2.72, pav_vom_y_back, pav_vom_z_back), (pav_cx + 2.72, pav_vom_y_back, pav_vom_z_back), mats["steel_dark"], height=0.88, post_spacing=1.5, parent=stadium_root, collection=col)
     for sx in (pav_cx - 6.8, pav_cx + 6.8):
         for i in range(up_steps):
             add_box(f"Pav_Up_Stair_{sx}_{i:02d}", (sx, up_y_start - (i + 0.5) * up_d, up_base_z + (i + 1) * up_h + 0.03), (1.5, up_d * 0.96, 0.06), mats["yellow_stair"], parent=stadium_root, collection=col)
+    up_y_top_mid = up_y_start - (up_steps - 0.5) * up_d  # centro do último degrau (-58.81)
+    up_y_back = up_y_start - up_steps * up_d             # fundo do último degrau (-59.32), encostado na fachada traseira
     for side in (-1.0, 1.0):
         sx = pav_cx + side * (pav_len / 2.0 - 0.08)
         add_sloped_railing(f"Pav_Low_EndRail_{side}", (sx, west_tiers_y0, low_base_z), (sx, low_y_end, low_top_z), mats["steel_dark"], height=1.05, parent=stadium_root, collection=col)
-        add_sloped_railing(f"Pav_Up_EndRail_{side}", (sx, up_y_start, up_base_z), (sx, pav_y_outer + 0.35, up_top_z), mats["steel_dark"], height=1.1, parent=stadium_root, collection=col)
+        # Guarda-corpo metálico na lateral da passarela intermediária ligando a grade frontal à arquibancada superior
+        add_sloped_railing(f"Pav_Mid_EndRail_{side}", (sx, low_y_end + 0.05, mid_z_top + 0.05), (sx, up_y_start, up_base_z + 0.10), mats["steel_dark"], height=1.10, post_spacing=1.5, parent=stadium_root, collection=col)
+        # Guarda-corpo metálico contínuo acompanhando os degraus superiores até a parede traseira (sem parede tapando!)
+        add_sloped_railing(f"Pav_Up_EndRail_{side}", (sx, up_y_start, up_base_z + 0.10), (sx, up_y_top_mid, up_top_z), mats["steel_dark"], height=1.10, post_spacing=1.7, parent=stadium_root, collection=col)
+        add_sloped_railing(f"Pav_Up_EndRailTop_{side}", (sx, up_y_top_mid, up_top_z), (sx, up_y_back, up_top_z), mats["steel_dark"], height=1.10, post_spacing=1.0, parent=stadium_root, collection=col)
 
     # 5D. WALKABLE GROUND-LEVEL COLONNADE (GALERIA SOB AS SOCIAIS: y = -59.6 .. -55.4, z = 0.14 .. 3.70m!)
     # Recessed inner red wall at y_stad = -55.4 (aligned seamlessly with SW entrance wall & northern wall!)
@@ -2907,9 +2936,18 @@ def main():
     # 5E. ADVANCING UPPER STORIES (z = 3.70 .. 15.8m) AT y_stad = -59.8 OVERHANGING THE COLONNADE!
     num_bays = 5
     add_box("Pavilhao_UpperFacade", (pav_cx, pav_y_outer + 0.25, colonnade_h + (pav_h - colonnade_h) * 0.5), (pav_len, 0.55, pav_h - colonnade_h), mats["red_brasil"], parent=stadium_root, collection=col)
-    # End walls ABOVE the colonnade (closing South & North sides of upper floors while leaving z=0..3.7m 100% open!)
+    # End walls ABOVE the colonnade: stepped strictly UNDER the upper seating tiers (leaving both sides of Pavilhão Social open with metal guardrails!)
     for end_tag, end_x in (("SouthEnd", pav_cx + pav_len / 2.0 - 0.25), ("NorthEnd", pav_cx - pav_len / 2.0 + 0.25)):
-        add_box(f"Pavilhao_{end_tag}_UpperWall", (end_x, col_cy, colonnade_h + (pav_h - colonnade_h) * 0.44), (0.45, col_depth, (pav_h - colonnade_h) * 0.88), mats["red_brasil"], parent=stadium_root, collection=col)
+        for i in range(up_steps):
+            tier_y_hi = up_y_start - i * up_d
+            tier_y_lo = up_y_start - (i + 1) * up_d
+            seg_y_lo = max(pav_y_outer + 0.45, tier_y_lo)
+            seg_y_hi = min(pav_y_inner, tier_y_hi)
+            if seg_y_hi > seg_y_lo + 0.02:
+                seg_z_top = up_base_z + (i + 1) * up_h - 0.05
+                seg_h = seg_z_top - colonnade_h
+                if seg_h > 0.1:
+                    add_box(f"Pavilhao_{end_tag}_UnderWall_{i:02d}", (end_x, (seg_y_lo + seg_y_hi) * 0.5, colonnade_h + seg_h * 0.5), (0.45, (seg_y_hi - seg_y_lo) + 0.04, seg_h), mats["red_brasil"], parent=stadium_root, collection=col)
         add_box(f"Pavilhao_{end_tag}_ColBeam", (end_x, col_cy, colonnade_h - 0.05), (0.55, col_depth + 0.2, 0.58), mats["apt_dark"], parent=stadium_root, collection=col)
         # Middle intermediate dark-grey column on south/north colonnade end (seen in final_step_298.png!)
         add_box(f"Pavilhao_{end_tag}_MidCol", (end_x, col_cy, colonnade_h * 0.5), (0.52, 0.52, colonnade_h), mats["apt_dark"], parent=stadium_root, collection=col)
