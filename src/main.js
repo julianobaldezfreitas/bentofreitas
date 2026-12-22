@@ -12,8 +12,8 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=85';
-const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=85';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=96';
+const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=96';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Física do jogador (em metros)
@@ -410,6 +410,7 @@ function createSouthEmergencyDoors() {
   interactiveDoors.push({
     id: 'NW_Gate',
     label: 'Portão Noroeste (Campo / Torcida)',
+    isGate: true,
     hingeSide: -1,
     pivot: nwPivot,
     hingeWorld: nwHingeWorld,
@@ -419,6 +420,78 @@ function createSouthEmergencyDoors() {
     height: nwGateH,
     thick: nwGateThick,
     openAngle: -THREE.MathUtils.degToRad(95),
+    angle: 0,
+    isOpen: false,
+  });
+
+  // Portão metálico gradeado no patamar superior da rampa do Pavilhão Social (x_stad in [25.375, 27.425], y_stad = -59.85, z = 4.05..6.37):
+  // abre 95° para dentro dando acesso direto ao saguão e às escadas do Pavilhão Social!
+  const pavGateW = 2.05;
+  const pavGateH = 2.32;
+  const pavGateThick = 0.08;
+  const pavGateFrameT = 0.08;
+  const pavBaseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
+  const pavHingeWorld = stadiumToWorld(25.375, -59.85, 4.05);
+  const pavCenterWorld = stadiumToWorld(26.40, -59.85, 4.05 + pavGateH * 0.5);
+
+  const pavPivot = new THREE.Group();
+  pavPivot.name = 'InteractiveDoor_Pav_RampGate';
+  pavPivot.position.copy(pavHingeWorld);
+  pavPivot.rotation.y = pavBaseYaw;
+
+  const pavLeafCx = pavGateW * 0.5;
+  const pFrameL = new THREE.Mesh(new THREE.BoxGeometry(pavGateFrameT, pavGateH, pavGateThick), matMetal);
+  pFrameL.position.set(pavGateFrameT * 0.5, pavGateH * 0.5, 0);
+  pavPivot.add(pFrameL);
+
+  const pFrameR = new THREE.Mesh(new THREE.BoxGeometry(pavGateFrameT, pavGateH, pavGateThick), matMetal);
+  pFrameR.position.set(pavGateW - pavGateFrameT * 0.5, pavGateH * 0.5, 0);
+  pavPivot.add(pFrameR);
+
+  const pFrameT = new THREE.Mesh(new THREE.BoxGeometry(pavGateW, pavGateFrameT, pavGateThick), matMetal);
+  pFrameT.position.set(pavLeafCx, pavGateH - pavGateFrameT * 0.5, 0);
+  pavPivot.add(pFrameT);
+
+  const pFrameB = new THREE.Mesh(new THREE.BoxGeometry(pavGateW, pavGateFrameT, pavGateThick), matMetal);
+  pFrameB.position.set(pavLeafCx, pavGateFrameT * 0.5, 0);
+  pavPivot.add(pFrameB);
+
+  const pMidBar = new THREE.Mesh(new THREE.BoxGeometry(pavGateW - pavGateFrameT, 0.065, 0.065), matMetal);
+  pMidBar.position.set(pavLeafCx, pavGateH * 0.48, 0);
+  pavPivot.add(pMidBar);
+
+  for (let gi = 0; gi < 9; gi++) {
+    const gx = 0.22 + (gi / 8) * (pavGateW - 0.44);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.038, pavGateH - pavGateFrameT * 1.6, 0.045), matMetal);
+    bar.position.set(gx, pavGateH * 0.5, 0);
+    pavPivot.add(bar);
+  }
+
+  for (const faceSign of [-1, 1]) {
+    const latch = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.045, 0.045), matHandle);
+    latch.position.set(pavGateW - 0.14, pavGateH * 0.48, faceSign * (pavGateThick * 0.5 + 0.022));
+    pavPivot.add(latch);
+  }
+  for (const hy of [0.35, 1.16, 1.98]) {
+    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.13, 8), matHinge);
+    hinge.position.set(0, hy, 0);
+    pavPivot.add(hinge);
+  }
+
+  scene.add(pavPivot);
+  interactiveDoors.push({
+    id: 'PAV_RAMP_GATE',
+    label: 'Portão do Pavilhão Social (Rampa)',
+    isGate: true,
+    hingeSide: -1,
+    pivot: pavPivot,
+    hingeWorld: pavHingeWorld,
+    centerWorld: pavCenterWorld,
+    baseYaw: pavBaseYaw,
+    width: pavGateW,
+    height: pavGateH,
+    thick: pavGateThick,
+    openAngle: THREE.MathUtils.degToRad(95),
     angle: 0,
     isOpen: false,
   });
@@ -463,7 +536,9 @@ function toggleDoor(door) {
   if (!door) return;
   door.isOpen = !door.isOpen;
   playDoorSound(door.isOpen);
-  showToast(door.isOpen ? `Porta aberta: ${door.label}` : `Porta fechada: ${door.label}`);
+  const noun = door.isGate ? 'Portão' : 'Porta';
+  const stateWord = door.isGate ? (door.isOpen ? 'aberto' : 'fechado') : (door.isOpen ? 'aberta' : 'fechada');
+  showToast(`${noun} ${stateWord}: ${door.label}`);
   updateDoorPrompt();
 }
 
@@ -473,7 +548,8 @@ function updateDoorPrompt() {
     interactPrompt.classList.add('hidden');
     return;
   }
-  const verb = activeDoor.isOpen ? 'Fechar porta' : 'Abrir porta';
+  const noun = activeDoor.isGate ? 'portão' : 'porta';
+  const verb = activeDoor.isOpen ? `Fechar ${noun}` : `Abrir ${noun}`;
   const hint = isTouchViewport() ? 'Toque' : 'O / Clique';
   interactPrompt.textContent = `${verb} — ${activeDoor.label} [${hint}]`;
   interactPrompt.classList.remove('hidden');
@@ -1649,7 +1725,8 @@ function resolveCollisions() {
     const doorW = d.width ?? DOOR_W;
     const doorH = d.height ?? DOOR_H;
     const doorThick = d.thick ?? DOOR_THICK;
-    if (worldStart.y - PLAYER_RADIUS > doorH + 0.05 || worldEnd.y + PLAYER_RADIUS < 0) {
+    const doorBaseY = d.hingeWorld.y;
+    if (worldStart.y - PLAYER_RADIUS > doorBaseY + doorH + 0.05 || worldEnd.y + PLAYER_RADIUS < doorBaseY) {
       continue;
     }
     const dx = worldStart.x - d.hingeWorld.x;
