@@ -64,6 +64,15 @@
             <span id="sens-value" class="mono">0.75x</span>
           </div>
 
+          <div class="setting-row quality-row">
+            <label>Qualidade Gráfica</label>
+            <div class="quality-group" role="group" aria-label="Qualidade Gráfica">
+              <button class="quality-btn" data-quality="low" type="button">Baixa</button>
+              <button class="quality-btn" data-quality="medium" type="button">Média</button>
+              <button class="quality-btn" data-quality="high" type="button">Alta</button>
+            </div>
+          </div>
+
           <div class="mobile-controls-hint">
             <span><strong>Joystick esquerdo:</strong> caminhar e correr</span>
             <span><strong>Arraste na tela:</strong> olhar ao redor</span>
@@ -79,6 +88,7 @@
             <div class="control-item"><kbd>F</kbd><span>Alternar Caminhar / Voar</span></div>
             <div class="control-item"><kbd>O</kbd> / <kbd>Clique</kbd><span>Abrir / Fechar portas</span></div>
             <div class="control-item"><kbd>T</kbd><span>Mudar horário (Dia / Pôr do Sol / Noite)</span></div>
+            <div class="control-item"><kbd>G</kbd><span>Alternar qualidade (Baixa / Média / Alta)</span></div>
             <div class="control-item"><kbd>1</kbd>-<kbd>7</kbd><span>Pontos de teleporte</span></div>
             <div class="control-item"><kbd>-</kbd> / <kbd>+</kbd><span>Ajustar sensibilidade</span></div>
           </div>
@@ -104,6 +114,11 @@
         <div class="hud-top-left">
           <div class="hud-pill" id="mode-indicator">Modo: Caminhando</div>
           <div class="hud-pill" id="time-indicator">Clima: Pôr do Sol</div>
+          <div class="hud-quality-switch" role="group" aria-label="Qualidade Gráfica">
+            <button class="hud-pill hud-quality-btn" data-quality="low" type="button" title="Atalho: G">Baixa</button>
+            <button class="hud-pill hud-quality-btn" data-quality="medium" type="button" title="Atalho: G">Média</button>
+            <button class="hud-pill hud-quality-btn" data-quality="high" type="button" title="Atalho: G">Alta</button>
+          </div>
           <div class="hud-pill" id="compass-indicator">Direção: Leste</div>
         </div>
 
@@ -136,6 +151,7 @@
           <span><kbd>F</kbd> Voar</span>
           <span><kbd>O</kbd> Portas</span>
           <span><kbd>T</kbd> Horário</span>
+          <span><kbd>G</kbd> Qualidade</span>
           <span><kbd>1-7</kbd> Teleporte</span>
           <span><kbd>ESC</kbd> Menu</span>
         </div>

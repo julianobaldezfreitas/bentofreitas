@@ -4,6 +4,7 @@ import bpy
 import bmesh
 import numpy as np
 from mathutils import Vector, Euler
+from mathutils.bvhtree import BVHTree
 
 # Dynamic workspace root (folder containing /scripts)
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -132,11 +133,19 @@ def make_pitch_texture(width=2048, height=1024):
 
     stripe = (np.floor((X + pitch_w / 2.0) / 5.833) % 2).astype(np.float32)
     rng = np.random.default_rng(42)
-    noise = rng.normal(0.0, 0.017, size=(height, width)).astype(np.float32)
+    noise = rng.normal(0.0, 0.022, size=(height, width)).astype(np.float32)
+    # Natural organic turf variation + worn penalty-box & center-circle turf patches
+    patch_x = np.sin(X * 0.23) * np.cos(Y * 0.31) * 0.015 + np.cos(X * 0.67 + Y * 0.53) * 0.008
+    goal_wear = np.zeros_like(X)
+    for sx in (-1.0, 1.0):
+        gd = np.sqrt(((X - sx * (pitch_w * 0.5 - 3.2)) / 4.2) ** 2 + (Y / 5.5) ** 2)
+        goal_wear += np.exp(-gd * gd) * 0.032
+    center_wear = np.exp(-((X * X + Y * Y) / 28.0)) * 0.016
+    wear = np.clip(goal_wear + center_wear, 0.0, 0.045)
 
-    r = np.where(stripe > 0.5, 0.145, 0.115) + noise * 0.7
-    g = np.where(stripe > 0.5, 0.345, 0.285) + noise
-    b = np.where(stripe > 0.5, 0.095, 0.078) + noise * 0.5
+    r = np.where(stripe > 0.5, 0.145, 0.115) + noise * 0.7 + patch_x * 0.6 + wear * 1.4
+    g = np.where(stripe > 0.5, 0.345, 0.285) + noise + patch_x - wear * 0.5
+    b = np.where(stripe > 0.5, 0.095, 0.078) + noise * 0.5 + patch_x * 0.4 + wear * 0.3
 
     outside = (np.abs(X) > pitch_w / 2.0) | (np.abs(Y) > pitch_h / 2.0)
     r = np.where(outside, r * 0.85, r)
@@ -205,108 +214,171 @@ def make_solar_panel_material():
 
 
 def make_cobblestone_material():
-    """Pelotas basalt paralelepípedo cobblestone texture (verified on R. Princesa Isabel!)."""
-    w, h = 256, 256
+    """Pelotas basalt paralelepípedo cobblestone texture 512x512 (vectorized)."""
+    w, h = 512, 512
     rng = np.random.default_rng(77)
-    arr = np.ones((h, w, 4), dtype=np.float32)
     rows, cols = 16, 8
     rh, cw = h // rows, w // cols
-    for ry in range(rows):
-        offset = (cw // 2) if (ry % 2 == 1) else 0
-        for cx in range(cols + 1):
-            x0 = (cx * cw - offset) % w
-            y0 = ry * rh
-            shade = float(rng.uniform(0.24, 0.36))
-            tint_r = shade * float(rng.uniform(0.95, 1.06))
-            tint_b = shade * float(rng.uniform(0.96, 1.08))
-            for dy in range(rh):
-                for dx in range(cw):
-                    px = (x0 + dx) % w
-                    py = (y0 + dy) % h
-                    is_seam = (dx < 2 or dy < 2)
-                    if is_seam:
-                        arr[py, px, :3] = (0.14, 0.14, 0.13)
-                    else:
-                        arr[py, px, :3] = (tint_r, shade, tint_b)
+    yy, xx = np.mgrid[0:h, 0:w]
+    ry = yy // rh
+    off = (ry % 2) * (cw // 2)
+    cx = ((xx + off) % w) // cw
+    lx = (xx + off) % cw
+    ly = yy % rh
+    cell_shade = rng.uniform(0.22, 0.36, size=(rows, cols)).astype(np.float32)
+    cell_r = rng.uniform(0.94, 1.06, size=(rows, cols)).astype(np.float32)
+    cell_b = rng.uniform(0.95, 1.08, size=(rows, cols)).astype(np.float32)
+    grain = rng.normal(0.0, 0.020, size=(h, w)).astype(np.float32)
+    shade = cell_shade[ry, cx] + grain
+    seam = (lx < 3) | (ly < 3)
+    arr = np.ones((h, w, 4), dtype=np.float32)
+    arr[:, :, 0] = np.where(seam, 0.13, np.clip(shade * cell_r[ry, cx], 0.08, 0.55))
+    arr[:, :, 1] = np.where(seam, 0.13, np.clip(shade, 0.08, 0.55))
+    arr[:, :, 2] = np.where(seam, 0.12, np.clip(shade * cell_b[ry, cx], 0.08, 0.55))
     return _make_packed_tex_material("Mat_Cobblestone", "Pelotas_Paralelepipedo_Tex", arr, roughness=0.92)
 
 
 def make_ceramic_tile_material():
-    """Beige square ceramic tile facade texture (4-story building across from Pavilhão Social!)."""
-    w, h = 256, 256
+    """Beige square ceramic tile facade texture 512x512 (vectorized)."""
+    w, h = 512, 512
     rng = np.random.default_rng(88)
+    tile = 32
+    nt = h // tile
+    yy, xx = np.mgrid[0:h, 0:w]
+    ry, cx = yy // tile, xx // tile
+    var = rng.uniform(-0.028, 0.028, size=(nt, nt)).astype(np.float32)[ry, cx]
+    micro = rng.normal(0.0, 0.008, size=(h, w)).astype(np.float32)
+    seam = (xx % tile < 2) | (yy % tile < 2)
     arr = np.ones((h, w, 4), dtype=np.float32)
-    tile = 16
-    for ry in range(h // tile):
-        for cx in range(w // tile):
-            v = float(rng.uniform(-0.025, 0.025))
-            arr[ry * tile:(ry + 1) * tile, cx * tile:(cx + 1) * tile, 0] = 0.68 + v
-            arr[ry * tile:(ry + 1) * tile, cx * tile:(cx + 1) * tile, 1] = 0.62 + v
-            arr[ry * tile:(ry + 1) * tile, cx * tile:(cx + 1) * tile, 2] = 0.54 + v
-    arr[::tile, :, :3] = (0.42, 0.38, 0.33)
-    arr[:, ::tile, :3] = (0.42, 0.38, 0.33)
+    arr[:, :, 0] = np.where(seam, 0.40, np.clip(0.68 + var + micro, 0.45, 0.85))
+    arr[:, :, 1] = np.where(seam, 0.36, np.clip(0.62 + var + micro, 0.40, 0.80))
+    arr[:, :, 2] = np.where(seam, 0.31, np.clip(0.54 + var + micro, 0.35, 0.72))
     return _make_packed_tex_material("Mat_Beige_Tile", "Pelotas_BeigeTile_Tex", arr, roughness=0.68)
 
 
 def make_brick_material():
-    """Exposed orange/terracotta Pelotas brick wall texture (seen on R. Dr. João Pessoa & R. Barão de Butuí)."""
-    w, h = 256, 256
+    """Exposed orange/terracotta Pelotas brick wall texture 512x512 (vectorized)."""
+    w, h = 512, 512
     rng = np.random.default_rng(99)
-    arr = np.ones((h, w, 4), dtype=np.float32)
     rows, cols = 16, 8
     rh, cw = h // rows, w // cols
-    for ry in range(rows):
-        offset = (cw // 2) if (ry % 2 == 1) else 0
-        for cx in range(cols + 1):
-            x0 = (cx * cw - offset) % w
-            y0 = ry * rh
-            r_c = float(rng.uniform(0.56, 0.70))
-            g_c = float(rng.uniform(0.24, 0.33))
-            b_c = float(rng.uniform(0.14, 0.20))
-            for dy in range(rh):
-                for dx in range(cw):
-                    px = (x0 + dx) % w
-                    py = (y0 + dy) % h
-                    if dx < 2 or dy < 2:
-                        arr[py, px, :3] = (0.58, 0.55, 0.50)
-                    else:
-                        arr[py, px, :3] = (r_c, g_c, b_c)
+    yy, xx = np.mgrid[0:h, 0:w]
+    ry = yy // rh
+    off = (ry % 2) * (cw // 2)
+    cx = ((xx + off) % w) // cw
+    lx = (xx + off) % cw
+    ly = yy % rh
+    rc = rng.uniform(0.54, 0.72, size=(rows, cols)).astype(np.float32)[ry, cx]
+    gc = rng.uniform(0.22, 0.34, size=(rows, cols)).astype(np.float32)[ry, cx]
+    bc = rng.uniform(0.13, 0.21, size=(rows, cols)).astype(np.float32)[ry, cx]
+    grain = rng.normal(0.0, 0.022, size=(h, w)).astype(np.float32)
+    seam = (lx < 3) | (ly < 3)
+    arr = np.ones((h, w, 4), dtype=np.float32)
+    arr[:, :, 0] = np.where(seam, 0.56, np.clip(rc + grain, 0.2, 0.88))
+    arr[:, :, 1] = np.where(seam, 0.53, np.clip(gc + grain * 0.7, 0.1, 0.65))
+    arr[:, :, 2] = np.where(seam, 0.48, np.clip(bc + grain * 0.5, 0.08, 0.55))
     return _make_packed_tex_material("Mat_Exposed_Brick", "Pelotas_Brick_Tex", arr, roughness=0.90)
 
 
 def make_precast_panel_material():
-    """Weathered horizontal modular precast concrete slab wall (East stadium perimeter along ciclovia!)."""
-    w, h = 256, 256
+    """Weathered horizontal modular precast concrete slab wall 512x512."""
+    w, h = 512, 512
     rng = np.random.default_rng(101)
     arr = np.ones((h, w, 4), dtype=np.float32)
-    noise = rng.normal(0.0, 0.025, size=(h, w)).astype(np.float32)
-    # Subtle vertical rain weathering streaks
-    streak = rng.normal(0.0, 0.022, size=(1, w)).astype(np.float32)
-    base = np.clip(0.58 + noise + streak, 0.35, 0.75)
+    noise = rng.normal(0.0, 0.026, size=(h, w)).astype(np.float32)
+    streak = rng.normal(0.0, 0.024, size=(1, w)).astype(np.float32)
+    base = np.clip(0.58 + noise + streak, 0.32, 0.76)
     arr[:, :, 0] = base
     arr[:, :, 1] = base * 0.99
     arr[:, :, 2] = base * 0.96
-    # Horizontal panel seams every 42 px
-    for sy in range(0, h, 42):
-        arr[sy:min(h, sy + 3), :, :3] *= 0.52
+    for sy in range(0, h, 84):
+        arr[sy:min(h, sy + 5), :, :3] *= 0.50
     return _make_packed_tex_material("Mat_Precast_Wall", "Precast_Panel_Tex", arr, roughness=0.93)
 
 
 def make_checker_paver_material():
-    """Red-and-grey checkerboard concrete sidewalk pavers (verified at Bento Freitas SW plaza & under Pavilhão Social!)."""
-    w, h = 256, 256
+    """Red-and-grey checkerboard concrete sidewalk pavers 512x512."""
+    w, h = 512, 512
+    rng = np.random.default_rng(202)
+    sq = 64
+    yy, xx = np.mgrid[0:h, 0:w]
+    even = (((yy // sq) + (xx // sq)) % 2 == 0)
+    grain = rng.normal(0.0, 0.018, size=(h, w)).astype(np.float32)
+    seam = (xx % sq < 3) | (yy % sq < 3)
     arr = np.ones((h, w, 4), dtype=np.float32)
-    sq = 32
-    for ry in range(h // sq):
-        for cx in range(w // sq):
-            if (ry + cx) % 2 == 0:
-                col = (0.48, 0.22, 0.21)  # Muted weathered brick-red paver
-            else:
-                col = (0.56, 0.55, 0.52)  # Light grey concrete paver
-            arr[ry * sq:(ry + 1) * sq, cx * sq:(cx + 1) * sq, :3] = col
-    arr[::sq, :, :3] *= 0.70
-    arr[:, ::sq, :3] *= 0.70
+    r = np.where(even, 0.48, 0.56) + grain
+    g = np.where(even, 0.22, 0.55) + grain
+    b = np.where(even, 0.21, 0.52) + grain
+    arr[:, :, 0] = np.where(seam, r * 0.65, np.clip(r, 0.1, 0.85))
+    arr[:, :, 1] = np.where(seam, g * 0.65, np.clip(g, 0.1, 0.85))
+    arr[:, :, 2] = np.where(seam, b * 0.65, np.clip(b, 0.1, 0.85))
     return _make_packed_tex_material("Mat_Checker_Paver", "BentoFreitas_CheckerPaver_Tex", arr, roughness=0.90)
+
+
+def make_rollup_shutter_material():
+    """Galvanized white corrugated metal roll-up shutter texture for entrance gates."""
+    w, h = 256, 256
+    rng = np.random.default_rng(303)
+    yy, _ = np.mgrid[0:h, 0:w].astype(np.float32)
+    rib = 0.86 + 0.07 * np.sin((yy / 10.0) * 2.0 * math.pi)
+    noise = rng.normal(0.0, 0.014, size=(h, w)).astype(np.float32)
+    v = np.clip(rib + noise, 0.68, 0.96)
+    arr = np.ones((h, w, 4), dtype=np.float32)
+    arr[:, :, 0] = v
+    arr[:, :, 1] = v
+    arr[:, :, 2] = v * 0.98
+    return _make_packed_tex_material("Mat_Shutter_White", "Entrance_Shutter_White_Tex", arr, roughness=0.48, metallic=0.35)
+
+
+def make_geb_crest_material():
+    """Grêmio Esportivo Brasil (Xavante) crest emblem texture for main entrance pier."""
+    w, h = 256, 256
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    nx = (xx / (w - 1)) * 2.0 - 1.0
+    ny = 1.0 - (yy / (h - 1)) * 2.0  # +1 top, -1 bottom
+    # Classic shield boundary
+    shield_w = np.where(ny > 0.15, 0.78, 0.78 * np.clip(np.maximum(0.0, 1.0 - (0.15 - ny) / 1.05) ** 1.75, 0.0, 1.0))
+    inside_outer = (np.abs(nx) <= shield_w) & (ny <= 0.84) & (ny >= -0.88)
+    inner_w = np.where(ny > 0.15, 0.70, 0.70 * np.clip(np.maximum(0.0, 1.0 - (0.15 - ny) / 0.98) ** 1.75, 0.0, 1.0))
+    inside_inner = (np.abs(nx) <= inner_w) & (ny <= 0.76) & (ny >= -0.80)
+    # Central black horizontal sash + white pinstripe + central golden/white star
+    sash = np.abs(ny - 0.06) < 0.22
+    sash_border = (np.abs(np.abs(ny - 0.06) - 0.22) < 0.03)
+    # 5-point star centered at (0, 0.44)
+    ang = np.arctan2(ny - 0.44, nx) - math.pi * 0.5
+    rad = np.hypot(nx, ny - 0.44)
+    star_r = 0.12 + 0.06 * np.cos(5.0 * ang)
+    star = rad < star_r
+
+    arr = np.ones((h, w, 4), dtype=np.float32)
+    # Background dark plaque
+    arr[:, :, 0] = 0.08
+    arr[:, :, 1] = 0.08
+    arr[:, :, 2] = 0.09
+    # White outer shield border
+    arr[inside_outer, 0] = 0.94
+    arr[inside_outer, 1] = 0.94
+    arr[inside_outer, 2] = 0.93
+    # Xavante red body
+    arr[inside_inner, 0] = 0.74
+    arr[inside_inner, 1] = 0.07
+    arr[inside_inner, 2] = 0.08
+    # White stripes bordering central black sash
+    sb = inside_inner & sash_border
+    arr[sb, 0] = 0.94
+    arr[sb, 1] = 0.94
+    arr[sb, 2] = 0.93
+    # Black sash
+    bk = inside_inner & sash & (~sash_border)
+    arr[bk, 0] = 0.06
+    arr[bk, 1] = 0.06
+    arr[bk, 2] = 0.07
+    # Gold/white star above sash
+    st = inside_inner & star
+    arr[st, 0] = 0.96
+    arr[st, 1] = 0.82
+    arr[st, 2] = 0.18
+    return _make_packed_tex_material("Mat_GEB_Crest", "GEB_Crest_Tex", arr, roughness=0.45, metallic=0.15)
 
 
 def make_chainlink_mesh_material():
@@ -348,22 +420,28 @@ def make_chainlink_mesh_material():
     return mat
 
 
-def add_mesh_panel(name, center, width_x, height_z, mat, uv_scale=2.2, parent=None, collection=None):
-    """Creates a clean double-sided vertical X-Z quad with metric UVs for wire-mesh fences/gates (no double-wall moire!)."""
+def add_mesh_panel(name, center, width_x, height_z, mat, uv_scale=2.2, parent=None, collection=None, uv_fit=False, segs_x=1):
+    """Creates a clean double-sided vertical X-Z quad (optionally segmented for flags) with metric or 0..1 UVs."""
     mesh = bpy.data.meshes.new(name)
     obj = bpy.data.objects.new(name, mesh)
     (collection or bpy.context.scene.collection).objects.link(obj)
     bm = bmesh.new()
-    hw, hh = width_x * 0.5, height_z * 0.5
-    v0 = bm.verts.new((-hw, 0.0, -hh))
-    v1 = bm.verts.new((+hw, 0.0, -hh))
-    v2 = bm.verts.new((+hw, 0.0, +hh))
-    v3 = bm.verts.new((-hw, 0.0, +hh))
-    f = bm.faces.new((v0, v1, v2, v3))
     uv_layer = bm.loops.layers.uv.verify()
-    uvs = [(0.0, 0.0), (width_x * uv_scale, 0.0), (width_x * uv_scale, height_z * uv_scale), (0.0, height_z * uv_scale)]
-    for loop, uv in zip(f.loops, uvs):
-        loop[uv_layer].uv = uv
+    hw, hh = width_x * 0.5, height_z * 0.5
+    u_max = 1.0 if uv_fit else (width_x * uv_scale)
+    v_max = 1.0 if uv_fit else (height_z * uv_scale)
+    cols = max(1, int(segs_x))
+    for i in range(cols):
+        t0, t1 = i / float(cols), (i + 1) / float(cols)
+        x0, x1 = -hw + width_x * t0, -hw + width_x * t1
+        u0, u1 = u_max * t0, u_max * t1
+        v0 = bm.verts.new((x0, 0.0, -hh))
+        v1 = bm.verts.new((x1, 0.0, -hh))
+        v2 = bm.verts.new((x1, 0.0, +hh))
+        v3 = bm.verts.new((x0, 0.0, +hh))
+        f = bm.faces.new((v0, v1, v2, v3))
+        for loop, uv in zip(f.loops, [(u0, 0.0), (u1, 0.0), (u1, v_max), (u0, v_max)]):
+            loop[uv_layer].uv = uv
     bm.to_mesh(mesh)
     bm.free()
     obj.location = Vector(center)
@@ -392,13 +470,18 @@ def _apply_box_uv(bm, scale=0.25):
                 loop[uv_layer].uv = (co.x * scale, co.z * scale)
 
 
-def add_box(name, center, size, mat, rot_z=0.0, rot_x=0.0, rot_y=0.0, parent=None, collection=None, uv_scale=0.0):
+def add_box(name, center, size, mat, rot_z=0.0, rot_x=0.0, rot_y=0.0, parent=None, collection=None, uv_scale=0.0, bevel=0.0, bevel_segments=1):
     mesh = bpy.data.meshes.new(name)
     obj = bpy.data.objects.new(name, mesh)
     (collection or bpy.context.scene.collection).objects.link(obj)
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1.0)
     bmesh.ops.scale(bm, vec=Vector(size), verts=bm.verts)
+    if bevel > 0.0:
+        max_b = min(size[0], size[1], size[2]) * 0.28
+        b_off = min(bevel, max_b)
+        if b_off > 0.002:
+            bmesh.ops.bevel(bm, geom=list(bm.edges), offset=b_off, segments=bevel_segments, affect="EDGES")
     if uv_scale > 0.0:
         _apply_box_uv(bm, scale=uv_scale)
     bm.to_mesh(mesh)
@@ -411,15 +494,24 @@ def add_box(name, center, size, mat, rot_z=0.0, rot_x=0.0, rot_y=0.0, parent=Non
     return obj
 
 
-def add_cylinder(name, center, radius, depth, mat, segments=10, rot=(0.0, 0.0, 0.0), parent=None, collection=None):
+def add_cylinder(name, center, radius, depth, mat, segments=12, rot=(0.0, 0.0, 0.0), parent=None, collection=None, radius2=None, smooth=True):
     mesh = bpy.data.meshes.new(name)
     obj = bpy.data.objects.new(name, mesh)
     (collection or bpy.context.scene.collection).objects.link(obj)
     bm = bmesh.new()
+    r2 = radius if radius2 is None else radius2
     bmesh.ops.create_cone(
         bm, cap_ends=True, cap_tris=False, segments=segments,
-        radius1=radius, radius2=radius, depth=depth,
+        radius1=radius, radius2=r2, depth=depth,
     )
+    if smooth:
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        for f in bm.faces:
+            if len(f.verts) == 4:
+                f.smooth = True
+        sharp_e = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > math.radians(42.0)]
+        if sharp_e:
+            bmesh.ops.split_edges(bm, edges=sharp_e)
     bm.to_mesh(mesh)
     bm.free()
     obj.location = Vector(center)
@@ -430,7 +522,7 @@ def add_cylinder(name, center, radius, depth, mat, segments=10, rot=(0.0, 0.0, 0
     return obj
 
 
-def add_icosphere(name, center, radius, mat, subdivisions=1, scale=(1.0, 1.0, 1.0), parent=None, collection=None):
+def add_icosphere(name, center, radius, mat, subdivisions=1, scale=(1.0, 1.0, 1.0), parent=None, collection=None, smooth=True):
     mesh = bpy.data.meshes.new(name)
     obj = bpy.data.objects.new(name, mesh)
     (collection or bpy.context.scene.collection).objects.link(obj)
@@ -438,6 +530,9 @@ def add_icosphere(name, center, radius, mat, subdivisions=1, scale=(1.0, 1.0, 1.
     bmesh.ops.create_icosphere(bm, subdivisions=subdivisions, radius=radius)
     if scale != (1.0, 1.0, 1.0):
         bmesh.ops.scale(bm, vec=Vector(scale), verts=bm.verts)
+    if smooth:
+        for f in bm.faces:
+            f.smooth = True
     bm.to_mesh(mesh)
     bm.free()
     obj.location = Vector(center)
@@ -1801,18 +1896,33 @@ def build_gas_station_ne(mats, col):
 
 def add_tree(name, x, y, height, radius, mats, col, rng=None, palm=False):
     if palm:
-        # Young Pelotas palm tree (seen along Canal do Pepino & RodOil!)
-        add_cylinder(f"{name}_PalmTrunk", (x, y, height * 0.45), 0.16, height * 0.90, mats["trunk"], 6, collection=col)
-        for ang_deg in range(0, 360, 60):
+        # Palmeira realista com tronco anelado afilado + palmas arqueadas em 2 segmentos
+        add_cylinder(f"{name}_PalmTrunk", (x, y, height * 0.45), 0.21, height * 0.90, mats["trunk"], segments=10, radius2=0.11, collection=col)
+        add_icosphere(f"NoCollide_{name}_PalmHeart", (x, y, height * 0.90), 0.19, mats["foliage_dark"], subdivisions=1, scale=(1.0, 1.0, 0.8), collection=col)
+        for ang_deg in range(0, 360, 45):
             rad = math.radians(ang_deg)
-            fx = x + math.cos(rad) * radius * 0.65
-            fy = y + math.sin(rad) * radius * 0.65
-            add_box(f"NoCollide_{name}_Frond_{ang_deg}", (fx, fy, height * 0.92), (radius * 1.4, 0.42, 0.12), mats["foliage"], rot_y=math.radians(18), rot_z=rad, collection=col)
+            ca, sa = math.cos(rad), math.sin(rad)
+            f_len = radius * 0.95
+            add_box(f"NoCollide_{name}_FrondA_{ang_deg}", (x + ca * f_len * 0.48, y + sa * f_len * 0.48, height * 0.93), (f_len, 0.36, 0.08), mats["foliage"], rot_y=math.radians(-14), rot_z=rad, bevel=0.02, collection=col)
+            add_box(f"NoCollide_{name}_FrondB_{ang_deg}", (x + ca * f_len * 1.15, y + sa * f_len * 1.15, height * 0.86), (f_len * 0.72, 0.26, 0.06), mats["foliage_dark"], rot_y=math.radians(22), rot_z=rad, bevel=0.015, collection=col)
         return
-    add_cylinder(f"{name}_Trunk", (x, y, height * 0.30), max(0.18, radius * 0.11), height * 0.62, mats["trunk"], 6, collection=col)
+    r_bot = max(0.18, radius * 0.12)
+    add_cylinder(f"{name}_Trunk", (x, y, height * 0.30), r_bot, height * 0.62, mats["trunk"], segments=10, radius2=r_bot * 0.56, collection=col)
+    for b_idx, (ba, tilt) in enumerate(((0.4, 0.45), (2.5, -0.40), (-1.7, 0.38))):
+        bx = x + math.cos(ba) * radius * 0.24
+        by = y + math.sin(ba) * radius * 0.24
+        add_cylinder(f"{name}_Branch_{b_idx}", (bx, by, height * 0.58), r_bot * 0.45, height * 0.28, mats["trunk"], segments=6, radius2=r_bot * 0.22, rot=(math.sin(ba) * tilt, math.cos(ba) * tilt, 0.0), collection=col)
     foliage_mat = mats["foliage_dark"] if (rng and rng.random() < 0.45) else mats["foliage"]
-    for k, (ox, oy, oz, rf) in enumerate([(0.0, 0.0, height * 0.74, 1.0), (radius * 0.42, radius * 0.25, height * 0.66, 0.72), (-radius * 0.38, -radius * 0.22, height * 0.68, 0.75)]):
-        add_icosphere(f"NoCollide_{name}_Leaf_{k}", (x + ox, y + oy, oz), radius * rf, foliage_mat, subdivisions=1, scale=(1.05, 1.0, 0.85), collection=col)
+    foliage_alt = mats["foliage"] if foliage_mat == mats["foliage_dark"] else mats["foliage_dark"]
+    lobes = [
+        (0.0, 0.0, height * 0.78, 0.96, foliage_mat),
+        (radius * 0.42, radius * 0.26, height * 0.68, 0.72, foliage_alt),
+        (-radius * 0.40, -radius * 0.22, height * 0.70, 0.74, foliage_mat),
+        (radius * 0.20, -radius * 0.38, height * 0.72, 0.66, foliage_alt),
+        (-radius * 0.26, radius * 0.36, height * 0.86, 0.62, foliage_mat),
+    ]
+    for k, (ox, oy, oz, rf, fmat) in enumerate(lobes):
+        add_icosphere(f"NoCollide_{name}_Leaf_{k}", (x + ox, y + oy, oz), radius * rf, fmat, subdivisions=2, scale=(1.08, 1.02, 0.82), collection=col, smooth=True)
 
 
 def add_vehicle(name, x, y, yaw, kind, paint_mat, mats, col):
@@ -1823,32 +1933,38 @@ def add_vehicle(name, x, y, yaw, kind, paint_mat, mats, col):
 
     if kind == "bus":
         L, W, H = 10.6, 2.55, 3.05
-        add_box(f"{name}_Body", (0.0, 0.0, 0.45 + H * 0.5), (L, W, H - 0.35), paint_mat, parent=parent, collection=col)
-        add_box(f"{name}_Stripe", (0.0, 0.0, 1.15), (L + 0.04, W + 0.04, 0.36), mats["red_brasil"], parent=parent, collection=col)
-        add_box(f"{name}_WinSide", (0.2, 0.0, 2.15), (L - 1.2, W + 0.05, 0.95), mats["glass_dark"], parent=parent, collection=col)
-        add_box(f"{name}_WinFront", (L * 0.5 + 0.02, 0.0, 2.05), (0.08, W - 0.25, 1.25), mats["glass_dark"], parent=parent, collection=col)
+        add_box(f"{name}_Body", (0.0, 0.0, 0.45 + H * 0.5), (L, W, H - 0.35), paint_mat, parent=parent, collection=col, bevel=0.14)
+        add_box(f"{name}_BumperF", (L * 0.5 + 0.03, 0.0, 0.42), (0.14, W + 0.02, 0.28), mats["apt_dark"], parent=parent, collection=col, bevel=0.04)
+        add_box(f"{name}_Stripe", (0.0, 0.0, 1.15), (L + 0.02, W + 0.02, 0.34), mats["red_brasil"], parent=parent, collection=col)
+        add_box(f"{name}_WinSide", (0.2, 0.0, 2.15), (L - 1.2, W + 0.03, 0.95), mats["glass_dark"], parent=parent, collection=col, bevel=0.03)
+        add_box(f"{name}_WinFront", (L * 0.5 + 0.01, 0.0, 2.05), (0.08, W - 0.28, 1.25), mats["glass_dark"], parent=parent, collection=col, bevel=0.02)
         wheel_xs, wheel_r = (-3.2, 3.1), 0.48
     elif kind == "truck":
         L, W = 6.8, 2.35
-        add_box(f"{name}_Cargo", (-1.1, 0.0, 1.85), (4.5, W, 2.45), mats["white"], parent=parent, collection=col)
-        add_box(f"{name}_Cab", (2.15, 0.0, 1.45), (2.1, W - 0.15, 1.75), paint_mat, parent=parent, collection=col)
-        add_box(f"{name}_Windshield", (3.22, 0.0, 1.72), (0.08, W - 0.35, 0.85), mats["glass_dark"], parent=parent, collection=col)
+        add_box(f"{name}_Cargo", (-1.1, 0.0, 1.85), (4.5, W, 2.45), mats["white"], parent=parent, collection=col, bevel=0.08)
+        add_box(f"{name}_Cab", (2.15, 0.0, 1.45), (2.1, W - 0.15, 1.75), paint_mat, parent=parent, collection=col, bevel=0.14)
+        add_box(f"{name}_Windshield", (3.18, 0.0, 1.72), (0.08, W - 0.35, 0.85), mats["glass_dark"], rot_y=math.radians(-8), parent=parent, collection=col, bevel=0.02)
+        add_box(f"{name}_Bumper", (3.22, 0.0, 0.50), (0.14, W - 0.10, 0.24), mats["apt_dark"], parent=parent, collection=col, bevel=0.03)
         wheel_xs, wheel_r = (-2.1, 2.0), 0.44
     else:
         is_suv = kind == "suv"
         L, W = (4.55, 1.92) if is_suv else (4.25, 1.78)
-        body_h, cab_l, cab_h = (0.82, 2.45, 0.72) if is_suv else (0.68, 2.05, 0.58)
-        add_box(f"{name}_Body", (0.0, 0.0, 0.32 + body_h * 0.5), (L, W, body_h), paint_mat, parent=parent, collection=col)
-        add_box(f"{name}_Cabin", (-0.25, 0.0, 0.32 + body_h + cab_h * 0.45), (cab_l, W - 0.18, cab_h), paint_mat, parent=parent, collection=col)
-        add_box(f"{name}_Glass", (-0.25, 0.0, 0.32 + body_h + cab_h * 0.45), (cab_l + 0.06, W - 0.12, cab_h * 0.72), mats["glass_dark"], parent=parent, collection=col)
-        add_box(f"{name}_HeadL", (L * 0.5 + 0.02, -W * 0.34, 0.68), (0.06, 0.34, 0.18), mats["lamp"], parent=parent, collection=col)
-        add_box(f"{name}_HeadR", (L * 0.5 + 0.02, W * 0.34, 0.68), (0.06, 0.34, 0.18), mats["lamp"], parent=parent, collection=col)
-        add_box(f"{name}_Tail", (-L * 0.5 - 0.02, 0.0, 0.70), (0.06, W * 0.82, 0.16), mats["red_brasil"], parent=parent, collection=col)
+        body_h, cab_l, cab_h = (0.76, 2.45, 0.68) if is_suv else (0.64, 2.05, 0.54)
+        add_box(f"{name}_Body", (0.0, 0.0, 0.30 + body_h * 0.5), (L, W, body_h), paint_mat, parent=parent, collection=col, bevel=0.14, bevel_segments=2)
+        add_box(f"{name}_Cabin", (-0.30, 0.0, 0.30 + body_h + cab_h * 0.42), (cab_l, W - 0.26, cab_h), paint_mat, parent=parent, collection=col, bevel=0.16, bevel_segments=2)
+        add_box(f"{name}_Glass", (-0.30, 0.0, 0.30 + body_h + cab_h * 0.40), (cab_l + 0.04, W - 0.22, cab_h * 0.68), mats["glass_dark"], parent=parent, collection=col, bevel=0.08)
+        add_box(f"{name}_BumperF", (L * 0.5 - 0.02, 0.0, 0.34), (0.12, W - 0.06, 0.18), mats["apt_dark"], parent=parent, collection=col, bevel=0.04)
+        add_box(f"{name}_BumperR", (-L * 0.5 + 0.02, 0.0, 0.34), (0.12, W - 0.06, 0.18), mats["apt_dark"], parent=parent, collection=col, bevel=0.04)
+        add_box(f"{name}_HeadL", (L * 0.49, -W * 0.34, 0.64), (0.08, 0.32, 0.14), mats["lamp"], parent=parent, collection=col, bevel=0.02)
+        add_box(f"{name}_HeadR", (L * 0.49, W * 0.34, 0.64), (0.08, 0.32, 0.14), mats["lamp"], parent=parent, collection=col, bevel=0.02)
+        add_box(f"{name}_Tail", (-L * 0.49, 0.0, 0.68), (0.07, W * 0.78, 0.13), mats["red_brasil"], parent=parent, collection=col, bevel=0.02)
         wheel_xs, wheel_r = (-L * 0.30, L * 0.30), (0.35 if is_suv else 0.31)
 
     for wx_o in wheel_xs:
-        for wy_o in (-W * 0.48, W * 0.48):
-            add_cylinder(f"{name}_Wheel_{wx_o:.1f}_{wy_o:.1f}", (wx_o, wy_o, wheel_r), wheel_r, 0.24, mats["tire"], 8, rot=(math.pi / 2.0, 0.0, 0.0), parent=parent, collection=col)
+        for wy_o in (-W * 0.47, W * 0.47):
+            add_cylinder(f"{name}_Wheel_{wx_o:.1f}_{wy_o:.1f}", (wx_o, wy_o, wheel_r), wheel_r, 0.24, mats["tire"], 14, rot=(math.pi / 2.0, 0.0, 0.0), parent=parent, collection=col)
+            rim_y = wy_o + (0.03 if wy_o > 0 else -0.03)
+            add_cylinder(f"{name}_Rim_{wx_o:.1f}_{wy_o:.1f}", (wx_o, rim_y, wheel_r), wheel_r * 0.56, 0.21, mats["metal_roof"], 12, rot=(math.pi / 2.0, 0.0, 0.0), parent=parent, collection=col)
 
 
 def add_person(name, x, y, z_ground, yaw, shirt_mat, pants_mat, skin_mat, mats, col, xavante_fan=False):
@@ -1856,15 +1972,24 @@ def add_person(name, x, y, z_ground, yaw, shirt_mat, pants_mat, skin_mat, mats, 
     col.objects.link(parent)
     parent.location = Vector((x, y, z_ground))
     parent.rotation_euler = Euler((0.0, 0.0, yaw), "XYZ")
-    add_box(f"NoCollide_{name}_LegL", (0.0, -0.10, 0.42), (0.16, 0.15, 0.84), pants_mat, parent=parent, collection=col)
-    add_box(f"NoCollide_{name}_LegR", (0.0, 0.10, 0.42), (0.16, 0.15, 0.84), pants_mat, parent=parent, collection=col)
+    # Pernas afiladas suaves + sapatos arredondados
+    for side_tag, sy in (("L", -0.095), ("R", 0.095)):
+        add_cylinder(f"NoCollide_{name}_Leg{side_tag}", (0.0, sy, 0.43), 0.075, 0.78, pants_mat, segments=8, radius2=0.058, parent=parent, collection=col)
+        add_box(f"NoCollide_{name}_Shoe{side_tag}", (0.03, sy, 0.04), (0.20, 0.095, 0.08), mats["black"], parent=parent, collection=col, bevel=0.025)
     torso_mat = mats["red_brasil"] if xavante_fan else shirt_mat
-    add_box(f"NoCollide_{name}_Torso", (0.0, 0.0, 1.14), (0.24, 0.42, 0.62), torso_mat, parent=parent, collection=col)
+    # Tronco chanfrado com ombros proporcionais
+    add_box(f"NoCollide_{name}_Torso", (0.0, 0.0, 1.13), (0.21, 0.37, 0.58), torso_mat, parent=parent, collection=col, bevel=0.055, bevel_segments=2)
     if xavante_fan:
-        add_box(f"NoCollide_{name}_Band", (0.0, 0.0, 1.14), (0.26, 0.43, 0.16), mats["black"], parent=parent, collection=col)
-    add_box(f"NoCollide_{name}_ArmL", (0.0, -0.28, 1.12), (0.13, 0.12, 0.56), torso_mat, parent=parent, collection=col)
-    add_box(f"NoCollide_{name}_ArmR", (0.0, 0.28, 1.12), (0.13, 0.12, 0.56), torso_mat, parent=parent, collection=col)
-    add_icosphere(f"NoCollide_{name}_Head", (0.0, 0.0, 1.60), 0.14, skin_mat, subdivisions=1, parent=parent, collection=col)
+        add_box(f"NoCollide_{name}_Band", (0.0, 0.0, 1.12), (0.224, 0.382, 0.14), mats["black"], parent=parent, collection=col, bevel=0.02)
+    # Braços inclinados naturalmente + mãos
+    for side_tag, sy, rot_a in (("L", -0.24, -0.09), ("R", 0.24, 0.09)):
+        add_cylinder(f"NoCollide_{name}_Arm{side_tag}", (0.0, sy, 1.11), 0.052, 0.48, torso_mat, segments=8, radius2=0.042, rot=(rot_a, 0.0, 0.0), parent=parent, collection=col)
+        add_icosphere(f"NoCollide_{name}_Hand{side_tag}", (0.0, sy + (0.02 if sy > 0 else -0.02), 0.84), 0.044, skin_mat, subdivisions=1, parent=parent, collection=col)
+    # Pescoço + cabeça oval suave + cabelo/boné
+    add_cylinder(f"NoCollide_{name}_Neck", (0.0, 0.0, 1.45), 0.052, 0.10, skin_mat, segments=8, parent=parent, collection=col)
+    add_icosphere(f"NoCollide_{name}_Head", (0.0, 0.0, 1.58), 0.115, skin_mat, subdivisions=2, scale=(0.90, 0.84, 1.06), parent=parent, collection=col, smooth=True)
+    hair_mat = mats["red_brasil"] if xavante_fan else mats["black"]
+    add_icosphere(f"NoCollide_{name}_Hair", (-0.015, 0.0, 1.63), 0.118, hair_mat, subdivisions=1, scale=(0.92, 0.86, 0.72), parent=parent, collection=col, smooth=True)
 
 
 def build_surrounding_buildings_and_pois(mats, col):
@@ -2095,9 +2220,9 @@ def build_surrounding_buildings_and_pois(mats, col):
         (-57.6, -50.2), (-57.2, -44.2), (-58.0, -37.7), (-57.4, -30.2), (-57.8, -25.5),
         # Pedestrians on the RECESSED wide northern sidewalk past the ramp (u = -58.2)
         (-58.4, -5.0), (-57.8, 10.0), (-58.2, 26.0), (-58.0, 42.0),
-        # Opposite sidewalk (Bar Xavante, Bendito Açaí, etc.)
-        (-71.8, -56.0), (-72.2, -51.5), (-71.5, -47.0),
-        (-71.8, -22.0), (-71.6, 2.5), (-72.0, 5.0), (-71.5, 22.0), (-71.8, 52.0),
+        # Opposite sidewalk (Bar Xavante, Bendito Açaí, etc.) — centered squarely on sidewalk!
+        (-72.6, -56.0), (-72.9, -51.5), (-72.5, -47.0),
+        (-72.6, -22.0), (-72.5, 2.5), (-72.8, 5.0), (-72.5, 22.0), (-72.7, 52.0),
         (-58.2, 118.0), (-58.6, 126.0), (-32.0, 149.5), (-8.0, 149.2), (16.0, 149.5),
         (-48.0, -142.0), (-22.0, -142.2), (12.0, -141.5), (42.0, -141.0),
     ]
@@ -2108,7 +2233,9 @@ def build_surrounding_buildings_and_pois(mats, col):
     posto_p1 = local_to_world(18.0, 117.5)
     posto_p2 = local_to_world(21.5, 118.5)
     posto_p3 = local_to_world(16.5, 114.5)
-    for (wx, wy, wz) in [(posto_p1[0], posto_p1[1], 0.12), (posto_p2[0], posto_p2[1], 0.12), (posto_p3[0], posto_p3[1], 0.38), (75.8, 97.2, 0.15), (75.5, 99.4, 0.15), (120.5, 96.5, 0.15), (-84.5, -38.0, 0.04), (-83.5, -37.2, 0.04), (103.5, -2.0, 0.20), (128.0, 44.0, 0.15), (132.0, -52.0, 0.15)]:
+    opp_sw_p1 = local_to_world(-72.8, -32.0)
+    opp_sw_p2 = local_to_world(-72.4, -33.5)
+    for (wx, wy, wz) in [(posto_p1[0], posto_p1[1], 0.12), (posto_p2[0], posto_p2[1], 0.12), (posto_p3[0], posto_p3[1], 0.38), (75.8, 97.2, 0.15), (75.5, 99.4, 0.15), (120.5, 96.5, 0.15), (opp_sw_p1[0], opp_sw_p1[1], 0.14), (opp_sw_p2[0], opp_sw_p2[1], 0.14), (103.5, -2.0, 0.20), (128.0, 44.0, 0.15), (132.0, -52.0, 0.15)]:
         add_person(f"Person_W_{p_idx}", wx, wy, wz, float(rng.uniform(0, 2 * math.pi)), shirts[p_idx % len(shirts)], pants[p_idx % len(pants)], skins[p_idx % len(skins)], mats, col, xavante_fan=(p_idx % 3 == 0))
         p_idx += 1
 
@@ -2121,17 +2248,79 @@ def merge_meshes_by_material(col):
     bpy.context.view_layer.update()
     groups = {}
     merged_objs = []
+    ao_ray_mats = {
+        "Mat_Concrete_Light", "Mat_Concrete_Weathered", "Mat_Concrete_Dark",
+        "Mat_Brasil_Red", "Mat_Stand_RedDeck", "Mat_West_RedWall",
+        "Mat_Sidewalk", "Mat_Checker_Paver", "Mat_Precast_Wall",
+        "Mat_White", "Mat_Black_Matte", "Mat_Asphalt", "Mat_Pitch_Turf",
+        "Mat_Exposed_Brick", "Mat_Cobblestone", "Mat_Apt_Charcoal", "Mat_Neighbor_Cream",
+    }
+
+    # Precompute 6 cosine-hemisphere golden-spiral directions for ultra-fast baked Vertex AO
+    ao_dirs = []
+    golden_ang = math.pi * (3.0 - math.sqrt(5.0))
+    n_rays = 6
+    for ri in range(n_rays):
+        z_h = (ri + 0.5) / n_rays
+        r_h = math.sqrt(max(0.0, 1.0 - z_h * z_h))
+        th = ri * golden_ang
+        ao_dirs.append((r_h * math.cos(th), r_h * math.sin(th), z_h))
+
     mesh_objs = [o for o in list(col.objects) if o.type == "MESH"]
+    occ_verts = []
+    occ_polys = []
     for obj in mesh_objs:
         mat = obj.data.materials[0] if len(obj.data.materials) > 0 else None
         mat_name = mat.name if mat else "Default"
         is_nocollide = obj.name.startswith("NoCollide_")
         groups.setdefault((is_nocollide, mat_name), (mat, []))[1].append(obj)
+        dims = obj.dimensions
+        if (not is_nocollide) and (mat_name in ao_ray_mats) and max(dims.x, dims.y, dims.z) > 0.65 and len(obj.data.vertices) > 0:
+            mw = obj.matrix_world
+            me = obj.data
+            v_off = len(occ_verts)
+            occ_verts.extend(mw @ v.co for v in me.vertices)
+            occ_polys.extend([tuple(v_off + vi for vi in p.vertices) for p in me.polygons])
+
+    bvh = BVHTree.FromPolygons(occ_verts, occ_polys)
+
+    ao_cache = {}
+    max_ao_dist = 3.8
+
+    def sample_vertex_ao(co, n_vec):
+        # Snap to 0.9m spatial grid + normal direction to keep bake under 3 seconds
+        key = (
+            int(round(co.x * 1.1)), int(round(co.y * 1.1)), int(round(co.z * 1.1)),
+            int(round(n_vec.x * 1.5)), int(round(n_vec.y * 1.5)), int(round(n_vec.z * 1.5)),
+        )
+        cached = ao_cache.get(key)
+        if cached is not None:
+            return cached
+        ref = Vector((1.0, 0.0, 0.0)) if abs(n_vec.x) < 0.8 else Vector((0.0, 0.0, 1.0))
+        t1 = n_vec.cross(ref).normalized()
+        t2 = n_vec.cross(t1).normalized()
+        orig = co + n_vec * 0.08
+        occ = 0.0
+        for rx, ry, rz in ao_dirs:
+            d = Vector((
+                t1.x * rx + t2.x * ry + n_vec.x * rz,
+                t1.y * rx + t2.y * ry + n_vec.y * rz,
+                t1.z * rx + t2.z * ry + n_vec.z * rz,
+            ))
+            loc, _, _, dist = bvh.ray_cast(orig, d, max_ao_dist)
+            if loc is not None and dist > 0.02:
+                occ += 1.0 - (dist / max_ao_dist)
+        sky_bias = 0.94 + 0.06 * max(0.0, n_vec.z * 0.5 + 0.5)
+        ao = max(0.52, min(1.0, sky_bias - (occ / n_rays) * 0.58))
+        ao_cache[key] = ao
+        return ao
 
     for (is_nocollide, mat_name), (mat, objs) in groups.items():
         new_name = f"{'NoCollide_' if is_nocollide else 'World_'}{mat_name}"
         bm = bmesh.new()
         uv_layer = bm.loops.layers.uv.new("UVMap")
+        col_layer = bm.loops.layers.color.new("Color")
+        bake_ao = (not is_nocollide) and (mat_name in ao_ray_mats)
         for obj in objs:
             src_me = obj.data
             if len(src_me.vertices) == 0:
@@ -2144,9 +2333,33 @@ def merge_meshes_by_material(col):
             for f in tmp_bm.faces:
                 try:
                     nf = bm.faces.new([vert_map[v.index] for v in f.verts])
-                    if src_uv is not None:
-                        for nl, ol in zip(nf.loops, f.loops):
+                    nf.smooth = f.smooth
+                    n = f.normal
+                    if n.length > 1e-6:
+                        n = n.normalized()
+                    else:
+                        n = Vector((0.0, 0.0, 1.0))
+                    ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+                    uv_s = 0.35
+                    for nl, ol in zip(nf.loops, f.loops):
+                        co = nl.vert.co
+                        if src_uv is not None:
                             nl[uv_layer].uv = ol[src_uv].uv
+                        else:
+                            if az >= ax and az >= ay:
+                                nl[uv_layer].uv = (co.x * uv_s, co.y * uv_s)
+                            elif ax >= ay and ax >= az:
+                                nl[uv_layer].uv = (co.y * uv_s, co.z * uv_s)
+                            else:
+                                nl[uv_layer].uv = (co.x * uv_s, co.z * uv_s)
+                        if bake_ao:
+                            v_ao = sample_vertex_ao(co, n)
+                            nl[col_layer] = (v_ao, v_ao, v_ao, 1.0)
+                        elif mat_name in ("Mat_Tree_Foliage", "Mat_Tree_FoliageDark"):
+                            f_ao = 0.78 + 0.22 * max(0.0, n.z * 0.5 + 0.5)
+                            nl[col_layer] = (f_ao, f_ao, f_ao, 1.0)
+                        else:
+                            nl[col_layer] = (1.0, 1.0, 1.0, 1.0)
                 except ValueError:
                     pass
             tmp_bm.free()
@@ -2164,7 +2377,7 @@ def merge_meshes_by_material(col):
     for obj in list(col.objects):
         if obj not in merged_objs:
             bpy.data.objects.remove(obj, do_unlink=True)
-    print(f"[Optimize] Merged {len(mesh_objs)} objects into {len(merged_objs)} material-batched meshes.")
+    print(f"[Optimize] Merged {len(mesh_objs)} objects into {len(merged_objs)} material-batched meshes ({len(ao_cache)} baked AO samples).")
 
 
 # ---------------------------------------------------------------------------
@@ -2183,7 +2396,10 @@ def main():
         "exposed_brick": make_brick_material(),
         "precast_wall": make_precast_panel_material(),
         "checker_paver": make_checker_paver_material(),
+        "shutter_white": make_rollup_shutter_material(),
+        "geb_crest": make_geb_crest_material(),
         "chainlink_mesh": make_chainlink_mesh_material(),
+        "corner_flag": make_material("Mat_CornerFlag", (0.72, 0.08, 0.09), roughness=0.78),
         "yellow_gate": make_material("Mat_Yellow_Gate", (0.96, 0.80, 0.06), roughness=0.45, metallic=0.25),
         "concrete": make_material("Mat_Concrete_Light", (0.72, 0.70, 0.65), roughness=0.88),
         "concrete_weathered": make_material("Mat_Concrete_Weathered", (0.60, 0.59, 0.56), roughness=0.92),
@@ -2271,7 +2487,7 @@ def main():
     for cx in (-52.5, 52.5):
         for cy in (-34.0, 34.0):
             add_cylinder(f"CornerFlag_Pole_{cx}_{cy}", (cx, cy, 0.78), 0.025, 1.56, mats["white"], 8, parent=stadium_root, collection=col)
-            add_box(f"CornerFlag_Cloth_{cx}_{cy}", (cx + 0.2, cy, 1.38), (0.4, 0.02, 0.28), mats["red_brasil"], parent=stadium_root, collection=col)
+            add_mesh_panel(f"NoCollide_CornerFlag_Cloth_{cx}_{cy}", (cx + 0.21, cy, 1.38), 0.42, 0.28, mats["corner_flag"], uv_fit=True, segs_x=6, parent=stadium_root, collection=col)
 
     bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z = 16, 0.92, 0.48, 2.45
     corner_r_se, corner_r_ne = 4.2, 10.5
@@ -2650,17 +2866,16 @@ def main():
 
     # Recessed red entrance wall + dark vertical pilasters + grey/tan header frieze
     add_box("Entrance_Red_Lower", (ent_cx, ent_y, 1.72), (ent_w, 0.55, 3.44), mats["red_brasil"], parent=stadium_root, collection=col)
-    add_box("Entrance_Black_Cornice", (ent_cx, ent_y - 0.08, 3.48), (ent_w + 0.3, 0.65, 0.18), mats["black"], parent=stadium_root, collection=col)
-    add_box("Entrance_Grey_Frieze", (ent_cx, ent_y - 0.02, 4.18), (ent_w + 0.2, 0.60, 1.25), mats["concrete_weathered"], parent=stadium_root, collection=col)
-    add_box("Entrance_TopCap", (ent_cx, ent_y - 0.06, 4.86), (ent_w + 0.4, 0.68, 0.16), mats["black"], parent=stadium_root, collection=col)
+    add_box("Entrance_Black_Cornice", (ent_cx, ent_y - 0.08, 3.48), (ent_w + 0.3, 0.65, 0.18), mats["black"], parent=stadium_root, collection=col, bevel=0.025)
+    add_box("Entrance_Grey_Frieze", (ent_cx, ent_y - 0.02, 4.18), (ent_w + 0.2, 0.60, 1.25), mats["concrete_weathered"], parent=stadium_root, collection=col, bevel=0.03)
+    add_box("Entrance_TopCap", (ent_cx, ent_y - 0.06, 4.86), (ent_w + 0.4, 0.68, 0.16), mats["black"], parent=stadium_root, collection=col, bevel=0.025)
     for pil_x in (52.0, 57.4, 62.6, 68.0, 73.2):
-        add_box(f"Entrance_Pilaster_{pil_x}", (pil_x, ent_y - 0.14, 2.40), (0.36, 0.42, 4.80), mats["apt_dark"], parent=stadium_root, collection=col)
-    # 3 wide white vertical-ribbed metal roll-up shutter gates + central GEB crest pier
+        add_box(f"Entrance_Pilaster_{pil_x}", (pil_x, ent_y - 0.14, 2.40), (0.36, 0.42, 4.80), mats["apt_dark"], parent=stadium_root, collection=col, bevel=0.025)
+    # 3 wide white corrugated metal roll-up shutter gates + central GEB crest pier
     for gx, gw in ((54.7, 4.2), (60.0, 4.2), (70.3, 4.6)):
-        add_box(f"Entrance_Shutter_{gx}", (gx, ent_y - 0.26, 1.68), (gw, 0.12, 3.12), mats["white"], parent=stadium_root, collection=col)
+        add_box(f"Entrance_Shutter_{gx}", (gx, ent_y - 0.26, 1.68), (gw, 0.12, 3.12), mats["shutter_white"], parent=stadium_root, collection=col, uv_scale=0.55)
     add_box("Entrance_CrestPier", (65.3, ent_y - 0.18, 1.72), (1.65, 0.38, 3.44), mats["red_brasil"], parent=stadium_root, collection=col)
-    add_box("Entrance_Crest_Bg", (65.3, ent_y - 0.39, 1.95), (0.98, 0.08, 1.10), mats["black"], parent=stadium_root, collection=col)
-    add_box("Entrance_Crest_Red", (65.3, ent_y - 0.43, 1.95), (0.64, 0.06, 0.74), mats["red_brasil"], parent=stadium_root, collection=col)
+    add_mesh_panel("Entrance_Crest_Face", (65.3, ent_y - 0.40, 1.95), 0.96, 1.12, mats["geb_crest"], uv_fit=True, parent=stadium_root, collection=col)
     add_3d_text("Text_Estadio_Bento_Freitas", "ESTÁDIO BENTO FREITAS", (ent_cx, ent_y - 0.35, 4.18), (math.pi / 2.0, 0.0, 0.0), 1.00, mats["white"], extrude=0.05, parent=stadium_root, collection=col)
 
     # 4. ARQUIBANCADA NORTE (4 VOMITÓRIOS PROPORCIONAIS + 4 ESCADAS DE ACESSO AO CAMPO NO PADRÃO DA SUL!)
@@ -3366,7 +3581,7 @@ def main():
     col_cy = (pav_y_outer + pav_y_inner) * 0.5
     add_box("Pavilhao_ColonnadeCeiling", (pav_cx, col_cy, colonnade_h + 0.14), (pav_len + 0.2, col_depth + 0.4, 0.28), mats["red_brasil"], parent=stadium_root, collection=col)
     # Dark-grey longitudinal fascia beam along outer colonnade edge
-    add_box("Pavilhao_OuterBeamLong", (pav_cx, pav_y_outer + 0.35, colonnade_h - 0.05), (pav_len + 0.3, 0.65, 0.62), mats["apt_dark"], parent=stadium_root, collection=col)
+    add_box("Pavilhao_OuterBeamLong", (pav_cx, pav_y_outer + 0.35, colonnade_h - 0.05), (pav_len + 0.3, 0.65, 0.62), mats["apt_dark"], parent=stadium_root, collection=col, bevel=0.03)
 
     # 5E. ADVANCING UPPER STORIES AT y_stad = -59.8 OVERHANGING THE COLONNADE
     # A mureta traseira sobe 1.08m acima da 14ª fileira (z = 13.25m) e uma placa horizontal de concreto sob a cobertura
@@ -3432,13 +3647,13 @@ def main():
     for i in range(num_bays + 1):
         px = pav_cx - pav_len / 2.0 + i * (pav_len / num_bays)
         # Ground-level dark-grey square colonnade column at y_stad = -59.5 (open between columns!)
-        add_box(f"Pavilhao_ColPillar_{i}", (px, pav_y_outer + 0.35, colonnade_h * 0.5), (0.58, 0.58, colonnade_h), mats["apt_dark"], parent=stadium_root, collection=col)
+        add_box(f"Pavilhao_ColPillar_{i}", (px, pav_y_outer + 0.35, colonnade_h * 0.5), (0.58, 0.58, colonnade_h), mats["apt_dark"], parent=stadium_root, collection=col, bevel=0.03)
         # Transverse dark-grey ceiling beam spanning from outer column to inner recessed wall
-        add_box(f"Pavilhao_TransBeam_{i}", (px, col_cy, colonnade_h - 0.05), (0.48, col_depth, 0.52), mats["apt_dark"], parent=stadium_root, collection=col)
+        add_box(f"Pavilhao_TransBeam_{i}", (px, col_cy, colonnade_h - 0.05), (0.48, col_depth, 0.52), mats["apt_dark"], parent=stadium_root, collection=col, bevel=0.02)
         # Upper weathered grey concrete structural pier/buttress column rising ALL the way to the roof through the open upper gallery!
-        add_box(f"Pavilhao_UpperButtress_{i}", (px, pav_y_outer - 0.05, colonnade_h + (pav_h - colonnade_h) * 0.5 + 0.15), (0.66, 0.86, (pav_h - colonnade_h) + 0.5), mats["concrete_weathered"], parent=stadium_root, collection=col)
+        add_box(f"Pavilhao_UpperButtress_{i}", (px, pav_y_outer - 0.05, colonnade_h + (pav_h - colonnade_h) * 0.5 + 0.15), (0.66, 0.86, (pav_h - colonnade_h) + 0.5), mats["concrete_weathered"], parent=stadium_root, collection=col, bevel=0.03)
         # Cantilevered concrete roof ribs
-        add_box(f"Pavilhao_RoofRib_{i}", (px, roof_cy, pav_h + 0.45), (0.62, roof_depth + 0.8, 0.95), mats["concrete_weathered"], rot_x=math.radians(3.0), parent=stadium_root, collection=col)
+        add_box(f"Pavilhao_RoofRib_{i}", (px, roof_cy, pav_h + 0.45), (0.62, roof_depth + 0.8, 0.95), mats["concrete_weathered"], rot_x=math.radians(3.0), parent=stadium_root, collection=col, bevel=0.03)
 
     # Horizontal concrete floor bands + 2 levels of ribbon windows & exterior AC units matching Street View photo (imagem 2)!
     for band_z in (7.45, 13.05):
@@ -3455,7 +3670,7 @@ def main():
             add_box(f"Pavilhao_Win_{floor_z}_{bay}", (bx, pav_y_outer - 0.08, floor_z), (4.55, 0.12, 1.48), mats["glass_dark"], parent=stadium_root, collection=col)
             add_box(f"Pavilhao_AC_{floor_z}_{bay}", (bx + 1.8, pav_y_outer - 0.30, floor_z - 0.65), (0.72, 0.40, 0.48), mats["white"], parent=stadium_root, collection=col)
 
-    add_box("Pavilhao_RoofSlab", (pav_cx, roof_cy, pav_h + 0.22), (pav_len + 1.2, roof_depth, 0.34), mats["concrete_weathered"], rot_x=math.radians(3.0), parent=stadium_root, collection=col)
+    add_box("Pavilhao_RoofSlab", (pav_cx, roof_cy, pav_h + 0.22), (pav_len + 1.2, roof_depth, 0.34), mats["concrete_weathered"], rot_x=math.radians(3.0), parent=stadium_root, collection=col, bevel=0.03)
     # Suporte metálico vazado elevado com fileira de 14 refletores na cobertura do Pavilhão Social (imagens 1 e 3!)
     roof_front_y = roof_cy + roof_depth / 2.0 - 0.55
     rack_x0 = pav_cx - pav_len / 2.0 + 1.4
@@ -3481,7 +3696,7 @@ def main():
     ramp_y_in, ramp_y_out = -59.95, -63.35
     ramp_cy, ramp_w = (ramp_y_in + ramp_y_out) * 0.5, abs(ramp_y_in - ramp_y_out)
     ramp_dx, ramp_dz = ramp_x0 - ramp_x1, ramp_z1 - ramp_z0
-    add_box("Pavilhao_Ramp_Deck", ((ramp_x0 + ramp_x1) * 0.5, ramp_cy, (ramp_z0 + ramp_z1) * 0.5 - 0.16), (math.hypot(ramp_dx, ramp_dz), ramp_w, 0.34), mats["concrete_weathered"], rot_y=math.atan2(ramp_dz, ramp_dx), parent=stadium_root, collection=col)
+    add_box("Pavilhao_Ramp_Deck", ((ramp_x0 + ramp_x1) * 0.5, ramp_cy, (ramp_z0 + ramp_z1) * 0.5 - 0.16), (math.hypot(ramp_dx, ramp_dz), ramp_w, 0.34), mats["concrete_weathered"], rot_y=math.atan2(ramp_dz, ramp_dx), parent=stadium_root, collection=col, bevel=0.03)
 
     # Patamar superior contido estritamente dentro do limite norte do Pavilhão (x = +24.70 .. +28.00)
     land_cx = (ramp_land_x0 + ramp_x1) * 0.5  # 26.35
@@ -3489,12 +3704,12 @@ def main():
     land_y_back = pav_y_outer                  # -59.80 (encontra exatamente a fachada do Pavilhão)
     land_cy = (ramp_y_out + land_y_back) * 0.5
     land_d = abs(ramp_y_out - land_y_back) + 0.25
-    add_box("Pavilhao_Ramp_TopLanding", (land_cx, land_cy, ramp_z1 - 0.18), (land_len, land_d, 0.36), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    add_box("Pavilhao_Ramp_TopLanding", (land_cx, land_cy, ramp_z1 - 0.18), (land_len, land_d, 0.36), mats["concrete_weathered"], parent=stadium_root, collection=col, bevel=0.03)
     add_box("Pavilhao_Ramp_LandingSoffitRed", (land_cx, land_cy, ramp_z1 - 0.38), (land_len - 0.1, land_d - 0.15, 0.08), mats["red_brasil"], parent=stadium_root, collection=col)
-    add_box("Pavilhao_Ramp_NorthCornerPillar", (ramp_land_x0 + 0.26, ramp_y_out + 0.30, (ramp_z1 - 0.25) * 0.5), (0.48, 0.48, ramp_z1 - 0.25), mats["apt_dark"], parent=stadium_root, collection=col)
+    add_box("Pavilhao_Ramp_NorthCornerPillar", (ramp_land_x0 + 0.26, ramp_y_out + 0.30, (ramp_z1 - 0.25) * 0.5), (0.48, 0.48, ramp_z1 - 0.25), mats["apt_dark"], parent=stadium_root, collection=col, bevel=0.03)
     for rx in (44.0, 39.5, 35.0, 30.2):
         rz = ramp_z0 + ((ramp_x0 - rx) / ramp_dx) * ramp_dz - 0.25
-        add_box(f"Pavilhao_Ramp_UnderPillar_{rx}", (rx, ramp_y_out + 0.30, rz * 0.5), (0.40, 0.40, rz), mats["apt_dark"], parent=stadium_root, collection=col)
+        add_box(f"Pavilhao_Ramp_UnderPillar_{rx}", (rx, ramp_y_out + 0.30, rz * 0.5), (0.40, 0.40, rz), mats["apt_dark"], parent=stadium_root, collection=col, bevel=0.025)
 
     add_sloped_railing("Pavilhao_Ramp_RailOut", (ramp_x0, ramp_y_out + 0.08, ramp_z0), (ramp_x1, ramp_y_out + 0.08, ramp_z1), mats["black"], height=1.08, post_spacing=2.0, parent=stadium_root, collection=col)
     add_sloped_railing("Pavilhao_Ramp_RailIn", (ramp_x0, ramp_y_in - 0.08, ramp_z0), (ramp_x1, ramp_y_in - 0.08, ramp_z1), mats["black"], height=1.08, post_spacing=2.0, parent=stadium_root, collection=col)
@@ -3709,6 +3924,8 @@ def main():
             export_normals=True,
             export_materials="EXPORT",
             export_image_format="AUTO",
+            export_draco_mesh_compression_enable=True,
+            export_draco_mesh_compression_level=6,
         )
         import time as _t
         for attempt in range(5):
@@ -3734,6 +3951,8 @@ def main():
         export_normals=True,
         export_materials="EXPORT",
         export_image_format="AUTO",
+        export_draco_mesh_compression_enable=True,
+        export_draco_mesh_compression_level=6,
     )
     import time
     for attempt in range(5):

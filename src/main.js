@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { CSM } from 'three/examples/jsm/csm/CSM.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
+import { applyProceduralPBRMaterials } from './pbrTextures.js';
 import {
   computeBoundsTree,
   disposeBoundsTree,
@@ -12,8 +20,8 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=96';
-const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=96';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=99';
+const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=99';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Física do jogador (em metros)
@@ -106,10 +114,12 @@ const renderer = new THREE.WebGLRenderer({
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.1;
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
 
 const scene = new THREE.Scene();
 
@@ -117,63 +127,243 @@ const camera = new THREE.PerspectiveCamera(
   72,
   window.innerWidth / window.innerHeight,
   0.15,
-  1500
+  480
 );
 camera.rotation.order = 'YXZ';
 
-// Ambiente PBR sutil para realçar materiais do modelo GLB
+// Ambiente PBR ao ar livre sincronizado dinamicamente com o céu/horário (IBL realista via PMREM)
 const pmremGenerator = new THREE.PMREMGenerator(renderer);
-scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.45;
+pmremGenerator.compileEquirectangularShader();
+let currentEnvRenderTarget = null;
 
-// Céu procedural (Shader Dome)
+const envUniforms = {
+  topColor: { value: new THREE.Color(0x1b264f) },
+  horizonColor: { value: new THREE.Color(0xe86b3a) },
+  bottomColor: { value: new THREE.Color(0x283024) },
+  sunDirection: { value: new THREE.Vector3(0.62, 0.22, -0.75).normalize() },
+  sunColor: { value: new THREE.Color(0xffd09b) },
+  sunBoost: { value: 3.4 },
+};
+const envScene = new THREE.Scene();
+const envSkyMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(50, 24, 16),
+  new THREE.ShaderMaterial({
+    uniforms: envUniforms,
+    side: THREE.BackSide,
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 topColor;
+      uniform vec3 horizonColor;
+      uniform vec3 bottomColor;
+      uniform vec3 sunDirection;
+      uniform vec3 sunColor;
+      uniform float sunBoost;
+      varying vec3 vDir;
+      void main() {
+        vec3 d = normalize(vDir);
+        float h = d.y;
+        vec3 col = mix(horizonColor, topColor, pow(max(h, 1e-4), 0.55));
+        col = mix(col, bottomColor, pow(max(-h, 1e-4), 0.45));
+        float s = max(dot(d, normalize(sunDirection)), 1e-4);
+        col += sunColor * (pow(s, 18.0) * 0.55 + pow(s, 180.0) * sunBoost);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  })
+);
+envScene.add(envSkyMesh);
+
+function updateSkyEnvironment(p) {
+  envUniforms.topColor.value.setHex(p.topColor);
+  envUniforms.horizonColor.value.setHex(p.horizonColor);
+  envUniforms.bottomColor.value.setHex(p.hemiGround);
+  envUniforms.sunDirection.value.copy(p.sunDir);
+  envUniforms.sunColor.value.setHex(p.sunColor);
+  envUniforms.sunBoost.value = p.sunIntensity > 1.2 ? 3.4 : 0.85;
+  const nextTarget = pmremGenerator.fromScene(envScene, 0.025);
+  scene.environment = nextTarget.texture;
+  if (currentEnvRenderTarget) {
+    currentEnvRenderTarget.dispose();
+  }
+  currentEnvRenderTarget = nextTarget;
+}
+
+// Curva AgX + sRGB autocontida para shaders customizados em modo direto ("Baixa", sem EffectComposer)
+const AGX_DIRECT_OUTPUT_GLSL = `
+  vec3 agxDirectContrast(vec3 x) {
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+  }
+  vec3 applyAgXDirectOutput(vec3 color, float exposure) {
+    const mat3 toRec2020 = mat3(
+      vec3(0.6274, 0.0691, 0.0164),
+      vec3(0.3293, 0.9195, 0.0880),
+      vec3(0.0433, 0.0113, 0.8956)
+    );
+    const mat3 toLinearSrgb = mat3(
+      vec3(1.6605, -0.1246, -0.0182),
+      vec3(-0.5876, 1.1329, -0.1006),
+      vec3(-0.0728, -0.0083, 1.1187)
+    );
+    const mat3 insetMat = mat3(
+      vec3(0.856627153315983, 0.137318972929847, 0.11189821299995),
+      vec3(0.0951212405381588, 0.761241990602591, 0.0767994186031903),
+      vec3(0.0482516061458583, 0.101439036467562, 0.811302368396859)
+    );
+    const mat3 outsetMat = mat3(
+      vec3(1.1271005818144368, -0.1413297634984383, -0.14132976349843826),
+      vec3(-0.11060664309660323, 1.157823702216272, -0.11060664309660294),
+      vec3(-0.016493938717834573, -0.016493938717834257, 1.2519364065950405)
+    );
+    color = max(color, vec3(0.0)) * exposure;
+    color = insetMat * (toRec2020 * color);
+    color = clamp((log2(max(color, 1e-10)) + 12.47393) / 16.5, 0.0, 1.0);
+    color = outsetMat * agxDirectContrast(color);
+    color = toLinearSrgb * pow(max(color, vec3(0.0)), vec3(2.2));
+    color = clamp(color, 0.0, 1.0);
+    return mix(color * 12.92, pow(color, vec3(0.41666)) * 1.055 - vec3(0.055), step(vec3(0.0031308), color));
+  }
+`;
+
+// Céu procedural fullscreen ray-cast (zero vértices/arestas no céu, estrelas, nuvens e dithering)
 const skyUniforms = {
+  uTime: { value: 0 },
+  uInvProj: { value: new THREE.Matrix4() },
+  uCamWorld: { value: new THREE.Matrix4() },
+  uDirectOutput: { value: 0.0 },
+  uDirectExposure: { value: 1.04 },
   topColor: { value: new THREE.Color(0x1e2952) },
   horizonColor: { value: new THREE.Color(0xf97316) },
   bottomColor: { value: new THREE.Color(0x1f1924) },
   sunDirection: { value: new THREE.Vector3(0.6, 0.22, -0.76).normalize() },
   sunColor: { value: new THREE.Color(0xffd2a6) },
   sunSize: { value: 0.9985 },
+  cloudColor: { value: new THREE.Color(0xffdfc2) },
+  cloudDensity: { value: 0.38 },
+  starIntensity: { value: 0.2 },
 };
 
 const skyMaterial = new THREE.ShaderMaterial({
   uniforms: skyUniforms,
-  side: THREE.BackSide,
+  depthTest: false,
   depthWrite: false,
   vertexShader: `
-    varying vec3 vWorldDir;
+    varying vec2 vNdc;
     void main() {
-      vec4 worldPos = modelMatrix * vec4(position, 1.0);
-      vWorldDir = normalize(position);
-      gl_Position = projectionMatrix * viewMatrix * worldPos;
+      vNdc = position.xy;
+      gl_Position = vec4(position.xy, 0.999999, 1.0);
     }
   `,
   fragmentShader: `
+    uniform float uTime;
+    uniform mat4 uInvProj;
+    uniform mat4 uCamWorld;
+    uniform float uDirectOutput;
+    uniform float uDirectExposure;
     uniform vec3 topColor;
     uniform vec3 horizonColor;
     uniform vec3 bottomColor;
     uniform vec3 sunDirection;
     uniform vec3 sunColor;
     uniform float sunSize;
-    varying vec3 vWorldDir;
+    uniform vec3 cloudColor;
+    uniform float cloudDensity;
+    uniform float starIntensity;
+    varying vec2 vNdc;
+
+    ${AGX_DIRECT_OUTPUT_GLSL}
+
+    float hash21(vec2 p) {
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
+
+    vec2 hash22(vec2 p) {
+      float n = sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123;
+      return normalize(vec2(fract(n) - 0.5, fract(n * 1.6180339) - 0.5) + 1e-4);
+    }
+
+    float gradNoise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+      float a = dot(hash22(i), f);
+      float b = dot(hash22(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0));
+      float c = dot(hash22(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0));
+      float d = dot(hash22(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0));
+      return mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 0.5 + 0.5;
+    }
+
+    float fbmClouds(vec2 p) {
+      float v = 0.0;
+      float a = 0.5;
+      mat2 m = mat2(0.8, 0.6, -0.6, 0.8);
+      for (int i = 0; i < 4; i++) {
+        v += a * gradNoise(p);
+        p = m * p * 2.05;
+        a *= 0.5;
+      }
+      return v;
+    }
 
     void main() {
-      vec3 dir = normalize(vWorldDir);
+      vec4 viewPos = uInvProj * vec4(vNdc, 1.0, 1.0);
+      vec3 viewDir = normalize(viewPos.xyz / viewPos.w);
+      vec3 dir = normalize((uCamWorld * vec4(viewDir, 0.0)).xyz);
       float h = dir.y;
-      vec3 col = mix(horizonColor, topColor, pow(max(h, 0.0), 0.55));
-      col = mix(col, bottomColor, pow(max(-h, 0.0), 0.6));
+      vec3 col = mix(horizonColor, topColor, pow(max(h, 1e-4), 0.55));
+      col = mix(col, bottomColor, pow(max(-h, 1e-4), 0.6));
 
-      float sunDot = max(dot(dir, normalize(sunDirection)), 0.0);
-      float sunGlow = pow(sunDot, 28.0) * 0.45;
+      float sunDot = max(dot(dir, normalize(sunDirection)), 1e-4);
+      float sunGlow = pow(sunDot, 28.0) * 0.42 + pow(sunDot, 6.0) * 0.14;
       float sunDisc = smoothstep(sunSize, sunSize + 0.0008, sunDot);
-      col += sunColor * (sunGlow + sunDisc * 1.4);
+      col += sunColor * (sunGlow + sunDisc * 1.45);
+
+      if (h > 0.10 && starIntensity > 0.01) {
+        vec2 starUv = (dir.xz / (h + 0.35)) * 120.0;
+        vec2 cell = floor(starUv);
+        vec2 f = fract(starUv) - 0.5;
+        float rnd = hash21(cell);
+        if (rnd > 0.986) {
+          float tw = 0.65 + 0.35 * sin(uTime * 2.4 + rnd * 90.0);
+          float starDot = smoothstep(0.24, 0.02, length(f)) * smoothstep(0.10, 0.35, h);
+          col += vec3(0.88, 0.93, 1.0) * starDot * tw * starIntensity;
+        }
+      }
+
+      if (h > 0.01 && cloudDensity > 0.01) {
+        vec2 uv = (dir.xz / (h + 0.32)) * 0.55 + vec2(uTime * 0.0045, uTime * 0.0022);
+        float n = fbmClouds(uv);
+        float cMask = smoothstep(0.47, 0.82, n) * smoothstep(0.01, 0.24, h) * cloudDensity;
+        vec3 litCloud = mix(cloudColor, sunColor, pow(sunDot, 4.0) * 0.55);
+        col = mix(col, litCloud, clamp(cMask, 0.0, 0.82));
+      }
+
+      // Dithering triangular suave para eliminar bandas no degradê do céu
+      float dither = hash21(gl_FragCoord.xy + fract(uTime) * 13.0) + hash21(gl_FragCoord.xy + 19.7) - 1.0;
+      col += dither / 255.0;
+      col = max(col, vec3(0.0));
+      if (uDirectOutput > 0.5) {
+        col = applyAgXDirectOutput(col, uDirectExposure);
+      }
 
       gl_FragColor = vec4(col, 1.0);
     }
   `,
 });
 
-const skyDome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 20), skyMaterial);
+const skyDome = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), skyMaterial);
+skyDome.position.set(0, -5000, 0);
+skyDome.frustumCulled = false;
+skyDome.renderOrder = -1000;
 scene.add(skyDome);
 
 // Utilitários geométricos do Canal do Pepino (coordenadas Three.js X/Z)
@@ -220,6 +410,8 @@ const waterUniforms = {
   uFogDensity: { value: 0.0011 },
   uPlayerPos: { value: new THREE.Vector3(0, 0, 0) },
   uPlayerRipple: { value: 0 },
+  uDirectOutput: { value: 0.0 },
+  uDirectExposure: { value: 1.04 },
 };
 
 let canalWaterMesh = null;
@@ -236,6 +428,9 @@ function createSouthEmergencyDoors() {
   const matHandle = new THREE.MeshStandardMaterial({ color: 0xdbe2ea, roughness: 0.25, metalness: 0.85 });
   const matGlass = new THREE.MeshStandardMaterial({ color: 0x182530, roughness: 0.15, metalness: 0.35 });
   const matHinge = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4, metalness: 0.75 });
+  for (const dm of [matMetal, matInset, matRedTrim, matHandle, matGlass, matHinge]) {
+    registerLitMaterial(dm);
+  }
 
   const baseYaw = -PITCH_AZIMUTH_RAD;
   const eastBaseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
@@ -343,6 +538,7 @@ function createSouthEmergencyDoors() {
   const nwCenterWorld = stadiumToWorld(-22.20, -41.27, 0.96);
 
   const matYellowFrame = new THREE.MeshStandardMaterial({ color: 0xf5cc0f, roughness: 0.42, metalness: 0.25 });
+  registerLitMaterial(matYellowFrame);
   const matGateMesh = chainlinkMeshMaterial
     ? chainlinkMeshMaterial.clone()
     : new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.45, metalness: 0.55, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
@@ -351,7 +547,9 @@ function createSouthEmergencyDoors() {
     matGateMesh.alphaTest = 0.15;
     matGateMesh.depthWrite = true;
     matGateMesh.side = THREE.DoubleSide;
+    matGateMesh.forceSinglePass = true;
   }
+  registerLitMaterial(matGateMesh);
 
   const nwPivot = new THREE.Group();
   nwPivot.name = 'InteractiveDoor_NW_YellowGate';
@@ -569,6 +767,7 @@ function updateInteractiveDoors(dt) {
     if (Math.abs(targetAngle - d.angle) > 0.0005) {
       d.angle += (targetAngle - d.angle) * lerpK;
       d.pivot.rotation.y = d.baseYaw + d.angle;
+      markShadowsDirty();
     }
 
     const dist = Math.hypot(eyeX - d.centerWorld.x, eyeY - d.centerWorld.y, eyeZ - d.centerWorld.z);
@@ -691,10 +890,21 @@ function createCanalWaterSurface() {
       uniform float uFogDensity;
       uniform vec3 uPlayerPos;
       uniform float uPlayerRipple;
+      uniform float uDirectOutput;
+      uniform float uDirectExposure;
 
       varying vec3 vWorldPos;
       varying vec2 vWaterUv;
       varying float vWaveH;
+
+      ${AGX_DIRECT_OUTPUT_GLSL}
+
+      vec3 finalizeWaterColor(vec3 col) {
+        if (uDirectOutput > 0.5) {
+          return applyAgXDirectOutput(col, uDirectExposure);
+        }
+        return col;
+      }
 
       void main() {
         vec2 p = vWorldPos.xz;
@@ -736,7 +946,7 @@ function createCanalWaterSurface() {
           vec3 underCol = mix(uDeepColor * 0.85, mix(uShallowColor * 1.25, uSkyColor * 1.05, 0.55), snell);
           underCol += uSunColor * pow(max(dot(V, -L), 0.0), 16.0) * 0.45;
           underCol += vec3(0.55, 0.88, 0.94) * foamWake * 0.4;
-          gl_FragColor = vec4(underCol, mix(0.88, 0.52, snell));
+          gl_FragColor = vec4(finalizeWaterColor(underCol), mix(0.88, 0.52, snell));
           return;
         }
 
@@ -764,7 +974,7 @@ function createCanalWaterSurface() {
         col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
         float alpha = clamp(0.76 + fresnel * 0.18 + foamEdge * 0.18 + foamWake * 0.14, 0.72, 0.96);
-        gl_FragColor = vec4(col, alpha);
+        gl_FragColor = vec4(finalizeWaterColor(col), alpha);
       }
     `,
   });
@@ -805,27 +1015,118 @@ function createUnderwaterBubbles() {
   return pts;
 }
 
-// Luzes principais
+// Sistema de Sombras em Cascata (CSM), Vento em Shader e Luzes Principais
 const hemiLight = new THREE.HemisphereLight(0xffdcb8, 0x2d3a2e, 1.1);
 scene.add(hemiLight);
-
-const sunLight = new THREE.DirectionalLight(0xffb88c, 2.2);
-sunLight.position.set(140, 75, -160);
-sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(2048, 2048);
-sunLight.shadow.camera.near = 20;
-sunLight.shadow.camera.far = 550;
-sunLight.shadow.camera.left = -210;
-sunLight.shadow.camera.right = 210;
-sunLight.shadow.camera.top = 210;
-sunLight.shadow.camera.bottom = -210;
-sunLight.shadow.bias = -0.0005;
-sunLight.shadow.normalBias = 0.04;
-scene.add(sunLight);
 
 const fillLight = new THREE.DirectionalLight(0x88b4ff, 0.55);
 fillLight.position.set(-120, 60, 120);
 scene.add(fillLight);
+
+let csm = null;
+const allCsmMaterials = new Set();
+const windUniforms = { uWindTime: { value: 0 } };
+let scoreboardBulbMat = null;
+let floodlightBeams = null;
+
+function applyCSMAndWindToMaterial(mat) {
+  if (!mat || !csm) return;
+  csm.setupMaterial(mat);
+  if (
+    mat.name === 'Mat_Tree_Foliage' ||
+    mat.name === 'Mat_Tree_FoliageDark' ||
+    mat.name === 'Mat_CornerFlag'
+  ) {
+    const prevCompile = mat.onBeforeCompile;
+    const isFlag = mat.name === 'Mat_CornerFlag';
+    mat.customProgramCacheKey = () => `csm_${csm.cascades}_wind_${mat.name}`;
+    mat.onBeforeCompile = (shader, r) => {
+      if (prevCompile) prevCompile(shader, r);
+      shader.uniforms.uWindTime = windUniforms.uWindTime;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform float uWindTime;'
+        )
+        .replace(
+          '#include <begin_vertex>',
+          isFlag
+            ? `#include <begin_vertex>
+               float flagWave = sin(uWindTime * 7.8 - uv.x * 6.5) * 0.055 * uv.x;
+               transformed.y += flagWave;
+               transformed.z += cos(uWindTime * 6.2 - uv.x * 4.0) * 0.028 * uv.x;`
+            : `#include <begin_vertex>
+               float treeSway = sin(uWindTime * 1.45 + position.x * 0.48 + position.z * 0.52) * 0.058;
+               transformed.x += treeSway;
+               transformed.z += cos(uWindTime * 1.15 + position.z * 0.62) * 0.042;`
+        );
+    };
+  }
+  mat.needsUpdate = true;
+}
+
+function registerLitMaterial(mat) {
+  if (!mat) return;
+  if (!allCsmMaterials.has(mat)) {
+    allCsmMaterials.add(mat);
+    applyCSMAndWindToMaterial(mat);
+  }
+}
+
+function createFloodlightBeams(corners) {
+  const group = new THREE.Group();
+  group.name = 'NoCollide_FloodlightBeams';
+  const beamMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uColor: { value: new THREE.Color(0xfff1d0) },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        vNormalView = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      void main() {
+        vec3 N = normalize(vNormalView);
+        vec3 V = normalize(vViewPos);
+        float edgeFade = pow(abs(dot(N, V)), 0.75);
+        float distFade = pow(clamp(vUv.y, 0.0, 1.0), 1.35) * smoothstep(1.0, 0.96, vUv.y);
+        float alpha = edgeFade * distFade * 0.28;
+        gl_FragColor = vec4(uColor * 1.15, alpha);
+      }
+    `,
+  });
+
+  const up = new THREE.Vector3(0, 1, 0);
+  const target = new THREE.Vector3(0, 0, 0);
+  for (const [fx, fy, fz] of corners) {
+    const start = new THREE.Vector3(fx, fy - 0.5, fz);
+    const dir = new THREE.Vector3().subVectors(target, start);
+    const len = Math.min(76, dir.length() * 0.85);
+    dir.normalize();
+    const geom = new THREE.CylinderGeometry(2.8, 21.0, len, 24, 1, true);
+    const mesh = new THREE.Mesh(geom, beamMat);
+    mesh.position.copy(start).addScaledVector(dir, len * 0.5);
+    mesh.quaternion.setFromUnitVectors(up, dir.clone().negate());
+    group.add(mesh);
+  }
+  return group;
+}
 
 // Refletores noturnos do estádio
 const floodLights = [];
@@ -862,50 +1163,107 @@ const TIME_PRESETS = [
     fogDensity: 0.0011,
     waterDeep: 0x0a343d,
     waterShallow: 0x18616b,
-    exposure: 1.08,
-    envIntensity: 0.45,
+    exposure: 1.04,
+    envIntensity: 0.58,
+    cloudColor: 0xffcba4,
+    cloudDensity: 0.42,
+    starIntensity: 0.25,
   },
   {
     name: 'Dia Ensolarado',
-    topColor: 0x2563eb,
+    topColor: 0x1d4ed8,
     horizonColor: 0xbfdbfe,
     bottomColor: 0x334155,
     sunDir: new THREE.Vector3(0.42, 0.82, -0.38).normalize(),
     sunColor: 0xfff8dc,
     sunLightColor: 0xfff6e5,
-    sunIntensity: 2.6,
+    sunIntensity: 2.75,
     hemiSky: 0xdbeafe,
     hemiGround: 0x3b4d38,
-    hemiIntensity: 1.25,
-    fillIntensity: 0.65,
+    hemiIntensity: 1.15,
+    fillIntensity: 0.60,
     floodIntensity: 0,
     fogColor: 0xcbdcf5,
-    fogDensity: 0.0007,
+    fogDensity: 0.00065,
     waterDeep: 0x0a4959,
     waterShallow: 0x168a98,
+    exposure: 1.0,
+    envIntensity: 0.68,
+    cloudColor: 0xffffff,
+    cloudDensity: 0.36,
+    starIntensity: 0.0,
+  },
+  {
+    name: 'Amanhecer',
+    topColor: 0x335c81,
+    horizonColor: 0xf7b28a,
+    bottomColor: 0x242838,
+    sunDir: new THREE.Vector3(-0.68, 0.24, -0.69).normalize(),
+    sunColor: 0xffe4be,
+    sunLightColor: 0xffcda0,
+    sunIntensity: 2.05,
+    hemiSky: 0xfde2c8,
+    hemiGround: 0x2e3b34,
+    hemiIntensity: 1.0,
+    fillIntensity: 0.50,
+    floodIntensity: 0,
+    fogColor: 0x998482,
+    fogDensity: 0.0012,
+    waterDeep: 0x0c3e4a,
+    waterShallow: 0x1b717f,
     exposure: 1.02,
-    envIntensity: 0.55,
+    envIntensity: 0.58,
+    cloudColor: 0xffebd6,
+    cloudDensity: 0.45,
+    starIntensity: 0.15,
+  },
+  {
+    name: 'Dia Nublado',
+    topColor: 0x64748b,
+    horizonColor: 0xcbd5e1,
+    bottomColor: 0x475569,
+    sunDir: new THREE.Vector3(0.30, 0.72, -0.42).normalize(),
+    sunColor: 0xe2e8f0,
+    sunLightColor: 0xe2e8f0,
+    sunIntensity: 1.15,
+    hemiSky: 0xe2e8f0,
+    hemiGround: 0x475569,
+    hemiIntensity: 1.45,
+    fillIntensity: 0.75,
+    floodIntensity: 0,
+    fogColor: 0xb8c4d1,
+    fogDensity: 0.00135,
+    waterDeep: 0x0e3a45,
+    waterShallow: 0x1f5f6d,
+    exposure: 1.02,
+    envIntensity: 0.75,
+    cloudColor: 0xdbe2ea,
+    cloudDensity: 0.78,
+    starIntensity: 0.0,
   },
   {
     name: 'Noite de Jogo',
-    topColor: 0x050914,
-    horizonColor: 0x16223d,
-    bottomColor: 0x05070d,
+    topColor: 0x02040a,
+    horizonColor: 0x081020,
+    bottomColor: 0x03050a,
     sunDir: new THREE.Vector3(-0.5, 0.55, 0.66).normalize(),
     sunColor: 0x94a3b8,
-    sunLightColor: 0x7da2d6,
-    sunIntensity: 0.75,
-    hemiSky: 0x3b5280,
-    hemiGround: 0x15201c,
-    hemiIntensity: 0.75,
-    fillIntensity: 0.35,
-    floodIntensity: 680,
-    fogColor: 0x0d1526,
-    fogDensity: 0.0014,
-    waterDeep: 0x04151c,
-    waterShallow: 0x0c3442,
-    exposure: 1.15,
-    envIntensity: 0.25,
+    sunLightColor: 0x6282b8,
+    sunIntensity: 0.28,
+    hemiSky: 0x263859,
+    hemiGround: 0x0d1512,
+    hemiIntensity: 0.30,
+    fillIntensity: 0.14,
+    floodIntensity: 155,
+    fogColor: 0x050a14,
+    fogDensity: 0.00048,
+    waterDeep: 0x030f16,
+    waterShallow: 0x082633,
+    exposure: 0.96,
+    envIntensity: 0.22,
+    cloudColor: 0x162238,
+    cloudDensity: 0.20,
+    starIntensity: 1.0,
   },
 ];
 
@@ -931,6 +1289,11 @@ function applyTimePreset(index, notify = false) {
   skyUniforms.bottomColor.value.setHex(p.bottomColor);
   skyUniforms.sunDirection.value.copy(p.sunDir);
   skyUniforms.sunColor.value.setHex(p.sunColor);
+  skyUniforms.cloudColor.value.setHex(p.cloudColor ?? p.sunColor);
+  skyUniforms.cloudDensity.value = p.cloudDensity ?? 0.35;
+  skyUniforms.starIntensity.value = p.starIntensity ?? 0.0;
+
+  updateSkyEnvironment(p);
 
   waterUniforms.uSunDir.value.copy(p.sunDir);
   waterUniforms.uSunColor.value.setHex(p.sunColor);
@@ -940,9 +1303,13 @@ function applyTimePreset(index, notify = false) {
   waterUniforms.uFogColor.value.setHex(p.fogColor);
   waterUniforms.uFogDensity.value = p.fogDensity;
 
-  sunLight.color.setHex(p.sunLightColor);
-  sunLight.intensity = p.sunIntensity;
-  sunLight.position.copy(p.sunDir).multiplyScalar(220);
+  if (csm) {
+    csm.lightDirection.copy(p.sunDir).negate().normalize();
+    for (const l of csm.lights) {
+      l.color.setHex(p.sunLightColor);
+      l.intensity = p.sunIntensity;
+    }
+  }
 
   hemiLight.color.setHex(p.hemiSky);
   hemiLight.groundColor.setHex(p.hemiGround);
@@ -950,26 +1317,458 @@ function applyTimePreset(index, notify = false) {
 
   fillLight.intensity = p.fillIntensity;
 
+  const isNight = p.floodIntensity > 0;
   for (const fl of floodLights) {
     fl.intensity = p.floodIntensity;
+  }
+  if (floodlightBeams) {
+    floodlightBeams.visible = isNight;
+  }
+  if (scoreboardBulbMat) {
+    scoreboardBulbMat.emissive.setHex(isNight ? 0xffd27d : 0x000000);
+    scoreboardBulbMat.emissiveIntensity = isNight ? 0.95 : 0.0;
   }
 
   applySceneFog(isPlayerSubmerged);
   renderer.toneMappingExposure = p.exposure;
+  skyUniforms.uDirectExposure.value = p.exposure;
+  waterUniforms.uDirectExposure.value = p.exposure;
   scene.environmentIntensity = p.envIntensity;
+  if (bloomPass) {
+    bloomPass.enabled = p.floodIntensity > 0 || (p.starIntensity ?? 0) > 0;
+  }
+  markShadowsDirty();
 
   timeIndicator.textContent = `Clima: ${p.name}`;
   if (notify) showToast(`Horário alterado: ${p.name}`);
 }
 
-applyTimePreset(0, false);
-
-// Estado do cenário e colisores
+// Estado do cenário, colisores e culling espacial/distância
 const colliderMeshes = [];
+const renderVisibilityItems = [];
 const stadiumBounds = new THREE.Box3();
 const stadiumSize = new THREE.Vector3();
 const stadiumCenter = new THREE.Vector3();
 let modelLoaded = false;
+const stadiumMaterials = new Set();
+
+let shadowsDirty = true;
+let shadowFramesElapsed = 0;
+const lastShadowCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
+const lastShadowCamQuat = new THREE.Quaternion();
+const lastCullCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
+const _cullTmpBox = new THREE.Box3();
+const _cullTmpSphere = new THREE.Sphere();
+const _cullTmpVec = new THREE.Vector3();
+
+let composer = null;
+let composerTarget = null;
+let depthAoPass = null;
+let bloomPass = null;
+let fxaaPass = null;
+
+function markShadowsDirty() {
+  shadowsDirty = true;
+}
+
+applyTimePreset(0, false);
+
+const DOUBLE_SIDE_MATERIALS = new Set([
+  'Mat_Chainlink_Mesh',
+  'Mat_Goal_Net',
+  'Mat_Balcony_Glass',
+  'Mat_Pitch_Win_Glass',
+  'Mat_CornerFlag',
+  'Mat_Tree_Foliage',
+  'Mat_Tree_FoliageDark',
+  'Mat_Metal_Roof',
+  'Mat_Roof_MetalDark',
+  'Mat_Roof_Terracotta',
+  'Mat_Rust_Lattice',
+  'Mat_Steel_Dark',
+  'Mat_Shutter_White',
+  'Mat_GEB_Crest',
+]);
+
+const NO_SHADOW_CASTER_MATERIALS = new Set([
+  'Mat_Urban_Ground',
+  'Mat_Outer_Ground',
+  'Mat_Asphalt',
+  'Mat_Road_White',
+  'Mat_Road_Yellow',
+  'Mat_Sidewalk',
+  'Mat_Checker_Paver',
+  'Mat_Cobblestone',
+  'Mat_Ciclovia_Red',
+  'Mat_Pitch_Turf',
+  'Mat_Dirt_Lot',
+  'Mat_Canal_Water',
+  'Mat_Chainlink_Mesh',
+  'Mat_Goal_Net',
+  'Mat_Balcony_Glass',
+  'Mat_Pitch_Win_Glass',
+  'Mat_CornerFlag',
+  'Mat_Scoreboard_Socket',
+  'Mat_Scoreboard_Bulb',
+]);
+
+const DETAIL_PROP_MATERIALS = new Set([
+  'Mat_Tree_Foliage',
+  'Mat_Tree_FoliageDark',
+  'Mat_Tree_Trunk',
+  'Mat_Tire_Black',
+  'Mat_Car_Blue',
+  'Mat_Car_Dark',
+  'Mat_Car_Grey',
+  'Mat_Car_Silver',
+  'Mat_Skin_Dark',
+  'Mat_Skin_Light',
+  'Mat_Skin_Med',
+  'Mat_Scoreboard_Socket',
+  'Mat_Scoreboard_Bulb',
+  'Mat_Road_White',
+  'Mat_Road_Yellow',
+  'Mat_CornerFlag',
+  'Mat_Lamp_Glow',
+]);
+
+const QUALITY_PRESETS = {
+  low: {
+    label: 'Baixa',
+    pixelRatioMax: 1.0,
+    shadowMapSize: 1024,
+    csmCascades: 2,
+    csmMaxFar: 115,
+    texSize: 256,
+    anisotropy: 2,
+    useComposer: false,
+    composerSamples: 0,
+    useAO: false,
+    aoScale: 0.4,
+    aoSamples: 4,
+    pdSamples: 4,
+    pdRings: 1,
+    useBloom: false,
+    farShadowDist: 75,
+    propMaxDist: 145,
+    shadowUpdateInterval: 4,
+    chairMaxDistSq: 5625,
+    chairLod0DistSq: 169,
+  },
+  medium: {
+    label: 'Média',
+    pixelRatioMax: 1.0,
+    shadowMapSize: 1024,
+    csmCascades: 2,
+    csmMaxFar: 155,
+    texSize: 512,
+    anisotropy: 4,
+    useComposer: true,
+    composerSamples: 0,
+    useAO: false,
+    useFXAA: true,
+    useBloom: true,
+    farShadowDist: 105,
+    propMaxDist: 205,
+    shadowUpdateInterval: 3,
+    chairMaxDistSq: 11025,
+    chairLod0DistSq: 256,
+  },
+  high: {
+    label: 'Alta',
+    pixelRatioMax: 1.0,
+    shadowMapSize: 1536,
+    csmCascades: 2,
+    csmMaxFar: 185,
+    texSize: 512,
+    anisotropy: 8,
+    useComposer: true,
+    composerSamples: 0,
+    useAO: true,
+    useFXAA: true,
+    useBloom: true,
+    farShadowDist: 130,
+    propMaxDist: 260,
+    shadowUpdateInterval: 3,
+    chairMaxDistSq: 15625,
+    chairLod0DistSq: 400,
+  },
+};
+
+const defaultQualityKey =
+  window.matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    ? 'low'
+    : 'medium';
+let currentQualityKey = localStorage.getItem('estadio_quality_preset') || defaultQualityKey;
+if (!QUALITY_PRESETS[currentQualityKey]) currentQualityKey = defaultQualityKey;
+
+function createDepthAOPass(cam) {
+  const pass = new ShaderPass({
+    uniforms: {
+      tDiffuse: { value: null },
+      tDepth: { value: null },
+      uInvProj: { value: new THREE.Matrix4() },
+      uTexelSize: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+      uAoStrength: { value: 0.95 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D tDiffuse;
+      uniform sampler2D tDepth;
+      uniform mat4 uInvProj;
+      uniform vec2 uTexelSize;
+      uniform float uAoStrength;
+      varying vec2 vUv;
+
+      vec3 getViewPos(vec2 uv, float depth) {
+        vec4 ndc = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+        vec4 vp = uInvProj * ndc;
+        return vp.xyz / vp.w;
+      }
+
+      float igNoise(vec2 p) {
+        return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+      }
+
+      void main() {
+        vec4 base = texture2D(tDiffuse, vUv);
+        float d = texture2D(tDepth, vUv).r;
+        if (d >= 0.9999) {
+          gl_FragColor = base;
+          return;
+        }
+
+        vec3 pos = getViewPos(vUv, d);
+        vec3 N = normalize(cross(dFdx(pos), dFdy(pos)));
+        float dist = -pos.z;
+        float distFade = 1.0 - smoothstep(45.0, 105.0, dist);
+        if (distFade <= 0.01) {
+          gl_FragColor = base;
+          return;
+        }
+
+        float angle = igNoise(gl_FragCoord.xy) * 6.2831853;
+        float ca = cos(angle);
+        float sa = sin(angle);
+        mat2 rot = mat2(ca, -sa, sa, ca);
+
+        float pxRadius = clamp(320.0 / max(dist, 1.5), 3.0, 20.0);
+        float viewRadius = clamp(dist * 0.032, 0.35, 1.25);
+
+        const vec2 taps[8] = vec2[8](
+          vec2(0.32, 0.14), vec2(-0.24, 0.36), vec2(-0.46, -0.18), vec2(0.16, -0.52),
+          vec2(0.76, -0.22), vec2(0.38, 0.78), vec2(-0.74, 0.56), vec2(-0.62, -0.74)
+        );
+
+        float occ = 0.0;
+        for (int i = 0; i < 8; i++) {
+          vec2 dir2 = rot * taps[i];
+          vec2 suv = clamp(vUv + dir2 * pxRadius * uTexelSize, vec2(0.001), vec2(0.999));
+          float sd = texture2D(tDepth, suv).r;
+          if (sd < 0.9999) {
+            vec3 spos = getViewPos(suv, sd);
+            vec3 v = spos - pos;
+            float vLen = length(v);
+            if (vLen > 0.01 && vLen < viewRadius * 1.45) {
+              float ndotv = max(dot(N, v / vLen) - 0.14, 0.0);
+              float rangeCheck = smoothstep(viewRadius * 1.45, viewRadius * 0.25, vLen);
+              occ += ndotv * rangeCheck;
+            }
+          }
+        }
+
+        float ao = 1.0 - clamp((occ / 8.0) * uAoStrength * distFade, 0.0, 0.48);
+        gl_FragColor = vec4(base.rgb * ao, base.a);
+      }
+    `,
+  });
+
+  const baseRender = pass.render.bind(pass);
+  pass.render = (r, writeBuffer, readBuffer, deltaTime, maskActive) => {
+    pass.uniforms.tDepth.value = readBuffer.depthTexture;
+    pass.uniforms.uInvProj.value.copy(cam.projectionMatrixInverse);
+    pass.uniforms.uTexelSize.value.set(1 / Math.max(1, readBuffer.width), 1 / Math.max(1, readBuffer.height));
+    baseRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+  };
+  return pass;
+}
+
+function disposeComposer() {
+  if (depthAoPass) {
+    depthAoPass.dispose();
+    depthAoPass = null;
+  }
+  if (bloomPass) {
+    bloomPass.dispose();
+    bloomPass = null;
+  }
+  if (fxaaPass) {
+    fxaaPass.dispose();
+    fxaaPass = null;
+  }
+  if (composerTarget) {
+    composerTarget.dispose();
+    composerTarget = null;
+  }
+  if (composer) {
+    composer.dispose();
+    composer = null;
+  }
+}
+
+function rebuildPostProcessing() {
+  disposeComposer();
+  const q = QUALITY_PRESETS[currentQualityKey];
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, q.pixelRatioMax);
+  renderer.setPixelRatio(pixelRatio);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+
+  const directOutput = q.useComposer ? 0.0 : 1.0;
+  skyUniforms.uDirectOutput.value = directOutput;
+  waterUniforms.uDirectOutput.value = directOutput;
+
+  if (!q.useComposer) return;
+
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const maxSamples = renderer.capabilities.maxSamples || 0;
+  const samples = q.useAO ? 0 : Math.min(q.composerSamples ?? 2, maxSamples);
+  composerTarget = new THREE.WebGLRenderTarget(w, h, {
+    type: THREE.HalfFloatType,
+    samples,
+    depthTexture: q.useAO ? new THREE.DepthTexture(w, h, THREE.UnsignedIntType) : null,
+  });
+
+  composer = new EffectComposer(renderer, composerTarget);
+  composer.setPixelRatio(pixelRatio);
+  composer.setSize(w, h);
+  composer.addPass(new RenderPass(scene, camera));
+
+  if (q.useAO) {
+    depthAoPass = createDepthAOPass(camera);
+    composer.addPass(depthAoPass);
+  }
+
+  if (q.useBloom) {
+    const p = TIME_PRESETS[currentPresetIndex];
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.22, 0.45, 1.15);
+    bloomPass.enabled = p.floodIntensity > 0 || (p.starIntensity ?? 0) > 0;
+    composer.addPass(bloomPass);
+  }
+
+  composer.addPass(new OutputPass());
+
+  if (q.useFXAA) {
+    fxaaPass = new ShaderPass(FXAAShader);
+    fxaaPass.material.uniforms.resolution.value.set(
+      1 / Math.max(1, w * pixelRatio),
+      1 / Math.max(1, h * pixelRatio)
+    );
+    composer.addPass(fxaaPass);
+  }
+}
+
+function rebuildCSM() {
+  const q = QUALITY_PRESETS[currentQualityKey];
+  const p = TIME_PRESETS[currentPresetIndex];
+  const maxTex = renderer.capabilities.maxTextureSize || 2048;
+  const shadowSize = Math.min(q.shadowMapSize, maxTex);
+
+  if (csm && csm.cascades === q.csmCascades) {
+    if (csm.shadowMapSize !== shadowSize) {
+      csm.shadowMapSize = shadowSize;
+      for (const l of csm.lights) {
+        l.shadow.mapSize.set(shadowSize, shadowSize);
+        if (l.shadow.map) {
+          l.shadow.map.dispose();
+          l.shadow.map = null;
+        }
+      }
+    }
+    csm.maxFar = q.csmMaxFar;
+    csm.updateFrustums();
+    return;
+  }
+
+  if (csm) {
+    for (const l of csm.lights) {
+      if (l.shadow.map) {
+        l.shadow.map.dispose();
+        l.shadow.map = null;
+      }
+    }
+    csm.remove();
+    csm.dispose();
+    csm = null;
+  }
+
+  csm = new CSM({
+    maxFar: q.csmMaxFar,
+    cascades: q.csmCascades,
+    mode: 'practical',
+    parent: scene,
+    shadowMapSize: shadowSize,
+    shadowBias: -0.00015,
+    lightDirection: p.sunDir.clone().negate().normalize(),
+    lightIntensity: p.sunIntensity,
+    lightNear: 1,
+    lightFar: 600,
+    lightMargin: 160,
+    camera,
+  });
+  csm.fade = true;
+  csm.updateFrustums();
+  for (const l of csm.lights) {
+    l.color.setHex(p.sunLightColor);
+    l.intensity = p.sunIntensity;
+    l.shadow.normalBias = 0.028;
+  }
+  for (const mat of allCsmMaterials) {
+    mat.dispose();
+    applyCSMAndWindToMaterial(mat);
+  }
+}
+
+function applyQualityPreset(key, notify = false) {
+  if (!QUALITY_PRESETS[key]) return;
+  currentQualityKey = key;
+  localStorage.setItem('estadio_quality_preset', key);
+  const q = QUALITY_PRESETS[key];
+
+  document.querySelectorAll('.quality-btn, .hud-quality-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.getAttribute('data-quality') === key);
+  });
+
+  rebuildCSM();
+  rebuildPostProcessing();
+
+  if (modelLoaded) {
+    if (stadiumMaterials.size > 0) {
+      applyProceduralPBRMaterials(stadiumMaterials, q.texSize, Math.min(maxAnisotropy, q.anisotropy));
+    }
+    if (pavChairState.loaded) {
+      pavChairState.needsForceUpdate = true;
+    }
+    updateSceneDistanceCulling(true);
+  }
+  markShadowsDirty();
+  if (notify) {
+    showToast(`Qualidade gráfica: ${q.label}`);
+  }
+}
+
+document.querySelectorAll('.quality-btn, .hud-quality-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    applyQualityPreset(btn.getAttribute('data-quality'), true);
+  });
+});
+applyQualityPreset(currentQualityKey, false);
 
 // Estado do jogador
 const player = {
@@ -1459,6 +2258,8 @@ function teleportTo(preset, notify = true) {
       loadPavSocialChairsLazy();
     }
   }
+  updateSceneDistanceCulling(true);
+  markShadowsDirty();
 }
 
 function setFlyMode(enabled, notify = true) {
@@ -1467,6 +2268,7 @@ function setFlyMode(enabled, notify = true) {
   if (enabled && (player.inWater || player.submerged)) {
     updateWaterImmersion(false, false);
   }
+  updateSceneDistanceCulling(true);
   const mobile = isTouchViewport();
   updateModeUI();
   if (notify) {
@@ -1478,8 +2280,11 @@ function setFlyMode(enabled, notify = true) {
   }
 }
 
-// Carregamento do modelo GLB exato da pasta raiz
+// Carregamento do modelo GLB exato da pasta raiz (com decodificador Draco local para download compacto)
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('/draco/');
 const loader = new GLTFLoader();
+loader.setDRACOLoader(dracoLoader);
 const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 
 function setLoadingUI(text, percent) {
@@ -1487,6 +2292,213 @@ function setLoadingUI(text, percent) {
   const clamped = Math.max(0, Math.min(100, Math.round(percent)));
   progressBar.style.width = `${clamped}%`;
   progressPercent.textContent = `${clamped}%`;
+}
+
+function worldToStadiumXZ(wx, wz) {
+  return {
+    x: -wx * SIN_AZ + wz * COS_AZ,
+    y: wx * COS_AZ + wz * SIN_AZ,
+  };
+}
+
+const INTERIOR_PITCH_MATERIALS = new Set([
+  'Mat_Pitch_Turf',
+  'Mat_Goal_Net',
+  'Mat_CornerFlag',
+  'Mat_Pitch_Win_Glass',
+]);
+
+function buildSpatialRenderChunks(meshes) {
+  const CHUNK_SIZE = 75.0;
+  const spatialGroup = new THREE.Group();
+  spatialGroup.name = 'Stadium_Spatial_Chunks';
+  const tempPosA = new THREE.Vector3();
+  const tempPosB = new THREE.Vector3();
+  const tempPosC = new THREE.Vector3();
+
+  for (let i = 0; i < meshes.length; i++) {
+    const mesh = meshes[i];
+    if (mesh.name === 'World_Mat_Canal_Water') {
+      mesh.visible = false;
+      continue;
+    }
+
+    const firstMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const matName = firstMat?.name || '';
+    const baseCastShadow = mesh.castShadow && !NO_SHADOW_CASTER_MATERIALS.has(matName);
+    const isDetailProp = DETAIL_PROP_MATERIALS.has(matName);
+    const inPitchZone = INTERIOR_PITCH_MATERIALS.has(matName);
+
+    mesh.updateMatrixWorld(true);
+    _cullTmpBox.setFromObject(mesh);
+    const spanX = _cullTmpBox.max.x - _cullTmpBox.min.x;
+    const spanZ = _cullTmpBox.max.z - _cullTmpBox.min.z;
+
+    const geo = mesh.geometry;
+    const posAttr = geo.attributes?.position;
+    const indexAttr = geo.index;
+    const triCount = posAttr ? (indexAttr ? indexAttr.count : posAttr.count) / 3 : 0;
+
+    if (!posAttr || triCount <= 700 || Math.max(spanX, spanZ) <= 55.0) {
+      _cullTmpBox.getBoundingSphere(_cullTmpSphere);
+      const st = worldToStadiumXZ(_cullTmpSphere.center.x, _cullTmpSphere.center.z);
+      const isLowExteriorOnly =
+        !inPitchZone &&
+        _cullTmpBox.max.y < 10.5 &&
+        (Math.abs(st.x) - _cullTmpSphere.radius > 66 || Math.abs(st.y) - _cullTmpSphere.radius > 78);
+      mesh.castShadow = baseCastShadow;
+      renderVisibilityItems.push({
+        mesh,
+        center: _cullTmpSphere.center.clone(),
+        radius: _cullTmpSphere.radius,
+        baseCastShadow,
+        isDetailProp,
+        inPitchZone,
+        isLowExteriorOnly,
+      });
+      continue;
+    }
+
+    const cellTris = new Map();
+    const mw = mesh.matrixWorld;
+    for (let t = 0; t < triCount; t++) {
+      const t3 = t * 3;
+      const i0 = indexAttr ? indexAttr.getX(t3) : t3;
+      const i1 = indexAttr ? indexAttr.getX(t3 + 1) : t3 + 1;
+      const i2 = indexAttr ? indexAttr.getX(t3 + 2) : t3 + 2;
+
+      tempPosA.fromBufferAttribute(posAttr, i0).applyMatrix4(mw);
+      tempPosB.fromBufferAttribute(posAttr, i1).applyMatrix4(mw);
+      tempPosC.fromBufferAttribute(posAttr, i2).applyMatrix4(mw);
+
+      const cx = (tempPosA.x + tempPosB.x + tempPosC.x) / 3;
+      const cz = (tempPosA.z + tempPosB.z + tempPosC.z) / 3;
+      const key = `${Math.floor(cx / CHUNK_SIZE)}_${Math.floor(cz / CHUNK_SIZE)}`;
+      let bucket = cellTris.get(key);
+      if (!bucket) {
+        bucket = [];
+        cellTris.set(key, bucket);
+      }
+      bucket.push(i0, i1, i2);
+    }
+
+    if (cellTris.size <= 1) {
+      _cullTmpBox.getBoundingSphere(_cullTmpSphere);
+      const st = worldToStadiumXZ(_cullTmpSphere.center.x, _cullTmpSphere.center.z);
+      const isLowExteriorOnly =
+        !inPitchZone &&
+        _cullTmpBox.max.y < 10.5 &&
+        (Math.abs(st.x) - _cullTmpSphere.radius > 66 || Math.abs(st.y) - _cullTmpSphere.radius > 78);
+      mesh.castShadow = baseCastShadow;
+      renderVisibilityItems.push({
+        mesh,
+        center: _cullTmpSphere.center.clone(),
+        radius: _cullTmpSphere.radius,
+        baseCastShadow,
+        isDetailProp,
+        inPitchZone,
+        isLowExteriorOnly,
+      });
+      continue;
+    }
+
+    const maxVertexIndex = posAttr.count - 1;
+    const UseUint32 = maxVertexIndex > 65535;
+    for (const [, indicesArr] of cellTris) {
+      const chunkGeo = new THREE.BufferGeometry();
+      for (const attrName of Object.keys(geo.attributes)) {
+        chunkGeo.setAttribute(attrName, geo.attributes[attrName]);
+      }
+      const typedIndices = UseUint32 ? new Uint32Array(indicesArr) : new Uint16Array(indicesArr);
+      chunkGeo.setIndex(new THREE.BufferAttribute(typedIndices, 1));
+
+      // Calcula boundingBox / boundingSphere exatas apenas dos vértices usados por este bloco espacial
+      const box = new THREE.Box3();
+      for (let k = 0; k < indicesArr.length; k++) {
+        _cullTmpVec.fromBufferAttribute(posAttr, indicesArr[k]);
+        box.expandByPoint(_cullTmpVec);
+      }
+      chunkGeo.boundingBox = box;
+      const localSphere = new THREE.Sphere();
+      box.getBoundingSphere(localSphere);
+      chunkGeo.boundingSphere = localSphere;
+
+      const chunkMesh = new THREE.Mesh(chunkGeo, mesh.material);
+      chunkMesh.matrixAutoUpdate = false;
+      chunkMesh.matrix.copy(mw);
+      chunkMesh.matrixWorld.copy(mw);
+      chunkMesh.castShadow = baseCastShadow;
+      chunkMesh.receiveShadow = mesh.receiveShadow;
+      chunkMesh.frustumCulled = true;
+      spatialGroup.add(chunkMesh);
+
+      const worldBox = box.clone().applyMatrix4(mw);
+      const worldSphere = new THREE.Sphere();
+      worldBox.getBoundingSphere(worldSphere);
+      const st = worldToStadiumXZ(worldSphere.center.x, worldSphere.center.z);
+      const isLowExteriorOnly =
+        !inPitchZone &&
+        worldBox.max.y < 10.5 &&
+        (Math.abs(st.x) - worldSphere.radius > 66 || Math.abs(st.y) - worldSphere.radius > 78);
+      renderVisibilityItems.push({
+        mesh: chunkMesh,
+        center: worldSphere.center,
+        radius: worldSphere.radius,
+        baseCastShadow,
+        isDetailProp,
+        inPitchZone,
+        isLowExteriorOnly,
+      });
+    }
+
+    // Malha original gigante fica oculta para renderização (permanece intacta para colisão BVH)
+    mesh.visible = false;
+    mesh.castShadow = false;
+  }
+
+  scene.add(spatialGroup);
+  updateSceneDistanceCulling(true);
+}
+
+function updateSceneDistanceCulling(force = false) {
+  if (renderVisibilityItems.length === 0) return;
+  const camPos = camera.position;
+  if (!force && camPos.distanceToSquared(lastCullCamPos) < 2.25) return;
+  lastCullCamPos.copy(camPos);
+
+  const q = QUALITY_PRESETS[currentQualityKey];
+  const farShadowDist = q.farShadowDist;
+  const propMaxDist = q.propMaxDist;
+
+  const camSt = worldToStadiumXZ(camPos.x, camPos.z);
+  const camInsidePitchLow =
+    !player.flyMode && isPlaying && camPos.y < 5.0 && Math.abs(camSt.x) < 40 && Math.abs(camSt.y) < 54;
+  const camOutsideLow =
+    !player.flyMode && isPlaying && camPos.y < 5.8 && (Math.abs(camSt.x) > 70 || Math.abs(camSt.y) > 82);
+
+  if (canalWaterMesh) {
+    canalWaterMesh.visible = !camInsidePitchLow;
+  }
+
+  for (let i = 0; i < renderVisibilityItems.length; i++) {
+    const item = renderVisibilityItems[i];
+    const surfDist = Math.max(0, item.center.distanceTo(camPos) - item.radius);
+    let visible = true;
+    if (item.isDetailProp && surfDist > propMaxDist) {
+      visible = false;
+    } else if (item.isLowExteriorOnly && camInsidePitchLow) {
+      visible = false;
+    } else if (item.inPitchZone && camOutsideLow) {
+      visible = false;
+    }
+    if (item.mesh.visible !== visible) {
+      item.mesh.visible = visible;
+    }
+    const wantShadow = item.baseCastShadow && visible && surfDist <= farShadowDist;
+    if (item.mesh.castShadow !== wantShadow) {
+      item.mesh.castShadow = wantShadow;
+    }
+  }
 }
 
 loader.load(
@@ -1504,23 +2516,33 @@ loader.load(
         child.castShadow = true;
         child.receiveShadow = true;
         meshes.push(child);
+        const hasColorAttr = Boolean(child.geometry?.attributes?.color);
         const mats = Array.isArray(child.material) ? child.material : [child.material];
         for (const mat of mats) {
           if (!mat) continue;
-          // Melhora nitidez das texturas em ângulos rasantes sem alterar a aparência original
-          for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) {
-            if (mat[key]) {
-              mat[key].anisotropy = maxAnisotropy;
-            }
+          if (!stadiumMaterials.has(mat)) {
+            mat.userData.hasBakedColorMap = Boolean(mat.map);
+            mat.userData.hasVertexColors = hasColorAttr;
+            stadiumMaterials.add(mat);
           }
-          // Garante visibilidade de superfícies finas vistas por dentro/fora
-          mat.side = THREE.DoubleSide;
+          // DoubleSide apenas em materiais finos/abertos; sólidos fechados usam FrontSide para menos custo de GPU
+          mat.side = DOUBLE_SIDE_MATERIALS.has(mat.name) ? THREE.DoubleSide : THREE.FrontSide;
           if (mat.name === 'Mat_Chainlink_Mesh') {
             mat.transparent = true;
             mat.alphaTest = 0.15;
             mat.depthWrite = true;
+            mat.forceSinglePass = true;
             child.castShadow = false;
             chainlinkMeshMaterial = mat;
+          }
+          if (mat.name === 'Mat_Goal_Net' || mat.name === 'Mat_Balcony_Glass') {
+            mat.forceSinglePass = true;
+          }
+          if (NO_SHADOW_CASTER_MATERIALS.has(mat.name)) {
+            child.castShadow = false;
+          }
+          if (mat.name === 'Mat_Scoreboard_Bulb') {
+            scoreboardBulbMat = mat;
           }
           if (mat.name === 'Mat_Pitch_Win_Glass') {
             mat.transparent = true;
@@ -1528,17 +2550,24 @@ loader.load(
             mat.roughness = 0.08;
             mat.metalness = 0.15;
             mat.depthWrite = false;
+            mat.forceSinglePass = true;
             child.castShadow = false;
           }
+          registerLitMaterial(mat);
           mat.needsUpdate = true;
         }
       }
     });
 
+    const activeQ = QUALITY_PRESETS[currentQualityKey];
+    applyProceduralPBRMaterials(stadiumMaterials, activeQ.texSize, Math.min(maxAnisotropy, activeQ.anisotropy));
+
     scene.add(stadium);
     stadiumBounds.setFromObject(stadium);
     stadiumBounds.getSize(stadiumSize);
     stadiumBounds.getCenter(stadiumCenter);
+
+    buildSpatialRenderChunks(meshes);
 
     // Substitui a superfície plana de água do canal por água animada translúcida + bolhas subaquáticas
     canalWaterMesh = createCanalWaterSurface();
@@ -1549,16 +2578,24 @@ loader.load(
     // Cria as 4 portas metálicas articuladas interativas abaixo das escadas de emergência da Arquibancada Sul
     createSouthEmergencyDoors();
 
-    // Posiciona refletores noturnos nas 3 torres reais + fileira na cobertura do Pavilhão Social
+    // Posiciona refletores noturnos exatos nas 3 torres reais + fileira na cobertura do Pavilhão Social
     const corners = [
-      [62, 36, -4],   // Torre NE (Leste-Norte)
-      [44, 36, 48],   // Torre SE (Leste-Sul)
-      [-31, 36, -39], // Torre NW (Oeste-Norte)
-      [-53, 20, 29],  // Refletores na cobertura do Pavilhão Social (SW)
+      [62.22, 31.8, -3.34],   // Torre NE (Leste-Norte)
+      [44.12, 31.8, 47.54],   // Torre SE (Leste-Sul)
+      [-38.87, 32.8, -48.86], // Torre NW (Oeste-Norte)
+      [-64.62, 17.5, 17.55],  // Refletores na cobertura do Pavilhão Social (SW)
     ];
     floodLights.forEach((light, i) => {
       light.position.set(...corners[i]);
     });
+    floodlightBeams = createFloodlightBeams(corners);
+    floodlightBeams.visible = TIME_PRESETS[currentPresetIndex].floodIntensity > 0;
+    scene.add(floodlightBeams);
+    if (scoreboardBulbMat) {
+      const isNightNow = TIME_PRESETS[currentPresetIndex].floodIntensity > 0;
+      scoreboardBulbMat.emissive.setHex(isNightNow ? 0xffd27d : 0x000000);
+      scoreboardBulbMat.emissiveIntensity = isNightNow ? 0.95 : 0.0;
+    }
 
     // Constrói árvore BVH para colisão em tempo real na malha exata do GLB (ignorando NoCollide_ e água do canal)
     setLoadingUI('Construindo malha de colisão exata (BVH)...', 88);
@@ -1567,7 +2604,6 @@ loader.load(
     for (let i = 0; i < meshes.length; i++) {
       const mesh = meshes[i];
       if (mesh.name === 'World_Mat_Canal_Water') {
-        mesh.visible = false;
         continue;
       }
       if (mesh.name && mesh.name.startsWith('NoCollide_')) {
@@ -1780,6 +2816,7 @@ function enterGame() {
   menuScreen.classList.add('hidden');
   hud.classList.remove('hidden');
   updateTouchControlsVisibility();
+  updateSceneDistanceCulling(true);
 
   // Em celulares/tablets, tenta travar em tela cheia + modo paisagem (horizontal)
   if (isTouchViewport()) {
@@ -1829,6 +2866,7 @@ function exitToMenu() {
   keys.clear();
   hud.classList.add('hidden');
   updateTouchControlsVisibility();
+  updateSceneDistanceCulling(true);
   if (modelLoaded) {
     menuScreen.classList.remove('hidden');
     playBtn.textContent = 'Continuar Exploração';
@@ -2049,6 +3087,10 @@ window.addEventListener('keydown', (e) => {
     toggleDoor(activeDoor);
   } else if (e.code === 'KeyT' && !e.repeat) {
     applyTimePreset(currentPresetIndex + 1, true);
+  } else if (e.code === 'KeyG' && !e.repeat) {
+    const order = ['low', 'medium', 'high'];
+    const nextKey = order[(order.indexOf(currentQualityKey) + 1) % order.length];
+    applyQualityPreset(nextKey, true);
   } else if (e.code === 'KeyM' && !e.repeat) {
     soundEnabled = !soundEnabled;
     showToast(soundEnabled ? 'Som de passos ativado' : 'Som de passos silenciado');
@@ -2080,9 +3122,24 @@ window.addEventListener('keyup', (e) => {
 });
 
 window.addEventListener('resize', () => {
+  const q = QUALITY_PRESETS[currentQualityKey];
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, q.pixelRatioMax);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  if (csm) csm.updateFrustums();
+  markShadowsDirty();
+  renderer.setPixelRatio(pixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
+  if (composer) {
+    composer.setPixelRatio(pixelRatio);
+    composer.setSize(window.innerWidth, window.innerHeight);
+    if (fxaaPass) {
+      fxaaPass.material.uniforms.resolution.value.set(
+        1 / Math.max(1, window.innerWidth * pixelRatio),
+        1 / Math.max(1, window.innerHeight * pixelRatio)
+      );
+    }
+  }
   updateOrientationGuard();
 });
 
@@ -2354,9 +3411,6 @@ function updatePlayer(dt) {
       updateWaterImmersion(true, finalSubmerged);
     }
   }
-
-  // Mantém o sky dome sempre centrado na câmera
-  skyDome.position.copy(camera.position);
 }
 
 function getCompassLabel(yaw) {
@@ -2463,6 +3517,7 @@ function loadPavSocialChairsLazy() {
       if (lod0Geo.attributes && lod0Geo.attributes.color) {
         chairMat.vertexColors = true;
       }
+      registerLitMaterial(chairMat);
 
       const count = nodes.length;
       const matrices = new Array(count);
@@ -2498,6 +3553,7 @@ function loadPavSocialChairsLazy() {
         pavChairState.loaded = true;
         pavChairState.needsForceUpdate = true;
         updatePavChairLODs(true);
+        markShadowsDirty();
       });
     },
     undefined,
@@ -2540,19 +3596,23 @@ function updatePavChairLODs(force = false) {
   let n1 = 0;
   let n2 = 0;
 
+  const q = QUALITY_PRESETS[currentQualityKey];
+  const maxDistSq = q.chairMaxDistSq;
+  const lod0DistSq = q.chairLod0DistSq;
+
   for (let i = 0; i < count; i++) {
     const i3 = i * 3;
     _chairSphere.center.set(centers[i3], centers[i3 + 1], centers[i3 + 2]);
     if (!_chairFrustum.intersectsSphere(_chairSphere)) continue;
 
     const d2 = _chairSphere.center.distanceToSquared(camPos);
-    if (d2 > 13924) continue; // > 118m: fora do alcance útil
-    if (d2 <= 324) {
-      lod0Mesh.setMatrixAt(n0++, matrices[i]); // <= 18m: Hero detalhada + sombra
+    if (d2 > maxDistSq) continue;
+    if (d2 <= lod0DistSq) {
+      lod0Mesh.setMatrixAt(n0++, matrices[i]); // Hero detalhada + sombra
     } else if (d2 <= 2304) {
-      lod1Mesh.setMatrixAt(n1++, matrices[i]); // 18m..48m: LOD médio
+      lod1Mesh.setMatrixAt(n1++, matrices[i]); // LOD médio
     } else {
-      lod2Mesh.setMatrixAt(n2++, matrices[i]); // 48m..118m: Proxy ultra-leve (~60 tris)
+      lod2Mesh.setMatrixAt(n2++, matrices[i]); // Proxy ultra-leve (~60 tris)
     }
   }
 
@@ -2580,7 +3640,9 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   const nowSec = performance.now() * 0.001;
 
-  // Anima superfície da água do Canal do Pepino e bolhas subaquáticas
+  // Anima superfície da água do Canal do Pepino, nuvens, vento e bolhas subaquáticas
+  skyUniforms.uTime.value = nowSec;
+  windUniforms.uWindTime.value = nowSec;
   waterUniforms.uTime.value = nowSec;
   waterUniforms.uPlayerPos.value.copy(player.position);
   waterUniforms.uPlayerRipple.value = player.waterRipple;
@@ -2609,15 +3671,39 @@ function animate() {
         Math.sin(t) * 74
       );
       camera.lookAt(0, 4, 0);
-      skyDome.position.copy(camera.position);
     } else {
       updatePlayer(dt);
       updateInteractiveDoors(dt);
     }
   }
 
+  camera.updateMatrixWorld();
+  skyUniforms.uInvProj.value.copy(camera.projectionMatrixInverse);
+  skyUniforms.uCamWorld.value.copy(camera.matrixWorld);
+  updateSceneDistanceCulling(false);
   updatePavChairLODs(false);
-  renderer.render(scene, camera);
+
+  if (csm && modelLoaded) {
+    shadowFramesElapsed++;
+    const q = QUALITY_PRESETS[currentQualityKey];
+    const camMovedSq = camera.position.distanceToSquared(lastShadowCamPos);
+    const quatDot = Math.abs(camera.quaternion.dot(lastShadowCamQuat));
+    const camChanged = camMovedSq > 0.09 || quatDot < 0.9996;
+    if (shadowsDirty || (camChanged && shadowFramesElapsed >= q.shadowUpdateInterval)) {
+      csm.update();
+      renderer.shadowMap.needsUpdate = true;
+      shadowsDirty = false;
+      shadowFramesElapsed = 0;
+      lastShadowCamPos.copy(camera.position);
+      lastShadowCamQuat.copy(camera.quaternion);
+    }
+  }
+
+  if (composer) {
+    composer.render();
+  } else {
+    renderer.render(scene, camera);
+  }
 
   // Atualiza indicadores do HUD
   fpsFrames++;
