@@ -49,7 +49,7 @@
       <!-- Menu inicial / Pausa -->
       <div id="menu-screen" class="overlay hidden">
         <div class="panel menu-panel">
-          <div class="badge">EXPLORAÇÃO EM PRIMEIRA PESSOA</div>
+          <div class="badge">EXPLORAÇÃO 1ª E 3ª PESSOA</div>
           <h1>Estádio 3D</h1>
           <p class="subtitle">
             Caminhe livremente pelo estádio construído diretamente a partir do modelo
@@ -73,6 +73,14 @@
             </div>
           </div>
 
+          <div class="setting-row quality-row">
+            <label>Modo de Câmera</label>
+            <div class="quality-group" role="group" aria-label="Modo de Câmera">
+              <button class="quality-btn view-btn active" data-view="first" type="button">1ª Pessoa</button>
+              <button class="quality-btn view-btn" data-view="third" type="button">3ª Pessoa</button>
+            </div>
+          </div>
+
           <div class="mobile-controls-hint">
             <span><strong>Joystick esquerdo:</strong> caminhar e correr</span>
             <span><strong>Arraste na tela:</strong> olhar ao redor</span>
@@ -86,6 +94,8 @@
             <div class="control-item"><kbd>Espaço</kbd><span>Pular / Subir (voo e água)</span></div>
             <div class="control-item"><kbd>C</kbd> / <kbd>Ctrl</kbd><span>Descer (voo) / Mergulhar</span></div>
             <div class="control-item"><kbd>F</kbd><span>Alternar Caminhar / Voar</span></div>
+            <div class="control-item"><kbd>V</kbd><span>Alternar 1ª / 3ª Pessoa</span></div>
+            <div class="control-item"><kbd>Scroll</kbd><span>Zoom da câmera (3ª pessoa)</span></div>
             <div class="control-item"><kbd>O</kbd> / <kbd>Clique</kbd><span>Abrir / Fechar portas</span></div>
             <div class="control-item"><kbd>T</kbd><span>Mudar horário (Dia / Pôr do Sol / Noite)</span></div>
             <div class="control-item"><kbd>G</kbd><span>Alternar qualidade (Baixa / Média / Alta)</span></div>
@@ -113,6 +123,7 @@
 
         <div class="hud-top-left">
           <div class="hud-pill" id="mode-indicator">Modo: Caminhando</div>
+          <button class="hud-pill hud-view-btn" id="view-toggle-btn" type="button" title="Atalho: V">1ª Pessoa (V)</button>
           <div class="hud-pill" id="time-indicator">Clima: Pôr do Sol</div>
           <div class="hud-quality-switch" role="group" aria-label="Qualidade Gráfica">
             <button class="hud-pill hud-quality-btn" data-quality="low" type="button" title="Atalho: G">Baixa</button>
@@ -137,6 +148,7 @@
           </div>
 
           <div class="touch-actions">
+            <button id="touch-view-btn" class="touch-btn" type="button">3ª Pessoa</button>
             <button id="touch-fly-btn" class="touch-btn" type="button">Voar</button>
             <button id="touch-time-btn" class="touch-btn" type="button">Clima</button>
             <button id="touch-descend-btn" class="touch-btn hidden" type="button">Descer</button>
@@ -149,6 +161,7 @@
           <span><kbd>Shift</kbd> Correr</span>
           <span><kbd>Espaço</kbd> Pular</span>
           <span><kbd>F</kbd> Voar</span>
+          <span><kbd>V</kbd> 3ª Pessoa</span>
           <span><kbd>O</kbd> Portas</span>
           <span><kbd>T</kbd> Horário</span>
           <span><kbd>G</kbd> Qualidade</span>

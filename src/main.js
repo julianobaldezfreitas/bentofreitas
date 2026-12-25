@@ -20,14 +20,18 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=99';
-const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=99';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=109';
+const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=109';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Física do jogador (em metros)
 const PLAYER_RADIUS = 0.42;
 const PLAYER_HEIGHT = 1.78;
 const EYE_HEIGHT = 1.65;
+const THIRD_PERSON_DEFAULT_DIST = 4.2;
+const THIRD_PERSON_MIN_DIST = 2.0;
+const THIRD_PERSON_MAX_DIST = 8.5;
+const THIRD_PERSON_SHOULDER_OFFSET = 0.28;
 const WALK_SPEED = 7.0;
 const SPRINT_SPEED = 16.0;
 const FLY_SPEED = 20.0;
@@ -37,7 +41,7 @@ const GRAVITY = 22.0;
 const PHYSICS_STEPS = 5;
 
 // Canal do Pepino — Água animada e física de nado/mergulho
-const WATER_SURFACE_Y = -0.62;
+const WATER_SURFACE_Y = -1.35;
 const CANAL_BED_Y = -1.95;
 const CANAL_HALF_WIDTH = 3.78;
 const SWIM_EYE_HEIGHT = 0.85;
@@ -78,6 +82,7 @@ function stadiumToWorld(xStad, yStad, zStad = 0) {
 // Elementos de UI
 const canvas = document.getElementById('game-canvas');
 const waterOverlay = document.getElementById('water-overlay');
+const crosshairEl = document.getElementById('crosshair');
 const interactPrompt = document.getElementById('interact-prompt');
 const loadingScreen = document.getElementById('loading-screen');
 const loadingStatus = document.getElementById('loading-status');
@@ -88,6 +93,7 @@ const playBtn = document.getElementById('play-btn');
 const hud = document.getElementById('hud');
 const hudHints = document.getElementById('hud-hints');
 const modeIndicator = document.getElementById('mode-indicator');
+const viewToggleBtn = document.getElementById('view-toggle-btn');
 const timeIndicator = document.getElementById('time-indicator');
 const compassIndicator = document.getElementById('compass-indicator');
 const coordsIndicator = document.getElementById('coords-indicator');
@@ -102,6 +108,7 @@ const joystickZone = document.getElementById('joystick-zone');
 const joystickKnob = document.getElementById('joystick-knob');
 const touchJumpBtn = document.getElementById('touch-jump-btn');
 const touchDescendBtn = document.getElementById('touch-descend-btn');
+const touchViewBtn = document.getElementById('touch-view-btn');
 const touchFlyBtn = document.getElementById('touch-fly-btn');
 const touchTimeBtn = document.getElementById('touch-time-btn');
 
@@ -1781,6 +1788,11 @@ const player = {
   targetPitch: 0,
   onGround: false,
   flyMode: false,
+  thirdPerson: localStorage.getItem('estadio_camera_view') === 'third',
+  avatarYaw: 0,
+  avatarAnimTime: 0,
+  cameraBoomDist: THIRD_PERSON_DEFAULT_DIST,
+  targetBoomDist: THIRD_PERSON_DEFAULT_DIST,
   inWater: false,
   submerged: false,
   eyeHeight: EYE_HEIGHT,
@@ -1790,6 +1802,154 @@ const player = {
   waterRipple: 0,
   swimHintShown: false,
 };
+
+let playerAvatar = null;
+
+function createPlayerAvatar() {
+  if (playerAvatar) return playerAvatar;
+
+  const makeMat = (color, roughness = 0.72, metalness = 0.04) => {
+    const mat = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    registerLitMaterial(mat);
+    return mat;
+  };
+
+  const matJerseyRed = makeMat(0xc81e1e, 0.76, 0.03);
+  const matBandBlack = makeMat(0x14171f, 0.72, 0.05);
+  const matShorts = makeMat(0x111827, 0.78, 0.04);
+  const matSkin = makeMat(0xe2b08d, 0.68, 0.02);
+  const matHair = makeMat(0x1e2026, 0.85, 0.02);
+  const matWhite = makeMat(0xf1f5f9, 0.62, 0.04);
+  const matShoe = makeMat(0x0f172a, 0.52, 0.12);
+  const matEye = makeMat(0x0f172a, 0.3, 0.05);
+
+  const root = new THREE.Group();
+  root.name = 'Player_ThirdPerson_Avatar';
+  root.visible = false;
+
+  const hipGroup = new THREE.Group();
+  hipGroup.position.set(0, 0.84, 0);
+  root.add(hipGroup);
+
+  const addPart = (parent, geo, mat, x, y, z) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  };
+
+  // Quadril e tronco (camisa Xavante vermelha com faixa horizontal preta)
+  addPart(hipGroup, new THREE.BoxGeometry(0.40, 0.13, 0.22), matShorts, 0, 0.02, 0);
+  addPart(hipGroup, new THREE.BoxGeometry(0.43, 0.47, 0.24), matJerseyRed, 0, 0.32, 0);
+  addPart(hipGroup, new THREE.BoxGeometry(0.442, 0.115, 0.252), matBandBlack, 0, 0.33, 0);
+  addPart(hipGroup, new THREE.BoxGeometry(0.20, 0.04, 0.18), matWhite, 0, 0.565, 0);
+  addPart(hipGroup, new THREE.CylinderGeometry(0.062, 0.072, 0.09, 10), matSkin, 0, 0.59, 0);
+
+  // Detalhe "10" estilizado nas costas (+Z) para leitura imediata em 3ª pessoa
+  addPart(hipGroup, new THREE.BoxGeometry(0.032, 0.11, 0.012), matWhite, -0.048, 0.39, 0.126);
+  addPart(hipGroup, new THREE.BoxGeometry(0.07, 0.11, 0.012), matWhite, 0.036, 0.39, 0.126);
+  addPart(hipGroup, new THREE.BoxGeometry(0.026, 0.065, 0.014), matJerseyRed, 0.036, 0.39, 0.127);
+
+  // Cabeça (orientação frontal = -Z)
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.73, 0);
+  hipGroup.add(headGroup);
+  addPart(headGroup, new THREE.BoxGeometry(0.235, 0.255, 0.235), matSkin, 0, 0, 0);
+  addPart(headGroup, new THREE.BoxGeometry(0.25, 0.085, 0.25), matHair, 0, 0.105, 0.008);
+  addPart(headGroup, new THREE.BoxGeometry(0.246, 0.15, 0.06), matHair, 0, 0.04, 0.10);
+  addPart(headGroup, new THREE.BoxGeometry(0.028, 0.028, 0.012), matEye, -0.052, 0.018, -0.118);
+  addPart(headGroup, new THREE.BoxGeometry(0.028, 0.028, 0.012), matEye, 0.052, 0.018, -0.118);
+
+  // Braços articulados nos ombros
+  const buildArm = (sideSign) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(sideSign * 0.285, 0.505, 0);
+    hipGroup.add(pivot);
+    addPart(pivot, new THREE.BoxGeometry(0.125, 0.20, 0.13), matJerseyRed, 0, -0.075, 0);
+    addPart(pivot, new THREE.BoxGeometry(0.105, 0.32, 0.11), matSkin, 0, -0.32, 0);
+    return pivot;
+  };
+  const leftArmPivot = buildArm(-1);
+  const rightArmPivot = buildArm(1);
+
+  // Pernas articuladas no quadril (calção, meião rubro-negro e chuteira apontando para -Z)
+  const buildLeg = (sideSign) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(sideSign * 0.108, 0, 0);
+    hipGroup.add(pivot);
+    addPart(pivot, new THREE.BoxGeometry(0.165, 0.36, 0.175), matShorts, 0, -0.18, 0);
+    addPart(pivot, new THREE.BoxGeometry(0.125, 0.17, 0.135), matSkin, 0, -0.445, 0);
+    addPart(pivot, new THREE.BoxGeometry(0.134, 0.21, 0.144), matJerseyRed, 0, -0.635, 0);
+    addPart(pivot, new THREE.BoxGeometry(0.14, 0.04, 0.15), matBandBlack, 0, -0.545, 0);
+    addPart(pivot, new THREE.BoxGeometry(0.146, 0.09, 0.24), matShoe, 0, -0.785, -0.03);
+    addPart(pivot, new THREE.BoxGeometry(0.15, 0.024, 0.244), matWhite, 0, -0.822, -0.03);
+    return pivot;
+  };
+  const leftLegPivot = buildLeg(-1);
+  const rightLegPivot = buildLeg(1);
+
+  scene.add(root);
+  playerAvatar = {
+    root,
+    hipGroup,
+    headGroup,
+    leftArmPivot,
+    rightArmPivot,
+    leftLegPivot,
+    rightLegPivot,
+  };
+  return playerAvatar;
+}
+
+function updateCameraViewUI() {
+  const is3P = Boolean(player.thirdPerson);
+  const mobile = isTouchViewport();
+  if (crosshairEl) {
+    crosshairEl.classList.toggle('hidden', is3P);
+  }
+  if (viewToggleBtn) {
+    viewToggleBtn.textContent = is3P
+      ? (mobile ? 'Visão: 3ª Pessoa' : 'Visão: 3ª Pessoa (V)')
+      : (mobile ? 'Visão: 1ª Pessoa' : 'Visão: 1ª Pessoa (V)');
+    viewToggleBtn.classList.toggle('active', is3P);
+  }
+  if (touchViewBtn) {
+    touchViewBtn.textContent = is3P ? '1ª Pessoa' : '3ª Pessoa';
+    touchViewBtn.classList.toggle('active', is3P);
+  }
+  document.querySelectorAll('.view-btn').forEach((btn) => {
+    const view = btn.getAttribute('data-view');
+    btn.classList.toggle('active', is3P ? view === 'third' : view === 'first');
+  });
+}
+
+function setThirdPerson(enabled, notify = true) {
+  player.thirdPerson = Boolean(enabled);
+  localStorage.setItem('estadio_camera_view', player.thirdPerson ? 'third' : 'first');
+  if (player.thirdPerson) {
+    player.avatarYaw = player.yaw;
+    player.cameraBoomDist = player.targetBoomDist;
+    if (!playerAvatar && modelLoaded) {
+      createPlayerAvatar();
+    }
+  } else if (playerAvatar) {
+    playerAvatar.root.visible = false;
+  }
+  updateCameraViewUI();
+  markShadowsDirty();
+  if (notify) {
+    const mobile = isTouchViewport();
+    showToast(
+      player.thirdPerson
+        ? (mobile ? 'Visão em 3ª pessoa ativada' : 'Visão em 3ª pessoa ativada (Scroll ajusta zoom)')
+        : 'Visão em 1ª pessoa ativada'
+    );
+  }
+}
+
+updateCameraViewUI();
 
 const BASE_MOUSE_SENS = 0.0012;
 let mouseSensMultiplier = Number(localStorage.getItem('estadio_mouse_sens')) || 0.75;
@@ -2135,6 +2295,7 @@ function lookAtPoint(target) {
   player.pitch = Math.asin(THREE.MathUtils.clamp(dir.y, -0.85, 0.85));
   player.targetYaw = player.yaw;
   player.targetPitch = player.pitch;
+  player.avatarYaw = player.yaw;
 }
 
 function updateWaterImmersion(inWater, submerged) {
@@ -2258,6 +2419,7 @@ function teleportTo(preset, notify = true) {
       loadPavSocialChairsLazy();
     }
   }
+  player.cameraBoomDist = player.targetBoomDist;
   updateSceneDistanceCulling(true);
   markShadowsDirty();
 }
@@ -2577,6 +2739,7 @@ loader.load(
 
     // Cria as 4 portas metálicas articuladas interativas abaixo das escadas de emergência da Arquibancada Sul
     createSouthEmergencyDoors();
+    createPlayerAvatar();
 
     // Posiciona refletores noturnos exatos nas 3 torres reais + fileira na cobertura do Pavilhão Social
     const corners = [
@@ -2864,6 +3027,7 @@ function exitToMenu() {
   touchInput.descend = false;
   resetJoystick();
   keys.clear();
+  if (playerAvatar) playerAvatar.root.visible = false;
   hud.classList.add('hidden');
   updateTouchControlsVisibility();
   updateSceneDistanceCulling(true);
@@ -2971,6 +3135,39 @@ if (touchFlyBtn) {
     setFlyMode(!player.flyMode, true);
   });
 }
+
+if (touchViewBtn) {
+  touchViewBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setThirdPerson(!player.thirdPerson, true);
+  });
+}
+
+if (viewToggleBtn) {
+  viewToggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setThirdPerson(!player.thirdPerson, true);
+  });
+}
+
+document.querySelectorAll('.view-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setThirdPerson(btn.getAttribute('data-view') === 'third', true);
+  });
+});
+
+window.addEventListener(
+  'wheel',
+  (e) => {
+    if (!isPlaying || !player.thirdPerson || !modelLoaded) return;
+    player.targetBoomDist = THREE.MathUtils.clamp(
+      player.targetBoomDist + e.deltaY * 0.0038,
+      THIRD_PERSON_MIN_DIST,
+      THIRD_PERSON_MAX_DIST
+    );
+  },
+  { passive: true }
+);
 
 if (touchTimeBtn) {
   touchTimeBtn.addEventListener('click', (e) => {
@@ -3083,6 +3280,8 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code === 'KeyF' && !e.repeat) {
     setFlyMode(!player.flyMode, true);
+  } else if (e.code === 'KeyV' && !e.repeat) {
+    setThirdPerson(!player.thirdPerson, true);
   } else if ((e.code === 'KeyO' || e.code === 'Enter') && !e.repeat && isPlaying && activeDoor) {
     toggleDoor(activeDoor);
   } else if (e.code === 'KeyT' && !e.repeat) {
@@ -3260,7 +3459,7 @@ function updatePlayer(dt) {
       if (isPlaying && isJump) {
         if (player.position.y >= WATER_SURFACE_Y - 0.48) {
           // Impulso forte na superfície para escalar/sair facilmente para a margem do canal
-          player.velocity.y = 8.4;
+          player.velocity.y = 10.6;
           player.waterRipple = 1.0;
           playWaterSplash(0.75);
           jumpedOut = true;
@@ -3389,7 +3588,6 @@ function updatePlayer(dt) {
   const targetEyeH = player.inWater ? SWIM_EYE_HEIGHT : EYE_HEIGHT;
   player.eyeHeight += (targetEyeH - player.eyeHeight) * (1 - Math.exp(-7.5 * dt));
 
-  // Atualiza câmera em primeira pessoa
   let bobOffset = 0;
   if (player.inWater) {
     bobOffset = Math.sin(player.bobTimer) * (hasHorizontalInput ? 0.055 : 0.032) + Math.sin(elapsedSec * 2.1) * 0.025;
@@ -3397,12 +3595,20 @@ function updatePlayer(dt) {
     bobOffset = Math.sin(player.bobTimer) * (isSprint ? 0.065 : 0.038);
   }
 
-  camera.position.set(
-    player.position.x,
-    player.position.y + player.eyeHeight + bobOffset,
-    player.position.z
-  );
-  camera.rotation.set(player.pitch, player.yaw, cameraRoll, 'YXZ');
+  if (player.thirdPerson) {
+    updatePlayerAvatar(dt, moveVec, hasHorizontalInput, isSprint, elapsedSec);
+    updateThirdPersonCamera(dt, cameraRoll);
+  } else {
+    if (playerAvatar && playerAvatar.root.visible) {
+      playerAvatar.root.visible = false;
+    }
+    camera.position.set(
+      player.position.x,
+      player.position.y + player.eyeHeight + bobOffset,
+      player.position.z
+    );
+    camera.rotation.set(player.pitch, player.yaw, cameraRoll, 'YXZ');
+  }
 
   // Reconfirma estado submerso com a posição final da câmera
   if (player.inWater) {
@@ -3410,6 +3616,185 @@ function updatePlayer(dt) {
     if (finalSubmerged !== player.submerged) {
       updateWaterImmersion(true, finalSubmerged);
     }
+  }
+}
+
+function wrapAngleRad(angle) {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function updatePlayerAvatar(dt, moveDir, hasMoveInput, isSprint, elapsedSec) {
+  const av = createPlayerAvatar();
+  if (!av) return;
+
+  av.root.position.copy(player.position);
+
+  // Gira o personagem suavemente na direção do deslocamento horizontal
+  if (hasMoveInput) {
+    const desiredYaw = Math.atan2(-moveDir.x, -moveDir.z);
+    const diff = wrapAngleRad(desiredYaw - player.avatarYaw);
+    player.avatarYaw += diff * (1 - Math.exp(-13 * dt));
+  }
+  av.root.rotation.y = player.avatarYaw;
+
+  const { hipGroup, headGroup, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot } = av;
+
+  if (player.inWater) {
+    // Postura de nado na água do Canal do Pepino
+    const strokeSpeed = hasMoveInput ? (isSprint ? 10.5 : 7.0) : 2.6;
+    player.avatarAnimTime += dt * strokeSpeed;
+    const t = player.avatarAnimTime;
+    hipGroup.position.y = 0.72 + Math.sin(elapsedSec * 2.2) * 0.035;
+    hipGroup.rotation.x = -1.16 + Math.sin(t) * 0.06;
+    headGroup.rotation.x = 0.62;
+    if (hasMoveInput) {
+      leftArmPivot.rotation.x = Math.sin(t) * 1.15 - 0.55;
+      rightArmPivot.rotation.x = Math.sin(t + Math.PI) * 1.15 - 0.55;
+      leftArmPivot.rotation.z = -0.22;
+      rightArmPivot.rotation.z = 0.22;
+      leftLegPivot.rotation.x = Math.sin(t * 1.7) * 0.42;
+      rightLegPivot.rotation.x = -Math.sin(t * 1.7) * 0.42;
+    } else {
+      leftArmPivot.rotation.x = -0.35 + Math.sin(t) * 0.28;
+      rightArmPivot.rotation.x = -0.35 + Math.cos(t) * 0.28;
+      leftArmPivot.rotation.z = -0.32;
+      rightArmPivot.rotation.z = 0.32;
+      leftLegPivot.rotation.x = Math.sin(t) * 0.22;
+      rightLegPivot.rotation.x = -Math.sin(t) * 0.22;
+    }
+  } else if (player.flyMode) {
+    // Postura de voo com leve inclinação para frente conforme deslocamento
+    const hoverT = elapsedSec * 3.0;
+    const moveFactor = hasMoveInput ? (isSprint ? 1.0 : 0.65) : 0.0;
+    const targetLean = -0.38 * moveFactor;
+    hipGroup.rotation.x += (targetLean - hipGroup.rotation.x) * (1 - Math.exp(-10 * dt));
+    hipGroup.position.y = 0.84 + Math.sin(hoverT) * 0.04;
+    headGroup.rotation.x = -hipGroup.rotation.x * 0.55;
+    leftArmPivot.rotation.x = 0.28 * moveFactor + Math.sin(hoverT) * 0.05;
+    rightArmPivot.rotation.x = 0.28 * moveFactor - Math.sin(hoverT) * 0.05;
+    leftArmPivot.rotation.z = -0.18 - 0.14 * moveFactor;
+    rightArmPivot.rotation.z = 0.18 + 0.14 * moveFactor;
+    leftLegPivot.rotation.x = -0.15 * moveFactor + 0.12;
+    rightLegPivot.rotation.x = -0.28 * moveFactor - 0.05;
+  } else if (!player.onGround) {
+    // No ar (pulo / descida)
+    hipGroup.rotation.x += (-0.08 - hipGroup.rotation.x) * (1 - Math.exp(-10 * dt));
+    hipGroup.position.y = 0.84;
+    headGroup.rotation.x = 0.04;
+    leftArmPivot.rotation.x = -0.45;
+    rightArmPivot.rotation.x = 0.35;
+    leftArmPivot.rotation.z = -0.26;
+    rightArmPivot.rotation.z = 0.26;
+    leftLegPivot.rotation.x = 0.42;
+    rightLegPivot.rotation.x = -0.32;
+  } else if (hasMoveInput) {
+    // Caminhada ou corrida na malha do estádio
+    const strideRate = isSprint ? 13.5 : 8.5;
+    const swingAmp = isSprint ? 0.82 : 0.54;
+    player.avatarAnimTime += dt * strideRate;
+    const s = Math.sin(player.avatarAnimTime);
+    const bounce = Math.abs(Math.cos(player.avatarAnimTime)) * (isSprint ? 0.055 : 0.032);
+    hipGroup.position.y = 0.84 + bounce;
+    hipGroup.rotation.x += ((isSprint ? -0.14 : -0.04) - hipGroup.rotation.x) * (1 - Math.exp(-12 * dt));
+    headGroup.rotation.x = isSprint ? 0.08 : 0.02;
+    leftLegPivot.rotation.x = s * swingAmp;
+    rightLegPivot.rotation.x = -s * swingAmp;
+    leftArmPivot.rotation.x = -s * (swingAmp * 0.85);
+    rightArmPivot.rotation.x = s * (swingAmp * 0.85);
+    leftArmPivot.rotation.z = -0.08;
+    rightArmPivot.rotation.z = 0.08;
+  } else {
+    // Parado com respiração leve
+    const settle = 1 - Math.exp(-12 * dt);
+    hipGroup.position.y = 0.84 + Math.sin(elapsedSec * 2.0) * 0.012;
+    hipGroup.rotation.x += (0 - hipGroup.rotation.x) * settle;
+    headGroup.rotation.x += (0 - headGroup.rotation.x) * settle;
+    leftLegPivot.rotation.x += (0 - leftLegPivot.rotation.x) * settle;
+    rightLegPivot.rotation.x += (0 - rightLegPivot.rotation.x) * settle;
+    leftArmPivot.rotation.x += (0 - leftArmPivot.rotation.x) * settle;
+    rightArmPivot.rotation.x += (0 - rightArmPivot.rotation.x) * settle;
+    leftArmPivot.rotation.z += (-0.07 - leftArmPivot.rotation.z) * settle;
+    rightArmPivot.rotation.z += (0.07 - rightArmPivot.rotation.z) * settle;
+  }
+}
+
+const boomRaycaster = new THREE.Raycaster();
+boomRaycaster.firstHitOnly = true;
+const _boomOrigin = new THREE.Vector3();
+const _boomDir = new THREE.Vector3();
+const _boomShoulderDir = new THREE.Vector3();
+const _boomHits = [];
+
+function castCameraBoomRay(origin, dir, maxDist) {
+  boomRaycaster.set(origin, dir);
+  boomRaycaster.near = 0.05;
+  boomRaycaster.far = maxDist;
+  _boomHits.length = 0;
+  const ray = boomRaycaster.ray;
+  for (let i = 0; i < colliderMeshes.length; i++) {
+    const mesh = colliderMeshes[i];
+    if (!mesh.visible) continue;
+    const box = mesh.userData.worldBox;
+    if (box && !ray.intersectsBox(box)) continue;
+    boomRaycaster.intersectObject(mesh, false, _boomHits);
+  }
+  if (_boomHits.length === 0) return Infinity;
+  let closest = Infinity;
+  for (let i = 0; i < _boomHits.length; i++) {
+    if (_boomHits[i].distance < closest) closest = _boomHits[i].distance;
+  }
+  return closest;
+}
+
+function updateThirdPersonCamera(dt, cameraRoll) {
+  const pivotH = player.inWater ? SWIM_EYE_HEIGHT + 0.18 : 1.48;
+  _boomOrigin.set(player.position.x, player.position.y + pivotH, player.position.z);
+
+  // Deslocamento lateral suave para o ombro direito (evitando atravessar paredes)
+  _boomShoulderDir.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+  const shoulderHit = castCameraBoomRay(_boomOrigin, _boomShoulderDir, THIRD_PERSON_SHOULDER_OFFSET + 0.24);
+  const shoulderShift =
+    shoulderHit < Infinity
+      ? Math.max(0, Math.min(THIRD_PERSON_SHOULDER_OFFSET, shoulderHit - 0.24))
+      : THIRD_PERSON_SHOULDER_OFFSET;
+  _boomOrigin.addScaledVector(_boomShoulderDir, shoulderShift);
+
+  // Direção oposta ao olhar da câmera
+  const cp = Math.cos(player.pitch);
+  _boomDir
+    .set(Math.sin(player.yaw) * cp, -Math.sin(player.pitch), Math.cos(player.yaw) * cp)
+    .normalize();
+
+  const hitDist = castCameraBoomRay(_boomOrigin, _boomDir, player.targetBoomDist + 0.35);
+  const allowedDist =
+    hitDist < Infinity
+      ? Math.max(0.52, Math.min(player.targetBoomDist, hitDist - 0.28))
+      : player.targetBoomDist;
+
+  const boomLerp =
+    allowedDist < player.cameraBoomDist
+      ? 1 - Math.exp(-28 * dt)
+      : 1 - Math.exp(-10 * dt);
+  player.cameraBoomDist += (allowedDist - player.cameraBoomDist) * boomLerp;
+
+  camera.position.copy(_boomOrigin).addScaledVector(_boomDir, player.cameraBoomDist);
+
+  // Garante que a câmera não afunde abaixo do piso em níveis baixos
+  if (!player.flyMode && !player.inWater && camera.position.y < 1.8) {
+    const floorY = getGroundFloorY(camera.position.x, camera.position.z, camera.position.y, false);
+    if (camera.position.y < floorY + 0.26) {
+      camera.position.y = floorY + 0.26;
+    }
+  }
+
+  camera.rotation.set(player.pitch, player.yaw, cameraRoll * 0.35, 'YXZ');
+
+  if (playerAvatar) {
+    // Oculta o avatar apenas se a câmera for espremida muito perto da cabeça contra uma parede
+    playerAvatar.root.visible = player.cameraBoomDist >= 0.72;
   }
 }
 
