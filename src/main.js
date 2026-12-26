@@ -20,9 +20,23 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=109';
-const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=109';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=121';
+const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=121';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
+
+// Limites oeste, leste, sul e norte do mapa recortado (atrás das 4 bordas construídas)
+const WEST_MAP_MIN_U = -89.2 + 0.45;
+const SOUTH_CUT_SLOPE = 4.30 / 200.7;
+const NORTH_CUT_SLOPE = 7.85 / 314.2;
+function getSouthMapMinV(u) {
+  return -171.30 + (u + 89.2) * SOUTH_CUT_SLOPE + 0.45;
+}
+function getNorthMapMaxV(u) {
+  return 166.20 + (u + 89.2) * NORTH_CUT_SLOPE - 0.45;
+}
+function getEastMapMaxX(wz) {
+  return 145.50 + 0.050 * wz - 0.45;
+}
 
 // Física do jogador (em metros)
 const PLAYER_RADIUS = 0.42;
@@ -49,12 +63,12 @@ const SWIM_SPEED = 4.6;
 const SWIM_SPRINT_SPEED = 7.2;
 const SWIM_VERTICAL_SPEED = 3.2;
 const CANAL_POINTS_XZ = [
-  [89.5, -195.0],
+  [92.24, -146.80],
   [93.2, -129.8],
   [95.6, -104.1],
   [107.7, 59.9],
   [114.9, 181.3],
-  [118.5, 225.0],
+  [117.88, 217.35],
 ];
 
 // Referência georreferenciada do estádio (19.585°) e 4 portas interativas sob as escadas da Arquibancada Sul
@@ -401,7 +415,7 @@ function getCanalDistanceAndFlow(x, z) {
 }
 
 function isInsideCanalXZ(x, z, margin = 0) {
-  if (z < -195.0 || z > 225.0) return false;
+  if (z < -148.0 || z > 218.5) return false;
   return getCanalDistanceAndFlow(x, z).dist <= CANAL_HALF_WIDTH + margin;
 }
 
@@ -700,6 +714,96 @@ function createSouthEmergencyDoors() {
     angle: 0,
     isOpen: false,
   });
+
+  // 3 Portões brancos da entrada "ESTÁDIO BENTO FREITAS" divididos ao meio abrindo para fora
+  // (a seção central em x=66.95..71.25 é parede vermelha com distintivo do clube, sem portão!)
+  const matWhiteGate = new THREE.MeshStandardMaterial({ color: 0xe8ecf2, roughness: 0.56, metalness: 0.18 });
+  const matWhiteRib = new THREE.MeshStandardMaterial({ color: 0xbcc5d1, roughness: 0.54, metalness: 0.24 });
+  registerLitMaterial(matWhiteGate);
+  registerLitMaterial(matWhiteRib);
+
+  const mainGatesSpec = [
+    { id: 'MAIN_GATE_1', label: 'Portão Principal 1 (Pavilhão Social / Sul)', xStad: 55.85, totalW: 6.72 },
+    { id: 'MAIN_GATE_2', label: 'Portão Principal 2 (Sul / Pavilhão Social)', xStad: 63.50, totalW: 6.72 },
+    { id: 'MAIN_GATE_4', label: 'Portão Principal 3 (Arquibancada Sul)', xStad: 74.80, totalW: 6.92 },
+  ];
+  const mainGateY = -55.64;
+  const mainGateH = 2.90;
+  const mainGateThick = 0.085;
+  const mainBaseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
+
+  for (const spec of mainGatesSpec) {
+    const halfW = spec.totalW * 0.5 - 0.02;
+    const matLeaf = matWhiteGate;
+    const matRib = matWhiteRib;
+    const leaves = [];
+
+    for (const sideInfo of [
+      { hingeSide: -1, xHinge: spec.xStad - spec.totalW * 0.5, openAngle: -THREE.MathUtils.degToRad(95) },
+      { hingeSide: 1, xHinge: spec.xStad + spec.totalW * 0.5, openAngle: THREE.MathUtils.degToRad(95) },
+    ]) {
+      const hingeWorld = stadiumToWorld(sideInfo.xHinge, mainGateY, 0.0);
+      const pivot = new THREE.Group();
+      pivot.name = `InteractiveDoor_${spec.id}_${sideInfo.hingeSide < 0 ? 'L' : 'R'}`;
+      pivot.position.copy(hingeWorld);
+      pivot.rotation.y = mainBaseYaw;
+
+      const leafCx = -sideInfo.hingeSide * (halfW * 0.5);
+      const leafMesh = new THREE.Mesh(new THREE.BoxGeometry(halfW, mainGateH, mainGateThick), matLeaf);
+      leafMesh.position.set(leafCx, mainGateH * 0.5, 0);
+      leafMesh.castShadow = true;
+      leafMesh.receiveShadow = true;
+      pivot.add(leafMesh);
+
+      // Painéis metálicos verticais + travessa horizontal (fiel aos portões da foto real)
+      const nSlats = 8;
+      for (let si = 1; si < nSlats; si++) {
+        const sx = leafCx - halfW * 0.5 + (si / nSlats) * halfW;
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(0.032, mainGateH - 0.14, mainGateThick + 0.014), matRib);
+        slat.position.set(sx, mainGateH * 0.5, 0);
+        pivot.add(slat);
+      }
+      const midBrace = new THREE.Mesh(new THREE.BoxGeometry(halfW - 0.08, 0.055, mainGateThick + 0.018), matRib);
+      midBrace.position.set(leafCx, mainGateH * 0.5, 0);
+      pivot.add(midBrace);
+
+      const innerEdgeX = -sideInfo.hingeSide * (halfW - 0.16);
+      for (const faceSign of [-1, 1]) {
+        const latch = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.036), matHandle);
+        latch.position.set(innerEdgeX, 1.15, faceSign * (mainGateThick * 0.5 + 0.02));
+        pivot.add(latch);
+      }
+      for (const hy of [0.35, 1.48, 2.62]) {
+        const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.14, 8), matHinge);
+        hinge.position.set(0, hy, 0);
+        pivot.add(hinge);
+      }
+
+      scene.add(pivot);
+      leaves.push({
+        pivot,
+        hingeWorld,
+        baseYaw: mainBaseYaw,
+        hingeSide: sideInfo.hingeSide,
+        width: halfW,
+        height: mainGateH,
+        thick: mainGateThick,
+        openAngle: sideInfo.openAngle,
+        angle: 0,
+      });
+    }
+
+    interactiveDoors.push({
+      id: spec.id,
+      label: spec.label,
+      isGate: true,
+      centerWorld: stadiumToWorld(spec.xStad, mainGateY, 1.45),
+      interactRadius: spec.totalW * 0.5 + 1.8,
+      leaves,
+      angle: 0,
+      isOpen: false,
+    });
+  }
 }
 
 function playDoorSound(opening) {
@@ -762,7 +866,7 @@ function updateDoorPrompt() {
 
 function updateInteractiveDoors(dt) {
   let nearest = null;
-  let nearestDist = 4.2;
+  let nearestScore = Infinity;
   const eyeX = player.position.x;
   const eyeY = player.position.y + player.eyeHeight;
   const eyeZ = player.position.z;
@@ -770,16 +874,29 @@ function updateInteractiveDoors(dt) {
 
   for (let i = 0; i < interactiveDoors.length; i++) {
     const d = interactiveDoors[i];
-    const targetAngle = d.isOpen ? d.openAngle : 0;
-    if (Math.abs(targetAngle - d.angle) > 0.0005) {
-      d.angle += (targetAngle - d.angle) * lerpK;
-      d.pivot.rotation.y = d.baseYaw + d.angle;
-      markShadowsDirty();
+    if (d.leaves) {
+      for (let li = 0; li < d.leaves.length; li++) {
+        const leaf = d.leaves[li];
+        const targetAngle = d.isOpen ? leaf.openAngle : 0;
+        if (Math.abs(targetAngle - leaf.angle) > 0.0005) {
+          leaf.angle += (targetAngle - leaf.angle) * lerpK;
+          leaf.pivot.rotation.y = leaf.baseYaw + leaf.angle;
+          markShadowsDirty();
+        }
+      }
+    } else {
+      const targetAngle = d.isOpen ? d.openAngle : 0;
+      if (Math.abs(targetAngle - d.angle) > 0.0005) {
+        d.angle += (targetAngle - d.angle) * lerpK;
+        d.pivot.rotation.y = d.baseYaw + d.angle;
+        markShadowsDirty();
+      }
     }
 
+    const maxR = d.interactRadius ?? 4.2;
     const dist = Math.hypot(eyeX - d.centerWorld.x, eyeY - d.centerWorld.y, eyeZ - d.centerWorld.z);
-    if (dist < nearestDist) {
-      nearestDist = dist;
+    if (dist < maxR && dist < nearestScore) {
+      nearestScore = dist;
       nearest = d;
     }
   }
@@ -2920,51 +3037,55 @@ function resolveCollisions() {
 
   // Colisão dinâmica contra as portas/portões articulados (bloqueiam quando fechados, liberam passagem quando abertos!)
   for (let i = 0; i < interactiveDoors.length; i++) {
-    const d = interactiveDoors[i];
-    const doorW = d.width ?? DOOR_W;
-    const doorH = d.height ?? DOOR_H;
-    const doorThick = d.thick ?? DOOR_THICK;
-    const doorBaseY = d.hingeWorld.y;
-    if (worldStart.y - PLAYER_RADIUS > doorBaseY + doorH + 0.05 || worldEnd.y + PLAYER_RADIUS < doorBaseY) {
-      continue;
-    }
-    const dx = worldStart.x - d.hingeWorld.x;
-    const dz = worldStart.z - d.hingeWorld.z;
-    if (dx * dx + dz * dz > (doorW + PLAYER_RADIUS + 0.4) ** 2) {
-      continue;
-    }
-    const theta = d.baseYaw + d.angle;
-    const c = Math.cos(theta);
-    const s = Math.sin(theta);
-    const lx = dx * c - dz * s;
-    const lz = dx * s + dz * c;
-
-    const minX = d.hingeSide > 0 ? -doorW : 0;
-    const maxX = d.hingeSide > 0 ? 0 : doorW;
-    const halfT = doorThick * 0.5;
-    const clx = Math.max(minX, Math.min(maxX, lx));
-    const clz = Math.max(-halfT, Math.min(halfT, lz));
-    const ex = lx - clx;
-    const ez = lz - clz;
-    const distSq = ex * ex + ez * ez;
-
-    if (distSq < PLAYER_RADIUS * PLAYER_RADIUS) {
-      let plx = 0;
-      let plz = 0;
-      if (distSq > 1e-8) {
-        const dist = Math.sqrt(distSq);
-        const push = PLAYER_RADIUS - dist;
-        plx = (ex / dist) * push;
-        plz = (ez / dist) * push;
-      } else {
-        plz = (lz >= 0 ? 1 : -1) * (PLAYER_RADIUS + halfT);
+    const doorEntry = interactiveDoors[i];
+    const leafList = doorEntry.leaves || [doorEntry];
+    for (let li = 0; li < leafList.length; li++) {
+      const d = leafList[li];
+      const doorW = d.width ?? DOOR_W;
+      const doorH = d.height ?? DOOR_H;
+      const doorThick = d.thick ?? DOOR_THICK;
+      const doorBaseY = d.hingeWorld.y;
+      if (worldStart.y - PLAYER_RADIUS > doorBaseY + doorH + 0.05 || worldEnd.y + PLAYER_RADIUS < doorBaseY) {
+        continue;
       }
-      const pwx = plx * c + plz * s;
-      const pwz = -plx * s + plz * c;
-      worldStart.x += pwx;
-      worldStart.z += pwz;
-      worldEnd.x += pwx;
-      worldEnd.z += pwz;
+      const dx = worldStart.x - d.hingeWorld.x;
+      const dz = worldStart.z - d.hingeWorld.z;
+      if (dx * dx + dz * dz > (doorW + PLAYER_RADIUS + 0.4) ** 2) {
+        continue;
+      }
+      const theta = d.baseYaw + d.angle;
+      const c = Math.cos(theta);
+      const s = Math.sin(theta);
+      const lx = dx * c - dz * s;
+      const lz = dx * s + dz * c;
+
+      const minX = d.hingeSide > 0 ? -doorW : 0;
+      const maxX = d.hingeSide > 0 ? 0 : doorW;
+      const halfT = doorThick * 0.5;
+      const clx = Math.max(minX, Math.min(maxX, lx));
+      const clz = Math.max(-halfT, Math.min(halfT, lz));
+      const ex = lx - clx;
+      const ez = lz - clz;
+      const distSq = ex * ex + ez * ez;
+
+      if (distSq < PLAYER_RADIUS * PLAYER_RADIUS) {
+        let plx = 0;
+        let plz = 0;
+        if (distSq > 1e-8) {
+          const dist = Math.sqrt(distSq);
+          const push = PLAYER_RADIUS - dist;
+          plx = (ex / dist) * push;
+          plz = (ez / dist) * push;
+        } else {
+          plz = (lz >= 0 ? 1 : -1) * (PLAYER_RADIUS + halfT);
+        }
+        const pwx = plx * c + plz * s;
+        const pwz = -plx * s + plz * c;
+        worldStart.x += pwx;
+        worldStart.z += pwz;
+        worldEnd.x += pwx;
+        worldEnd.z += pwz;
+      }
     }
   }
 
@@ -3424,8 +3545,8 @@ function updatePlayer(dt) {
   } else {
     const canalInfo = getCanalDistanceAndFlow(player.position.x, player.position.z);
     const inCanalXZ =
-      player.position.z >= -195.0 &&
-      player.position.z <= 225.0 &&
+      player.position.z >= -148.0 &&
+      player.position.z <= 218.5 &&
       canalInfo.dist <= CANAL_HALF_WIDTH - 0.15;
 
     const wasInWater = player.inWater;
@@ -3581,6 +3702,47 @@ function updatePlayer(dt) {
       }
 
       updateWaterImmersion(false, false);
+    }
+  }
+
+  // Limita caminhada, nado e voo para não ultrapassar os 4 recortes do mapa (Oeste, Leste, Sul e Norte)
+  const eastMaxX = getEastMapMaxX(player.position.z);
+  if (player.position.x > eastMaxX) {
+    player.position.x = eastMaxX;
+    if (player.velocity.x > 0) player.velocity.x = 0;
+  }
+  const stadPos = worldToStadiumXZ(player.position.x, player.position.z);
+  if (stadPos.y < WEST_MAP_MIN_U) {
+    const push = WEST_MAP_MIN_U - stadPos.y;
+    player.position.x += push * COS_AZ;
+    player.position.z += push * SIN_AZ;
+    const vn = player.velocity.x * COS_AZ + player.velocity.z * SIN_AZ;
+    if (vn < 0) {
+      player.velocity.x -= vn * COS_AZ;
+      player.velocity.z -= vn * SIN_AZ;
+    }
+  }
+  const clampedU = Math.max(WEST_MAP_MIN_U, stadPos.y);
+  const southMinV = getSouthMapMinV(clampedU);
+  const northMaxV = getNorthMapMaxV(clampedU);
+  const curV = -stadPos.x;
+  if (curV < southMinV) {
+    const pushNorth = southMinV - curV;
+    player.position.x += pushNorth * SIN_AZ;
+    player.position.z -= pushNorth * COS_AZ;
+    const vnSouth = player.velocity.x * SIN_AZ - player.velocity.z * COS_AZ;
+    if (vnSouth < 0) {
+      player.velocity.x -= vnSouth * SIN_AZ;
+      player.velocity.z += vnSouth * COS_AZ;
+    }
+  } else if (curV > northMaxV) {
+    const pushSouth = curV - northMaxV;
+    player.position.x -= pushSouth * SIN_AZ;
+    player.position.z += pushSouth * COS_AZ;
+    const vnNorth = player.velocity.x * SIN_AZ - player.velocity.z * COS_AZ;
+    if (vnNorth > 0) {
+      player.velocity.x -= vnNorth * SIN_AZ;
+      player.velocity.z += vnNorth * COS_AZ;
     }
   }
 
