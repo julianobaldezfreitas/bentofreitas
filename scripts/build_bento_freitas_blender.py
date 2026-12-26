@@ -345,6 +345,49 @@ def make_entrance_wall_material():
     return _make_packed_tex_material("Mat_Entrance_CoralRed", "Entrance_CoralRed_Tex", arr, roughness=0.84)
 
 
+def make_pavilhao_window_material():
+    """Realistic 4-pane sliding aluminum office window texture with vertical blinds & sky reflection."""
+    w, h = 512, 160
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    u = xx / max(1, w - 1)
+    v = yy / max(1, h - 1)  # 0 bottom .. 1 top
+
+    # Cool sky-reflective dark interior glass gradient
+    sky_refl = 0.08 + 0.18 * (v ** 1.35) + 0.04 * np.sin(u * 9.0 + v * 5.0)
+    r = np.clip(0.08 + sky_refl * 0.55, 0.06, 0.34)
+    g = np.clip(0.11 + sky_refl * 0.72, 0.09, 0.42)
+    b = np.clip(0.15 + sky_refl * 0.92, 0.12, 0.54)
+
+    # Vertical office blinds (persianas verticais) visible behind glass on side & right panes (as in Street View!)
+    slat = 0.5 + 0.5 * np.sin(u * w * 0.65)
+    blind_mask = (
+        ((u >= 0.02) & (u <= 0.21))
+        | ((u >= 0.56) & (u <= 0.97))
+    ) & (v >= 0.05) & (v <= 0.95)
+    blind_r = 0.56 + 0.09 * slat + 0.05 * v
+    blind_g = 0.58 + 0.09 * slat + 0.06 * v
+    blind_b = 0.61 + 0.08 * slat + 0.07 * v
+    r = np.where(blind_mask, r * 0.32 + blind_r * 0.68, r)
+    g = np.where(blind_mask, g * 0.32 + blind_g * 0.68, g)
+    b = np.where(blind_mask, b * 0.32 + blind_b * 0.68, b)
+
+    # Subtle internal pane sash overlap highlights (matches 4-leaf sliding windows)
+    for pu in (0.245, 0.50, 0.755):
+        stile = np.abs(u - pu) < 0.008
+        r = np.where(stile, 0.76, r)
+        g = np.where(stile, 0.78, g)
+        b = np.where(stile, 0.80, b)
+
+    # Top/bottom recessed track shadow
+    track = (v < 0.05) | (v > 0.94)
+    r = np.where(track, r * 0.42, r)
+    g = np.where(track, g * 0.42, g)
+    b = np.where(track, b * 0.42, b)
+
+    arr = np.stack([r, g, b, np.ones_like(r)], axis=-1).astype(np.float32)
+    return _make_packed_tex_material("Mat_Pavilhao_WinGlass", "Pavilhao_WinGlass_Tex", arr, roughness=0.14, metallic=0.22)
+
+
 def make_geb_crest_material():
     """Grêmio Esportivo Brasil (Xavante) official crest centered inside the black entrance plaque."""
     plaque_path = os.path.join(ROOT_DIR, "scripts", "assets", "geb_crest_plaque.png")
@@ -482,6 +525,72 @@ def add_plaque_box(name, center, width_x, depth_y, height_z, mat, parent=None, c
     if parent is not None:
         obj.parent = parent
     return obj
+
+
+def add_pavilhao_window(prefix, center, width, height, num_panes, mats, rot_z=0.0, parent=None, collection=None):
+    """Builds a 3D recessed aluminum-framed sliding window (4 panes default) with vertical mullions and glazed pane."""
+    cx, cy, cz = center
+    c_rot, s_rot = math.cos(rot_z), math.sin(rot_z)
+
+    def place_off(dx, dy, dz):
+        return (cx + dx * c_rot - dy * s_rot, cy + dx * s_rot + dy * c_rot, cz + dz)
+
+    frame_t = min(0.065, height * 0.10)
+    mullion_w = min(0.042, height * 0.07)
+    frame_d = 0.095
+    inner_w = max(0.20, width - frame_t * 2.0)
+    inner_h = max(0.14, height - frame_t * 2.0)
+
+    # Glass slab safely in front of wall face (-0.055) and behind 3D aluminum frame (-0.075)
+    glass_loc = place_off(0.0, -0.050, 0.0)
+    glass = add_plaque_box(f"{prefix}_Glass", glass_loc, inner_w + 0.02, 0.028, inner_h + 0.02, mats["pav_win_glass"], parent=parent, collection=collection)
+    if abs(rot_z) > 1e-4:
+        glass.rotation_euler = Euler((0.0, 0.0, rot_z), "XYZ")
+
+    # 3D perimeter anodized aluminum frame (sill, head, left/right stiles)
+    add_box(f"{prefix}_FrameT", place_off(0.0, -0.055, height * 0.5 - frame_t * 0.5), (width, frame_d, frame_t), mats["aluminum"], rot_z=rot_z, parent=parent, collection=collection)
+    add_box(f"{prefix}_FrameB", place_off(0.0, -0.062, -height * 0.5 + frame_t * 0.5), (width + 0.04, frame_d + 0.025, frame_t), mats["aluminum"], rot_z=rot_z, parent=parent, collection=collection)
+    add_box(f"{prefix}_FrameL", place_off(-width * 0.5 + frame_t * 0.5, -0.055, 0.0), (frame_t, frame_d, inner_h), mats["aluminum"], rot_z=rot_z, parent=parent, collection=collection)
+    add_box(f"{prefix}_FrameR", place_off(+width * 0.5 - frame_t * 0.5, -0.055, 0.0), (frame_t, frame_d, inner_h), mats["aluminum"], rot_z=rot_z, parent=parent, collection=collection)
+
+    # Vertical sliding sash mullions dividing the window into num_panes panes (4 panes in real Pavilhão Social)
+    n_p = max(2, int(num_panes))
+    for mi in range(1, n_p):
+        mx = -inner_w * 0.5 + (mi / float(n_p)) * inner_w
+        add_box(f"{prefix}_Mullion_{mi}", place_off(mx, -0.060, 0.0), (mullion_w, 0.075, inner_h), mats["aluminum"], rot_z=rot_z, parent=parent, collection=collection)
+
+
+def add_pavilhao_ac(prefix, center, mats, rot_z=0.0, is_window_ac=False, parent=None, collection=None):
+    """Builds a compact exterior split condenser (with circular fan grille & brackets) or recessed window AC unit."""
+    cx, cy, cz = center
+    c_rot, s_rot = math.cos(rot_z), math.sin(rot_z)
+
+    def place_off(dx, dy, dz):
+        return (cx + dx * c_rot - dy * s_rot, cy + dx * s_rot + dy * c_rot, cz + dz)
+
+    if is_window_ac:
+        add_box(f"{prefix}_Body", place_off(0.0, -0.18, 0.0), (0.68, 0.34, 0.44), mats["building_cream"], rot_z=rot_z, parent=parent, collection=collection, bevel=0.015)
+        add_box(f"{prefix}_Grille", place_off(0.0, -0.355, 0.0), (0.58, 0.03, 0.34), mats["concrete_dark"], rot_z=rot_z, parent=parent, collection=collection)
+    else:
+        add_box(f"{prefix}_Body", place_off(0.0, -0.22, 0.0), (0.76, 0.34, 0.50), mats["building_cream"], rot_z=rot_z, parent=parent, collection=collection, bevel=0.015)
+        # Circular fan grille offset to the left side matching real split condensers in photo 1
+        add_cylinder(
+            f"{prefix}_Fan",
+            place_off(-0.14, -0.395, 0.0),
+            0.185,
+            0.03,
+            mats["steel_dark"],
+            segments=12,
+            rot=(math.pi / 2.0, 0.0, rot_z),
+            parent=parent,
+            collection=collection,
+            smooth=False,
+        )
+        for sx in (-0.26, +0.26):
+            add_box(f"{prefix}_BracketH_{sx:.2f}", place_off(sx, -0.20, -0.28), (0.045, 0.38, 0.05), mats["steel_dark"], rot_z=rot_z, parent=parent, collection=collection)
+            add_box(f"{prefix}_BracketV_{sx:.2f}", place_off(sx, -0.02, -0.36), (0.045, 0.05, 0.18), mats["steel_dark"], rot_z=rot_z, parent=parent, collection=collection)
+        # Conduit tube rising cleanly up to the window sill
+        add_box(f"{prefix}_Pipe", place_off(0.32, -0.04, 0.42), (0.04, 0.04, 0.44), mats["white"], rot_z=rot_z, parent=parent, collection=collection)
 
 
 # ---------------------------------------------------------------------------
@@ -3062,6 +3171,7 @@ def main():
         "checker_paver": make_checker_paver_material(),
         "shutter_white": make_rollup_shutter_material(),
         "geb_crest": make_geb_crest_material(),
+        "pav_win_glass": make_pavilhao_window_material(),
         "chainlink_mesh": make_chainlink_mesh_material(),
         "corner_flag": make_material("Mat_CornerFlag", (0.72, 0.08, 0.09), roughness=0.78),
         "yellow_gate": make_material("Mat_Yellow_Gate", (0.96, 0.80, 0.06), roughness=0.45, metallic=0.25),
@@ -3081,6 +3191,7 @@ def main():
         "yellow_road": make_material("Mat_Road_Yellow", (0.88, 0.68, 0.10), roughness=0.85),
         "ciclovia_red": make_material("Mat_Ciclovia_Red", (0.52, 0.17, 0.13), roughness=0.90),
         "metal_roof": make_material("Mat_Metal_Roof", (0.68, 0.70, 0.72), roughness=0.45, metallic=0.55),
+        "aluminum": make_material("Mat_Aluminum", (0.76, 0.78, 0.80), roughness=0.32, metallic=0.62),
         "glass_dark": make_material("Mat_Glass_Dark", (0.07, 0.11, 0.15), roughness=0.16, metallic=0.25),
         "pitch_win_glass": make_material("Mat_Pitch_Win_Glass", (0.72, 0.86, 0.94), roughness=0.08, metallic=0.12, alpha=0.22),
         "balcony_glass": make_material("Mat_Balcony_Glass", (0.52, 0.62, 0.68), roughness=0.14, metallic=0.18, alpha=0.55),
@@ -4280,10 +4391,10 @@ def main():
     add_box("Pavilhao_OuterBeamLong", (pav_cx, pav_y_outer + 0.35, colonnade_h - 0.05), (pav_len + 0.3, 0.65, 0.62), mats["apt_dark"], parent=stadium_root, collection=col, bevel=0.03)
 
     # 5E. ADVANCING UPPER STORIES AT y_stad = -59.8 OVERHANGING THE COLONNADE
-    # A mureta traseira sobe 1.08m acima da 14ª fileira (z = 13.25m) e uma placa horizontal de concreto sob a cobertura
-    # desce até z = 14.30m, deixando uma faixa pequena vazada (1.05m de altura) entre os 6 pilares (imagens reais)!
-    num_bays = 5
-    upper_wall_top_z = up_top_z + 1.08  # 13.25m (mureta atrás da 14ª fileira)
+    # Padrão autêntico (fotos reais): 3 cintas horizontais de concreto, janelas de correr de 4 folhas em alumínio
+    # com persianas sob as vigas, condensadores de AC, 6 mísulas/contrafortes com calhas escuras e cobertura metálica com terças/mãos-francesas!
+    num_bays = 8  # 8 vãos na fachada -> 6 janelas no 1º piso + 8 janelas no 2º piso + 8 minijanelas no último andar
+    upper_wall_top_z = 12.22  # 5cm acima da 14ª fileira (12.17m), deixando vão amplo de parede vermelha entre 2º piso e minijanelas!
     rg_x, rg_w, rg_h = 26.40, 2.05, 2.32
     rg_x0, rg_x1 = rg_x - rg_w * 0.5, rg_x + rg_w * 0.5  # 25.375 .. 27.425 (abertura do portão da rampa!)
     rg_z0, rg_z1 = 4.05, 4.05 + rg_h                        # 4.05 .. 6.37m
@@ -4292,7 +4403,10 @@ def main():
     add_box("Pavilhao_UpperFacade_R", ((rg_x1 + pav_x1) * 0.5, pav_y_outer + 0.25, colonnade_h + (upper_wall_top_z - colonnade_h) * 0.5), (pav_x1 - rg_x1, 0.55, upper_wall_top_z - colonnade_h), mats["red_brasil"], parent=stadium_root, collection=col)
     add_box("Pavilhao_UpperFacade_Sill", (rg_x, pav_y_outer + 0.25, (colonnade_h + rg_z0) * 0.5), (rg_w, 0.55, rg_z0 - colonnade_h), mats["red_brasil"], parent=stadium_root, collection=col)
     add_box("Pavilhao_UpperFacade_Header", (rg_x, pav_y_outer + 0.25, (rg_z1 + upper_wall_top_z) * 0.5), (rg_w, 0.55, upper_wall_top_z - rg_z1), mats["red_brasil"], parent=stadium_root, collection=col)
-    add_box("Pavilhao_RoofBackBeam", (pav_cx, pav_y_outer + 0.22, pav_h - 0.52), (pav_len + 0.4, 0.58, 1.05), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    # Massive upper concrete fascia (z=12.74..14.32, logo acima das minijanelas) + red parapet trim + coping
+    add_box("Pavilhao_RoofBackBeam", (pav_cx, pav_y_outer - 0.08, 13.53), (pav_len + 0.30, 0.56, 1.58), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    add_box("Pavilhao_RoofTopRedBand", (pav_cx, pav_y_outer - 0.08, 14.50), (pav_len + 0.30, 0.56, 0.38), mats["red_brasil"], parent=stadium_root, collection=col)
+    add_box("Pavilhao_RoofTopCoping", (pav_cx, pav_y_outer - 0.08, 14.77), (pav_len + 0.34, 0.60, 0.16), mats["concrete_weathered"], parent=stadium_root, collection=col)
 
     def add_yz_end_wall(wname, x_center, thick, pts_yz, mat):
         bm_w = bmesh.new()
@@ -4324,7 +4438,7 @@ def main():
         (low_y_end, mid_z_top),
         (up_y_start, up_base_z),
         (up_y_back, up_top_z),
-        (pav_y_outer + 0.45, up_top_z),
+        (pav_y_outer + 0.45, upper_wall_top_z),
     ]
     # SouthEnd opens ground-level concourse archway (y in [-55.4, -48.6], z in [0, 3.70]) connecting entrance gates to Pavilhão Social!
     south_end_slope_pts = [
@@ -4335,7 +4449,7 @@ def main():
         (low_y_end, mid_z_top),
         (up_y_start, up_base_z),
         (up_y_back, up_top_z),
-        (pav_y_outer + 0.45, up_top_z),
+        (pav_y_outer + 0.45, upper_wall_top_z),
     ]
     slope_dy = up_y_start - up_y_back
     slope_dz = up_top_z - up_base_z
@@ -4343,8 +4457,9 @@ def main():
     slope_ang = math.atan2(slope_dz, slope_dy)  # inclinação natural ~29.8°
     for end_tag, end_x, pts_wall in (("SouthEnd", pav_cx + pav_len / 2.0 - 0.24, south_end_slope_pts), ("NorthEnd", pav_cx - pav_len / 2.0 + 0.24, end_slope_pts)):
         add_yz_end_wall(f"Pavilhao_{end_tag}_SlopeWall", end_x, 0.46, pts_wall, mats["red_brasil"])
-        # Cinta horizontal cinza de concreto atravessando a parede lateral exatamente como na imagem 2!
-        add_box(f"Pavilhao_{end_tag}_MidBelt", (end_x, -55.40, 7.45), (0.52, 8.70, 0.34), mats["concrete_weathered"], parent=stadium_root, collection=col)
+        # Cintas horizontais cinza de concreto atravessando a parede lateral (conforme foto real 2)
+        add_box(f"Pavilhao_{end_tag}_ColTopBelt", (end_x, col_cy, 3.92), (0.52, col_depth + 0.25, 0.26), mats["concrete_weathered"], parent=stadium_root, collection=col)
+        add_box(f"Pavilhao_{end_tag}_MidBelt", (end_x, -55.45, 7.30), (0.54, 8.95, 0.40), mats["concrete_weathered"], parent=stadium_root, collection=col)
         # Borda inclinada cinza de acabamento sob o guarda-corpo (-slope_ang desce no sentido +Y do campo)
         add_box(f"Pavilhao_{end_tag}_SlopeCoping", (end_x, (up_y_start + up_y_back) * 0.5, (up_base_z + up_top_z) * 0.5 - 0.08), (0.54, slope_len + 0.1, 0.30), mats["concrete_weathered"], rot_x=-slope_ang, parent=stadium_root, collection=col)
         add_box(f"Pavilhao_{end_tag}_ColBeam", (end_x, col_cy, colonnade_h - 0.05), (0.55, col_depth + 0.2, 0.58), mats["apt_dark"], parent=stadium_root, collection=col)
@@ -4360,43 +4475,87 @@ def main():
         add_box(f"Pav_GroundToUpper_Step_{gi:02d}", (sx_step, -50.6, sz_top * 0.5), ((gx_end - gx_start) / n_pav_gsteps + 0.04, 1.85, max(0.20, sz_top)), mats["concrete"], parent=stadium_root, collection=col)
     add_box("Pav_GroundToUpper_Landing", (50.2, -51.6, 4.00), (2.2, 2.2, 0.12), mats["concrete_weathered"], parent=stadium_root, collection=col)
 
-    roof_depth = abs(pav_y_outer - up_y_start) + 4.4
-    roof_cy = (up_y_start + pav_y_outer) / 2.0 + 1.5
+    roof_y_back, roof_y_front = -60.20, -46.80
+    roof_depth = roof_y_front - roof_y_back  # 13.40m
+    roof_cy = (roof_y_back + roof_y_front) * 0.5  # -53.50
+    roof_cz = 14.92
+    roof_tilt_rad = math.radians(6.0)  # Inclinação real para cima em direção ao gramado (+Y)
     for i in range(num_bays + 1):
         px = pav_cx - pav_len / 2.0 + i * (pav_len / num_bays)
         # Ground-level dark-grey square colonnade column at y_stad = -59.5 (open between columns!)
-        add_box(f"Pavilhao_ColPillar_{i}", (px, pav_y_outer + 0.35, colonnade_h * 0.5), (0.58, 0.58, colonnade_h), mats["apt_dark"], parent=stadium_root, collection=col, bevel=0.03)
+        add_box(f"Pavilhao_ColPillar_{i}", (px, pav_y_outer + 0.35, colonnade_h * 0.5), (0.48, 0.54, colonnade_h), mats["apt_dark"], parent=stadium_root, collection=col, bevel=0.03)
         # Transverse dark-grey ceiling beam spanning from outer column to inner recessed wall
-        add_box(f"Pavilhao_TransBeam_{i}", (px, col_cy, colonnade_h - 0.05), (0.48, col_depth, 0.52), mats["apt_dark"], parent=stadium_root, collection=col, bevel=0.02)
-        # Upper weathered grey concrete structural pier/buttress column rising ALL the way to the roof through the open upper gallery!
-        add_box(f"Pavilhao_UpperButtress_{i}", (px, pav_y_outer - 0.05, colonnade_h + (pav_h - colonnade_h) * 0.5 + 0.15), (0.66, 0.86, (pav_h - colonnade_h) + 0.5), mats["concrete_weathered"], parent=stadium_root, collection=col, bevel=0.03)
-        # Cantilevered concrete roof ribs
-        add_box(f"Pavilhao_RoofRib_{i}", (px, roof_cy, pav_h + 0.45), (0.62, roof_depth + 0.8, 0.95), mats["concrete_weathered"], rot_x=math.radians(3.0), parent=stadium_root, collection=col, bevel=0.03)
+        add_box(f"Pavilhao_TransBeam_{i}", (px, col_cy, colonnade_h - 0.05), (0.42, col_depth, 0.52), mats["apt_dark"], parent=stadium_root, collection=col, bevel=0.02)
+        # Vertical weathered concrete pilaster running smoothly up to the roof haunch (NO mid-upper horizontal belt!)
+        add_box(f"Pavilhao_Pilaster_{i}", (px, -59.635, 7.86), (0.42, 0.77, 8.32), mats["concrete_weathered"], parent=stadium_root, collection=col, bevel=0.02)
+        # Dark vertical downspout pipe hugging the corner between red wall (-59.825) and concrete pilaster (-60.02)
+        add_cylinder(
+            f"Pavilhao_DrainPipe_{i}",
+            (px - 0.25, -59.88, 6.20),
+            0.048,
+            12.10,
+            mats["apt_dark"],
+            segments=10,
+            parent=stadium_root,
+            collection=col,
+        )
+        # Sculpted cantilevered concrete upper fin (mísula 45° começando em z=12.02 + topo alto + caimento sobre a cobertura!)
+        fin_pts = [
+            (-60.02, 12.00),
+            (-61.08, 13.08),
+            (-61.08, 16.20),
+            (-54.20, 15.80),
+            (-47.20, 15.52),
+            (-47.20, 15.32),
+            (-54.20, 14.48),
+            (-59.35, 14.12),
+            (-59.35, 12.00),
+        ]
+        add_yz_end_wall(f"Pavilhao_UpperFin_{i}", px, 0.40, fin_pts, mats["concrete_weathered"])
+        # Cantilevered under-roof steel struts (mãos-francesas metálicas escuras sob a cobertura metálica na imagem 2!)
+        for sy0, sz0, sy1, sz1, stag in (
+            (-52.80, 14.35, -49.50, 15.26, "A"),
+            (-50.80, 14.70, -47.25, 15.48, "B"),
+        ):
+            s_dy, s_dz = sy1 - sy0, sz1 - sz0
+            s_len = math.hypot(s_dy, s_dz)
+            s_ang = math.atan2(s_dz, s_dy)
+            add_box(f"Pavilhao_RoofStrut{stag}_{i}", (px, (sy0 + sy1) * 0.5, (sz0 + sz1) * 0.5), (0.06, s_len, 0.075), mats["steel_dark"], rot_x=s_ang, parent=stadium_root, collection=col)
 
-    # Horizontal concrete floor bands + 2 levels of ribbon windows & exterior AC units matching Street View photo (imagem 2)!
-    for band_z in (7.45, 13.05):
-        add_box(f"Pavilhao_FloorBand_{band_z:.1f}", (pav_cx, pav_y_outer - 0.04, band_z), (pav_len + 0.2, 0.22, 0.42), mats["concrete_weathered"], parent=stadium_root, collection=col)
-    for floor_z in (5.55, 9.65):
-        for bay in range(num_bays):
-            bx = pav_cx - pav_len / 2.0 + (bay + 0.5) * (pav_len / num_bays)
-            if floor_z == 5.55 and bay == 0:
-                # No vão norte do 2º pavimento (topo da rampa) fica o portão de acesso ao Pavilhão + janela menor ao lado
-                add_box("Pavilhao_WinFrame_5.55_0", (28.80, pav_y_outer - 0.02, 5.55), (1.90, 0.14, 1.75), mats["white"], parent=stadium_root, collection=col)
-                add_box("Pavilhao_Win_5.55_0", (28.80, pav_y_outer - 0.08, 5.55), (1.65, 0.12, 1.48), mats["glass_dark"], parent=stadium_root, collection=col)
-                continue
-            add_box(f"Pavilhao_WinFrame_{floor_z}_{bay}", (bx, pav_y_outer - 0.02, floor_z), (4.85, 0.14, 1.75), mats["white"], parent=stadium_root, collection=col)
-            add_box(f"Pavilhao_Win_{floor_z}_{bay}", (bx, pav_y_outer - 0.08, floor_z), (4.55, 0.12, 1.48), mats["glass_dark"], parent=stadium_root, collection=col)
-            add_box(f"Pavilhao_AC_{floor_z}_{bay}", (bx + 1.8, pav_y_outer - 0.30, floor_z - 0.65), (0.72, 0.40, 0.48), mats["white"], parent=stadium_root, collection=col)
+    # APENAS cinta do térreo (3.92) e cinta do 1º piso (7.30); SEM cinta cinza acima do 2º piso (conforme foto real 2!)
+    add_box("Pavilhao_FloorBand_4.0", (pav_cx, pav_y_outer - 0.04, 3.92), (pav_len + 0.2, 0.22, 0.24), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    add_box("Pavilhao_FloorBand_7.3", (pav_cx, pav_y_outer - 0.05, 7.30), (pav_len + 0.2, 0.24, 0.40), mats["concrete_weathered"], parent=stadium_root, collection=col)
 
-    add_box("Pavilhao_RoofSlab", (pav_cx, roof_cy, pav_h + 0.22), (pav_len + 1.2, roof_depth, 0.34), mats["concrete_weathered"], rot_x=math.radians(3.0), parent=stadium_root, collection=col, bevel=0.03)
+    win_wall_y = pav_y_outer  # -59.80 -> glass front at -59.864, frame front at -59.902 (wall front -59.825)
+    for bay in range(num_bays):
+        bx = pav_cx - pav_len / 2.0 + (bay + 0.5) * (pav_len / num_bays)
+        # 1º piso acima da galeria (logo abaixo da cinta 7.30 -> z = 5.82 .. 7.10): 6 janelas nos vãos 2..7!
+        if bay >= 2:
+            add_pavilhao_window(f"Pavilhao_Win_F1_{bay}", (bx, win_wall_y, 6.46), 2.55, 1.28, 4, mats, parent=stadium_root, collection=col)
+            ac_x = bx + (-0.65 if bay % 2 == 0 else 0.65)
+            add_pavilhao_ac(f"Pavilhao_AC_F1_{bay}", (ac_x, win_wall_y, 5.08), mats, is_window_ac=(bay % 2 == 1), parent=stadium_root, collection=col)
+        # 2º piso (rebaixado para z = 8.42 .. 9.66, deixando grande vão contínuo de parede vermelha até z = 12.22!): 8 janelas!
+        add_pavilhao_window(f"Pavilhao_Win_F2_{bay}", (bx, win_wall_y, 9.04), 2.55, 1.24, 4, mats, parent=stadium_root, collection=col)
+        if bay >= 2:
+            ac2_x = bx + (0.70 if bay % 2 == 0 else -0.70)
+            add_pavilhao_ac(f"Pavilhao_AC_F2_{bay}", (ac2_x, win_wall_y, 7.98), mats, is_window_ac=False, parent=stadium_root, collection=col)
+        # 3º piso / último andar: minijanelas bem baixinhas (0.52m) encostadas sob a testeira de concreto (z = 12.22 .. 12.74)!
+        add_pavilhao_window(f"Pavilhao_Win_F3_{bay}", (bx, pav_y_outer + 0.02, 12.48), 2.75, 0.52, 4, mats, parent=stadium_root, collection=col)
+
+    # Corrugated metal canopy deck tilted +6° + longitudinal dark steel purlins under overhang (imagem 2!)
+    add_box("Pavilhao_RoofSlab", (pav_cx, roof_cy, roof_cz), (pav_len + 1.0, roof_depth, 0.16), mats["metal_roof"], rot_x=roof_tilt_rad, parent=stadium_root, collection=col)
+    for pi, py_purlin in enumerate(np.linspace(-54.2, -47.2, 5)):
+        pz_purlin = roof_cz + (py_purlin - roof_cy) * math.tan(roof_tilt_rad) - 0.11
+        add_box(f"Pavilhao_RoofPurlin_{pi}", (pav_cx, float(py_purlin), pz_purlin), (pav_len + 0.8, 0.09, 0.10), mats["steel_dark"], rot_x=roof_tilt_rad, parent=stadium_root, collection=col)
+
     # Suporte metálico vazado elevado com fileira de 14 refletores na cobertura do Pavilhão Social (imagens 1 e 3!)
-    roof_front_y = roof_cy + roof_depth / 2.0 - 0.55
+    roof_front_y = roof_y_front - 0.45
     rack_x0 = pav_cx - pav_len / 2.0 + 1.4
     rack_x1 = pav_cx + pav_len / 2.0 - 3.6
     rack_cx = (rack_x0 + rack_x1) * 0.5
     rack_len = rack_x1 - rack_x0
-    rack_z_bot = pav_h + 0.55
-    rack_h = 1.65
+    rack_z_bot = roof_cz + (roof_front_y - roof_cy) * math.tan(roof_tilt_rad) + 0.08
+    rack_h = 1.55
     rack_z_top = rack_z_bot + rack_h
     add_box("Pavilhao_LightRack_TopBar", (rack_cx, roof_front_y, rack_z_top), (rack_len, 0.08, 0.08), mats["steel_dark"], parent=stadium_root, collection=col)
     add_box("Pavilhao_LightRack_BotBar", (rack_cx, roof_front_y, rack_z_bot + 0.15), (rack_len, 0.08, 0.08), mats["steel_dark"], parent=stadium_root, collection=col)

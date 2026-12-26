@@ -20,8 +20,8 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=121';
-const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=121';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=125';
+const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=125';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Limites oeste, leste, sul e norte do mapa recortado (atrás das 4 bordas construídas)
