@@ -20,8 +20,8 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=140';
-const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=140';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=151';
+const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=151';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Limites oeste, leste, sul e norte do mapa recortado (atrás das 4 bordas construídas)
@@ -686,11 +686,6 @@ function createSouthEmergencyDoors() {
     pavPivot.add(bar);
   }
 
-  for (const faceSign of [-1, 1]) {
-    const latch = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.045, 0.045), matHandle);
-    latch.position.set(pavGateW - 0.14, pavGateH * 0.48, faceSign * (pavGateThick * 0.5 + 0.022));
-    pavPivot.add(latch);
-  }
   for (const hy of [0.35, 1.16, 1.98]) {
     const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.13, 8), matHinge);
     hinge.position.set(0, hy, 0);
@@ -1005,6 +1000,305 @@ function createSouthEmergencyDoors() {
     openDeg: 95,
   });
 
+  // 2 Portas de rua do setor das Cabines de Rádio (Rua Dr. João Pessoa -> parte interna abaixo das arquibancadas):
+  // - Porta Vermelha (Vão 8: x_stad = 7.16 ± 0.56, y_stad = -55.35)
+  // - Porta Preta (Vão 16: x_stad = -9.845 ± 0.56, y_stad = -55.35)
+  const matWestRedLeaf = new THREE.MeshStandardMaterial({ color: 0xb92222, roughness: 0.60, metalness: 0.14 });
+  const matWestRedInset = new THREE.MeshStandardMaterial({ color: 0x8d1818, roughness: 0.66, metalness: 0.12 });
+  const matWestBlackLeaf = new THREE.MeshStandardMaterial({ color: 0x1a1c21, roughness: 0.56, metalness: 0.34 });
+  const matWestBlackInset = new THREE.MeshStandardMaterial({ color: 0x101216, roughness: 0.64, metalness: 0.28 });
+  for (const wm of [matWestRedLeaf, matWestRedInset, matWestBlackLeaf, matWestBlackInset]) {
+    registerLitMaterial(wm);
+  }
+
+  for (const wSpec of [
+    {
+      id: 'WEST_RADIOS_RED_DOOR',
+      label: 'Porta Vermelha — Setor Cabines / Arquibancada Rádio',
+      xCx: 7.16,
+      doorW: 1.12,
+      doorH: 1.972,
+      baseZ: 0.148,
+      openDeg: 95,
+      matLeaf: matWestRedLeaf,
+      matPanel: matWestRedInset,
+    },
+    {
+      id: 'WEST_RADIOS_BLACK_DOOR',
+      label: 'Porta Preta — Setor Cabines / Arquibancada Rádio',
+      xCx: -9.845,
+      doorW: 1.12,
+      doorH: 1.972,
+      baseZ: 0.148,
+      openDeg: 88,
+      matLeaf: matWestBlackLeaf,
+      matPanel: matWestBlackInset,
+    },
+  ]) {
+    const dThick = 0.055;
+    const dBaseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
+    const hingeWorld = stadiumToWorld(wSpec.xCx - wSpec.doorW * 0.5, -55.35, wSpec.baseZ);
+    const centerWorld = stadiumToWorld(wSpec.xCx, -55.35, wSpec.baseZ + wSpec.doorH * 0.5);
+
+    const wPivot = new THREE.Group();
+    wPivot.name = `InteractiveDoor_${wSpec.id}`;
+    wPivot.position.copy(hingeWorld);
+    wPivot.rotation.y = dBaseYaw;
+
+    const leafCx = wSpec.doorW * 0.5;
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(wSpec.doorW, wSpec.doorH, dThick), wSpec.matLeaf);
+    leaf.position.set(leafCx, wSpec.doorH * 0.5, 0);
+    leaf.castShadow = true;
+    leaf.receiveShadow = true;
+    wPivot.add(leaf);
+
+    for (const faceSign of [-1, 1]) {
+      const zFace = faceSign * (dThick * 0.5 + 0.005);
+      const lowPanel = new THREE.Mesh(new THREE.BoxGeometry(wSpec.doorW - 0.22, 0.72, 0.012), wSpec.matPanel);
+      lowPanel.position.set(leafCx, 0.50, zFace);
+      wPivot.add(lowPanel);
+
+      const topPanel = new THREE.Mesh(new THREE.BoxGeometry(wSpec.doorW - 0.22, 0.74, 0.012), wSpec.matPanel);
+      topPanel.position.set(leafCx, 1.42, zFace);
+      wPivot.add(topPanel);
+    }
+
+    for (const hy of [0.28, 0.98, 1.70]) {
+      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.020, 0.11, 8), matHinge);
+      hinge.position.set(0, hy, 0);
+      wPivot.add(hinge);
+    }
+
+    scene.add(wPivot);
+    interactiveDoors.push({
+      id: wSpec.id,
+      label: wSpec.label,
+      isGate: false,
+      hingeSide: -1,
+      pivot: wPivot,
+      hingeWorld,
+      centerWorld,
+      baseYaw: dBaseYaw,
+      width: wSpec.doorW,
+      height: wSpec.doorH,
+      thick: dThick,
+      openAngle: THREE.MathUtils.degToRad(wSpec.openDeg),
+      angle: 0,
+      isOpen: false,
+    });
+  }
+
+  // 3 Portões pretos metálicos na Rua Dr. João Pessoa (entre muro de concreto/Studio Xavante e muro rosa das Cabines):
+  // - Os dois maiores da esquerda abrem em 2 folhas PARA FORA (-95° / +95° sobre a calçada)
+  // - O menor à direita abre em 1 folha para dentro como porta normal (+95°)
+  const matBlackMetalGate = new THREE.MeshStandardMaterial({ color: 0x16181d, roughness: 0.44, metalness: 0.62 });
+  const matBlackMetalRib = new THREE.MeshStandardMaterial({ color: 0x0d0f12, roughness: 0.36, metalness: 0.74 });
+  registerLitMaterial(matBlackMetalGate);
+  registerLitMaterial(matBlackMetalRib);
+
+  const nwYardY = -55.30;
+  const nwYardBaseZ = 0.17;
+  const nwYardYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
+
+  for (const gSpec of [
+    { id: 'NW_YARD_GATE_N', label: 'Portão Preto Norte (Acesso Pátio / Curva NW)', xCx: -68.79, totalW: 5.94, gateH: 2.88 },
+    { id: 'NW_YARD_GATE_S', label: 'Portão Preto Central (Acesso Pátio / Torre NW)', xCx: -61.91, totalW: 5.94, gateH: 2.88 },
+  ]) {
+    const halfW = gSpec.totalW * 0.5 - 0.02;
+    const gThick = 0.08;
+    const leaves = [];
+
+    for (const sideInfo of [
+      { hingeSide: -1, xHinge: gSpec.xCx - gSpec.totalW * 0.5, openAngle: -THREE.MathUtils.degToRad(95) },
+      { hingeSide: 1, xHinge: gSpec.xCx + gSpec.totalW * 0.5, openAngle: THREE.MathUtils.degToRad(95) },
+    ]) {
+      const hingeWorld = stadiumToWorld(sideInfo.xHinge, nwYardY, nwYardBaseZ);
+      const pivot = new THREE.Group();
+      pivot.name = `InteractiveDoor_${gSpec.id}_${sideInfo.hingeSide < 0 ? 'L' : 'R'}`;
+      pivot.position.copy(hingeWorld);
+      pivot.rotation.y = nwYardYaw;
+
+      const leafCx = -sideInfo.hingeSide * (halfW * 0.5);
+      const leafMesh = new THREE.Mesh(new THREE.BoxGeometry(halfW, gSpec.gateH, gThick), matBlackMetalGate);
+      leafMesh.position.set(leafCx, gSpec.gateH * 0.5, 0);
+      leafMesh.castShadow = true;
+      leafMesh.receiveShadow = true;
+      pivot.add(leafMesh);
+
+      const nSlats = 8;
+      for (let si = 0; si <= nSlats; si++) {
+        const sx = leafCx - halfW * 0.5 + (si / nSlats) * halfW;
+        const slatW = (si === 0 || si === nSlats) ? 0.055 : 0.032;
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(slatW, gSpec.gateH, gThick + 0.016), matBlackMetalRib);
+        slat.position.set(sx, gSpec.gateH * 0.5, 0);
+        pivot.add(slat);
+      }
+      for (const railY of [0.05, gSpec.gateH * 0.5, gSpec.gateH - 0.05]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(halfW, 0.06, gThick + 0.018), matBlackMetalRib);
+        rail.position.set(leafCx, railY, 0);
+        pivot.add(rail);
+      }
+
+      for (const hy of [0.32, gSpec.gateH * 0.5, gSpec.gateH - 0.32]) {
+        const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.13, 8), matHinge);
+        hinge.position.set(0, hy, 0);
+        pivot.add(hinge);
+      }
+
+      scene.add(pivot);
+      leaves.push({
+        pivot,
+        hingeWorld,
+        baseYaw: nwYardYaw,
+        hingeSide: sideInfo.hingeSide,
+        width: halfW,
+        height: gSpec.gateH,
+        thick: gThick,
+        openAngle: sideInfo.openAngle,
+        angle: 0,
+      });
+    }
+
+    interactiveDoors.push({
+      id: gSpec.id,
+      label: gSpec.label,
+      isGate: true,
+      centerWorld: stadiumToWorld(gSpec.xCx, nwYardY, nwYardBaseZ + gSpec.gateH * 0.5),
+      interactRadius: gSpec.totalW * 0.5 + 1.8,
+      leaves,
+      angle: 0,
+      isOpen: false,
+    });
+  }
+
+  // Portão/porta metálica preta menor (LB9: x_stad = -28.30): folha única abrindo para dentro como porta normal
+  {
+    const svcW = 1.72;
+    const svcH = 2.25;
+    const svcThick = 0.065;
+    const svcHingeWorld = stadiumToWorld(-28.30 - svcW * 0.5, nwYardY, nwYardBaseZ);
+    const svcCenterWorld = stadiumToWorld(-28.30, nwYardY, nwYardBaseZ + svcH * 0.5);
+
+    const svcPivot = new THREE.Group();
+    svcPivot.name = 'InteractiveDoor_NW_LOWWALL_SVC_DOOR';
+    svcPivot.position.copy(svcHingeWorld);
+    svcPivot.rotation.y = nwYardYaw;
+
+    const svcLeafCx = svcW * 0.5;
+    const svcLeaf = new THREE.Mesh(new THREE.BoxGeometry(svcW, svcH, svcThick), matBlackMetalGate);
+    svcLeaf.position.set(svcLeafCx, svcH * 0.5, 0);
+    svcLeaf.castShadow = true;
+    svcLeaf.receiveShadow = true;
+    svcPivot.add(svcLeaf);
+
+    for (let si = 0; si <= 5; si++) {
+      const sx = (si / 5) * svcW;
+      const slatW = (si === 0 || si === 5) ? 0.05 : 0.028;
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(slatW, svcH, svcThick + 0.014), matBlackMetalRib);
+      slat.position.set(sx, svcH * 0.5, 0);
+      svcPivot.add(slat);
+    }
+    for (const railY of [0.045, svcH * 0.5, svcH - 0.045]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(svcW, 0.05, svcThick + 0.016), matBlackMetalRib);
+      rail.position.set(svcLeafCx, railY, 0);
+      svcPivot.add(rail);
+    }
+
+    for (const hy of [0.30, 1.12, 1.94]) {
+      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.12, 8), matHinge);
+      hinge.position.set(0, hy, 0);
+      svcPivot.add(hinge);
+    }
+
+    scene.add(svcPivot);
+    interactiveDoors.push({
+      id: 'NW_LOWWALL_SVC_DOOR',
+      label: 'Portão Metálico Preto (Pátio Noroeste)',
+      isGate: true,
+      hingeSide: -1,
+      pivot: svcPivot,
+      hingeWorld: svcHingeWorld,
+      centerWorld: svcCenterWorld,
+      baseYaw: nwYardYaw,
+      width: svcW,
+      height: svcH,
+      thick: svcThick,
+      openAngle: THREE.MathUtils.degToRad(95),
+      angle: 0,
+      isOpen: false,
+    });
+  }
+
+  // Portão vazado ampliado de grades pretas em folha dupla (-52.36 .. -47.96): abre para fora (-90° / +90°) sem maçaneta
+  {
+    const barGateCx = -50.16;
+    const barGateTotalW = 4.08;
+    const barGateHalfW = barGateTotalW * 0.5 - 0.02;
+    const barGateH = 2.78;
+    const barGateThick = 0.06;
+    const barGateY = -55.34;
+    const barLeaves = [];
+
+    for (const sideInfo of [
+      { hingeSide: -1, xHinge: barGateCx - barGateTotalW * 0.5, openAngle: -THREE.MathUtils.degToRad(90) },
+      { hingeSide: 1, xHinge: barGateCx + barGateTotalW * 0.5, openAngle: THREE.MathUtils.degToRad(90) },
+    ]) {
+      const hingeWorld = stadiumToWorld(sideInfo.xHinge, barGateY, nwYardBaseZ);
+      const bPivot = new THREE.Group();
+      bPivot.name = `InteractiveDoor_WEST_BAR_GATE_${sideInfo.hingeSide < 0 ? 'L' : 'R'}`;
+      bPivot.position.copy(hingeWorld);
+      bPivot.rotation.y = nwYardYaw;
+
+      const leafCx = -sideInfo.hingeSide * (barGateHalfW * 0.5);
+      // Moldura horizontal (superior, central, inferior)
+      for (const [ry, rh] of [[0.03, 0.06], [barGateH * 0.48, 0.05], [barGateH - 0.03, 0.06]]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(barGateHalfW, rh, barGateThick), matBlackMetalRib);
+        rail.position.set(leafCx, ry, 0);
+        rail.castShadow = true;
+        bPivot.add(rail);
+      }
+      // Montantes verticais das pontas + barras verticais vazadas por folha
+      const nBars = 10;
+      for (let bi = 0; bi <= nBars; bi++) {
+        const bx = leafCx - barGateHalfW * 0.5 + (bi / nBars) * barGateHalfW;
+        const bw = (bi === 0 || bi === nBars) ? 0.055 : 0.034;
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(bw, barGateH, barGateThick), matBlackMetalRib);
+        bar.position.set(bx, barGateH * 0.5, 0);
+        bar.castShadow = true;
+        bPivot.add(bar);
+      }
+      for (const hy of [0.30, barGateH * 0.5, barGateH - 0.30]) {
+        const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.12, 8), matHinge);
+        hinge.position.set(0, hy, 0);
+        bPivot.add(hinge);
+      }
+
+      scene.add(bPivot);
+      barLeaves.push({
+        pivot: bPivot,
+        hingeWorld,
+        baseYaw: nwYardYaw,
+        hingeSide: sideInfo.hingeSide,
+        width: barGateHalfW,
+        height: barGateH,
+        thick: barGateThick,
+        openAngle: sideInfo.openAngle,
+        angle: 0,
+      });
+    }
+
+    interactiveDoors.push({
+      id: 'WEST_BAR_GATE',
+      label: 'Portão Vazado (Pátio Noroeste)',
+      isGate: true,
+      centerWorld: stadiumToWorld(barGateCx, barGateY, nwYardBaseZ + barGateH * 0.5),
+      interactRadius: 4.0,
+      leaves: barLeaves,
+      angle: 0,
+      isOpen: false,
+    });
+  }
+
   // 3 Portões brancos da entrada "ESTÁDIO BENTO FREITAS" divididos ao meio abrindo para fora
   // (a seção central em x=66.95..71.25 é parede vermelha com distintivo do clube, sem portão!)
   const matWhiteGate = new THREE.MeshStandardMaterial({ color: 0xe8ecf2, roughness: 0.56, metalness: 0.18 });
@@ -1057,12 +1351,6 @@ function createSouthEmergencyDoors() {
       midBrace.position.set(leafCx, mainGateH * 0.5, 0);
       pivot.add(midBrace);
 
-      const innerEdgeX = -sideInfo.hingeSide * (halfW - 0.16);
-      for (const faceSign of [-1, 1]) {
-        const latch = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.036), matHandle);
-        latch.position.set(innerEdgeX, 1.15, faceSign * (mainGateThick * 0.5 + 0.02));
-        pivot.add(latch);
-      }
       for (const hy of [0.35, 1.48, 2.62]) {
         const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.14, 8), matHinge);
         hinge.position.set(0, hy, 0);
