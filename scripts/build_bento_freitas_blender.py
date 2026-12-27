@@ -4398,14 +4398,15 @@ def main():
     pav_col_x0 = pav_cx - pav_len * 0.5
     pav_col_x1 = pav_cx + pav_len * 0.5
     door_cx = pav_col_x0 + 3.5 * col_bay_w  # 36.5125 (vão 3 após a 4ª janela)
-    door_open_w, door_open_z1 = 1.44, 2.46
+    door_open_w, door_open_z1 = 1.84, 2.61
     door_x0, door_x1 = door_cx - door_open_w * 0.5, door_cx + door_open_w * 0.5
     add_box("Pavilhao_InnerGroundWall_L", ((pav_col_x0 + door_x0) * 0.5, pav_y_inner + 0.25, colonnade_h * 0.5), (door_x0 - pav_col_x0, 0.55, colonnade_h), mats["red_brasil"], parent=stadium_root, collection=col)
     add_box("Pavilhao_InnerGroundWall_Header", (door_cx, pav_y_inner + 0.25, (door_open_z1 + colonnade_h) * 0.5), (door_open_w, 0.55, colonnade_h - door_open_z1), mats["red_brasil"], parent=stadium_root, collection=col)
-    # Batente metálico escuro em toda a espessura do vão aberto (visível de fora e de dentro!)
-    add_box("Pav_ClubDoor_FrameL", (door_x0 + 0.035, pav_y_inner + 0.25, 1.30), (0.07, 0.59, 2.32), mats["steel_dark"], parent=stadium_root, collection=col)
-    add_box("Pav_ClubDoor_FrameR", (door_x1 - 0.035, pav_y_inner + 0.25, 1.30), (0.07, 0.59, 2.32), mats["steel_dark"], parent=stadium_root, collection=col)
-    add_box("Pav_ClubDoor_FrameT", (door_cx, pav_y_inner + 0.25, 2.425), (door_open_w, 0.59, 0.07), mats["steel_dark"], parent=stadium_root, collection=col)
+    # Degrau / soleira elevada estritamente sob a porta e batente (sem avançar na calçada!)
+    add_box("Pav_ClubDoor_Step", (door_cx, pav_y_inner + 0.25, 0.215), (door_open_w, 0.59, 0.15), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    add_box("Pav_ClubDoor_FrameL", (door_x0 + 0.035, pav_y_inner + 0.25, 1.45), (0.07, 0.59, 2.32), mats["steel_dark"], parent=stadium_root, collection=col)
+    add_box("Pav_ClubDoor_FrameR", (door_x1 - 0.035, pav_y_inner + 0.25, 1.45), (0.07, 0.59, 2.32), mats["steel_dark"], parent=stadium_root, collection=col)
+    add_box("Pav_ClubDoor_FrameT", (door_cx, pav_y_inner + 0.25, 2.575), (door_open_w, 0.59, 0.07), mats["steel_dark"], parent=stadium_root, collection=col)
 
     # 4 janelas menores da direita para a esquerda obedecendo exatamente os quadrantes das colunas (vãos 7, 6, 5, 4) — visíveis nos DOIS lados!
     col_win_w = 2.65

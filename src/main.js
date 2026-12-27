@@ -20,8 +20,8 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=137';
-const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=137';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=140';
+const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=140';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Limites oeste, leste, sul e norte do mapa recortado (atrás das 4 bordas construídas)
@@ -715,61 +715,39 @@ function createSouthEmergencyDoors() {
     isOpen: false,
   });
 
-  // Porta de vidro da Central de Sócios na galeria térrea do Pavilhão Social (x_stad in [35.8625, 37.1625], y_stad = -55.38):
-  // abre 95° para dentro dando acesso direto ao saguão interno e escadas! Adesivada ao centro com brasão + "CENTRAL DE SÓCIOS".
-  const socDoorW = 1.30;
+  // Porta dupla de vidro temperado (Blindex) da Central de Sócios na galeria térrea do Pavilhão Social
+  // (x_stad in [35.6625, 37.3625], y_stad = -55.38): abre as duas folhas 95° para dentro (+yStad) com o adesivo oficial!
+  const socTotalW = 1.70;
+  const socHalfW = socTotalW * 0.5 - 0.01; // 0.84m por folha (fresta central de 2cm)
   const socDoorH = 2.25;
-  const socDoorThick = 0.055;
-  const socFrameT = 0.055;
+  const socDoorThick = 0.022;
+  const socDoorCx = 36.5125;
+  const socDoorY = -55.38;
   const socBaseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
-  const socHingeWorld = stadiumToWorld(35.8625, -55.38, 0.14);
-  const socCenterWorld = stadiumToWorld(36.5125, -55.38, 0.14 + socDoorH * 0.5);
+  const socStepZ = 0.29;
+  const socCenterWorld = stadiumToWorld(socDoorCx, socDoorY, socStepZ + socDoorH * 0.5);
 
-  const socPivot = new THREE.Group();
-  socPivot.name = 'InteractiveDoor_Pav_CentralSocios';
-  socPivot.position.copy(socHingeWorld);
-  socPivot.rotation.y = socBaseYaw;
-
-  const socLeafCx = socDoorW * 0.5;
   const matSocFrame = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.42, metalness: 0.65 });
+  const matSocFitting = new THREE.MeshStandardMaterial({ color: 0x1e232a, roughness: 0.34, metalness: 0.72 });
   const matSocGlass = new THREE.MeshStandardMaterial({
-    color: 0xcbe4f2,
-    roughness: 0.10,
-    metalness: 0.22,
+    color: 0xd6ebf6,
+    roughness: 0.08,
+    metalness: 0.18,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.28,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
+  const matStainless = new THREE.MeshStandardMaterial({ color: 0xdce2ea, roughness: 0.22, metalness: 0.90 });
   registerLitMaterial(matSocFrame);
+  registerLitMaterial(matSocFitting);
   registerLitMaterial(matSocGlass);
+  registerLitMaterial(matStainless);
 
-  // Moldura fina perimetral da folha de vidro
-  const sFrameL = new THREE.Mesh(new THREE.BoxGeometry(socFrameT, socDoorH, socDoorThick), matSocFrame);
-  sFrameL.position.set(socFrameT * 0.5, socDoorH * 0.5, 0);
-  socPivot.add(sFrameL);
-
-  const sFrameR = new THREE.Mesh(new THREE.BoxGeometry(socFrameT, socDoorH, socDoorThick), matSocFrame);
-  sFrameR.position.set(socDoorW - socFrameT * 0.5, socDoorH * 0.5, 0);
-  socPivot.add(sFrameR);
-
-  const sFrameT = new THREE.Mesh(new THREE.BoxGeometry(socDoorW, 0.06, socDoorThick), matSocFrame);
-  sFrameT.position.set(socLeafCx, socDoorH - 0.03, 0);
-  socPivot.add(sFrameT);
-
-  const sFrameB = new THREE.Mesh(new THREE.BoxGeometry(socDoorW, 0.10, socDoorThick), matSocFrame);
-  sFrameB.position.set(socLeafCx, 0.05, 0);
-  socPivot.add(sFrameB);
-
-  // Painel de vidro temperado translúcido
-  const socGlassPane = new THREE.Mesh(new THREE.BoxGeometry(socDoorW - socFrameT * 1.9, socDoorH - 0.14, 0.018), matSocGlass);
-  socGlassPane.position.set(socLeafCx, socDoorH * 0.5 + 0.02, 0);
-  socPivot.add(socGlassPane);
-
-  // Adesivo central com faixa jateada translúcida + distintivo oficial do GEB + "CENTRAL DE SÓCIOS"
+  // Adesivo real da Central de Sócios (fundo vermelho->gramado verde-dourado, escudo GEB ampliado à esquerda, "CENTRAL / DE SÓCIOS" à direita)
   const decalCanvas = document.createElement('canvas');
-  decalCanvas.width = 640;
-  decalCanvas.height = 460;
+  decalCanvas.width = 760;
+  decalCanvas.height = 470;
   const decalTex = new THREE.CanvasTexture(decalCanvas);
   decalTex.colorSpace = THREE.SRGBColorSpace;
   decalTex.anisotropy = 8;
@@ -780,44 +758,62 @@ function createSouthEmergencyDoors() {
     const ch = decalCanvas.height;
     ctx.clearRect(0, 0, cw, ch);
 
-    // Fundo adesivo vinil branco/jateado arredondado
-    const pad = 14;
-    const r = 22;
-    ctx.beginPath();
-    ctx.moveTo(pad + r, pad);
-    ctx.lineTo(cw - pad - r, pad);
-    ctx.quadraticCurveTo(cw - pad, pad, cw - pad, pad + r);
-    ctx.lineTo(cw - pad, ch - pad - r);
-    ctx.quadraticCurveTo(cw - pad, ch - pad, cw - pad - r, ch - pad);
-    ctx.lineTo(pad + r, ch - pad);
-    ctx.quadraticCurveTo(pad, ch - pad, pad, ch - pad - r);
-    ctx.lineTo(pad, pad + r);
-    ctx.quadraticCurveTo(pad, pad, pad + r, pad);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(246, 248, 250, 0.90)';
-    ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = 'rgba(185, 28, 28, 0.92)';
-    ctx.stroke();
+    // Fundo gradiente vermelho Xavante (esquerda) para verde-oliva/gramado iluminado (direita)
+    const bgGrad = ctx.createLinearGradient(0, 0, cw, ch * 0.4);
+    bgGrad.addColorStop(0.0, '#9e1513');
+    bgGrad.addColorStop(0.36, '#b81d18');
+    bgGrad.addColorStop(0.54, '#8d7524');
+    bgGrad.addColorStop(0.76, '#939d36');
+    bgGrad.addColorStop(1.0, '#858f2b');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, cw, ch);
 
-    if (shieldImg && shieldImg.complete && shieldImg.naturalWidth > 0) {
-      const targetH = 246;
-      const targetW = targetH * (shieldImg.naturalWidth / shieldImg.naturalHeight);
-      ctx.drawImage(shieldImg, (cw - targetW) * 0.5, 36, targetW, targetH);
+    // Brilho dourado suave no canto superior direito e vinheta sutil inferior
+    const topGlow = ctx.createRadialGradient(cw * 0.78, ch * 0.22, 10, cw * 0.78, ch * 0.22, cw * 0.42);
+    topGlow.addColorStop(0.0, 'rgba(210, 214, 110, 0.42)');
+    topGlow.addColorStop(1.0, 'rgba(130, 140, 40, 0.0)');
+    ctx.fillStyle = topGlow;
+    ctx.fillRect(0, 0, cw, ch);
+
+    // Fios de grama na faixa inferior direita (como no adesivo da foto real)
+    for (let gi = 0; gi < 210; gi++) {
+      const gx = cw * (0.36 + ((gi * 37) % 640) / 1000);
+      const gh = 48 + ((gi * 53) % 105);
+      const lean = (((gi * 29) % 24) - 12);
+      ctx.strokeStyle = gi % 3 === 0 ? 'rgba(182, 192, 74, 0.55)' : (gi % 2 === 0 ? 'rgba(62, 72, 18, 0.65)' : 'rgba(92, 104, 28, 0.55)');
+      ctx.lineWidth = 1.6 + (gi % 3) * 0.7;
+      ctx.beginPath();
+      ctx.moveTo(gx, ch);
+      ctx.quadraticCurveTo(gx + lean * 0.5, ch - gh * 0.55, gx + lean, ch - gh);
+      ctx.stroke();
     }
 
-    // Linha vermelha e preta decorativa acima do texto
-    ctx.fillStyle = '#b91c1c';
-    ctx.fillRect(68, 304, cw - 136, 5);
-    ctx.fillStyle = '#111827';
-    ctx.fillRect(68, 311, cw - 136, 3);
+    // Escudo oficial do GEB ampliado e inclinado na metade esquerda
+    if (shieldImg && shieldImg.complete && shieldImg.naturalWidth > 0) {
+      ctx.save();
+      const targetH = 540;
+      const targetW = targetH * (shieldImg.naturalWidth / shieldImg.naturalHeight);
+      ctx.translate(cw * 0.23, ch * 0.56);
+      ctx.rotate(-0.22);
+      ctx.drawImage(shieldImg, -targetW * 0.5, -targetH * 0.5, targetW, targetH);
+      ctx.restore();
+    }
 
-    // Texto centralizado "CENTRAL DE SÓCIOS"
-    ctx.fillStyle = '#111827';
-    ctx.textAlign = 'center';
+    // Tipografia empilhada "CENTRAL" / "DE SÓCIOS" em creme claro condensado no lado direito
+    ctx.save();
+    ctx.fillStyle = '#eee8ba';
+    ctx.shadowColor = 'rgba(20, 18, 6, 0.48)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetX = 2;
+    ctx.shadowOffsetY = 2;
+    ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    ctx.font = '900 46px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('CENTRAL DE SÓCIOS', cw * 0.5, 376);
+    ctx.font = '900 88px "Arial Narrow", "Segoe UI", Arial, sans-serif';
+    ctx.fillText('CENTRAL', cw - 30, ch * 0.30);
+    ctx.font = '900 90px "Arial Narrow", "Segoe UI", Arial, sans-serif';
+    ctx.fillText('DE SÓCIOS', cw - 28, ch * 0.52);
+    ctx.restore();
+
     decalTex.needsUpdate = true;
   };
   drawSociosDecal(null);
@@ -827,57 +823,88 @@ function createSouthEmergencyDoors() {
 
   const matDecal = new THREE.MeshStandardMaterial({
     map: decalTex,
-    transparent: true,
-    alphaTest: 0.08,
-    roughness: 0.36,
-    metalness: 0.05,
+    roughness: 0.32,
+    metalness: 0.04,
   });
   registerLitMaterial(matDecal);
 
-  const decalGeo = new THREE.PlaneGeometry(1.06, 0.76);
-  const decalFront = new THREE.Mesh(decalGeo, matDecal);
-  decalFront.position.set(socLeafCx, 1.28, 0.022);
-  socPivot.add(decalFront);
+  const socLeaves = [];
+  for (const sideInfo of [
+    { tag: 'L', hingeSide: -1, xHinge: socDoorCx - socTotalW * 0.5, openAngle: THREE.MathUtils.degToRad(95), hasDecal: true },
+    { tag: 'R', hingeSide: 1, xHinge: socDoorCx + socTotalW * 0.5, openAngle: -THREE.MathUtils.degToRad(95), hasDecal: false },
+  ]) {
+    const hingeWorld = stadiumToWorld(sideInfo.xHinge, socDoorY, socStepZ);
+    const pivot = new THREE.Group();
+    pivot.name = `InteractiveDoor_Pav_CentralSocios_${sideInfo.tag}`;
+    pivot.position.copy(hingeWorld);
+    pivot.rotation.y = socBaseYaw;
 
-  const decalBack = new THREE.Mesh(decalGeo, matDecal);
-  decalBack.position.set(socLeafCx, 1.28, -0.022);
-  decalBack.rotation.y = Math.PI;
-  socPivot.add(decalBack);
+    const leafCx = -sideInfo.hingeSide * (socHalfW * 0.5);
+    const innerEdgeX = -sideInfo.hingeSide * (socHalfW - 0.10);
 
-  // Puxadores verticais tubulares em inox (frente e verso) + 3 dobradiças
-  const matStainless = new THREE.MeshStandardMaterial({ color: 0xd8dee6, roughness: 0.25, metalness: 0.88 });
-  registerLitMaterial(matStainless);
-  for (const faceSign of [-1, 1]) {
-    const pullBar = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.62, 10), matStainless);
-    pullBar.position.set(socDoorW - 0.14, 1.12, faceSign * 0.062);
-    socPivot.add(pullBar);
-    for (const sy of [0.88, 1.36]) {
-      const standoff = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.052, 8), matStainless);
-      standoff.rotation.x = Math.PI / 2;
-      standoff.position.set(socDoorW - 0.14, sy, faceSign * 0.036);
-      socPivot.add(standoff);
+    // Folha pura em vidro temperado translúcido + filete escuro discreto nas bordas superior/inferior dos pivôs
+    const glassPane = new THREE.Mesh(new THREE.BoxGeometry(socHalfW, socDoorH, 0.016), matSocGlass);
+    glassPane.position.set(leafCx, socDoorH * 0.5, 0);
+    pivot.add(glassPane);
+
+    // Ferragens de pivô inferior e superior (estilo Blindex) + fechadura inferior junto ao encontro das folhas
+    const patchX = -sideInfo.hingeSide * 0.085;
+    for (const py of [0.032, socDoorH - 0.032]) {
+      const patch = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.064, 0.032), matSocFitting);
+      patch.position.set(patchX, py, 0);
+      pivot.add(patch);
     }
-  }
-  for (const hy of [0.32, 1.12, 1.94]) {
-    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.12, 8), matHinge);
-    hinge.position.set(0, hy, 0);
-    socPivot.add(hinge);
+    const lockPatch = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.14, 0.034), matSocFitting);
+    lockPatch.position.set(-sideInfo.hingeSide * (socHalfW - 0.04), 0.90, 0);
+    pivot.add(lockPatch);
+
+    // Puxadores tubulares verticais altos em aço inox nos dois lados (próximos à junta central)
+    for (const faceSign of [-1, 1]) {
+      const pullBar = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.72, 10), matStainless);
+      pullBar.position.set(innerEdgeX, 0.96, faceSign * 0.056);
+      pivot.add(pullBar);
+      for (const sy of [0.68, 1.24]) {
+        const standoff = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.052, 8), matStainless);
+        standoff.rotation.x = Math.PI / 2;
+        standoff.position.set(innerEdgeX, sy, faceSign * 0.032);
+        pivot.add(standoff);
+      }
+    }
+
+    // Adesivo retangular "CENTRAL DE SÓCIOS" com escudo na folha esquerda (como na foto real!)
+    if (sideInfo.hasDecal) {
+      const decalGeo = new THREE.PlaneGeometry(0.70, 0.43);
+      const decalFront = new THREE.Mesh(decalGeo, matDecal);
+      decalFront.position.set(leafCx, 1.54, 0.011);
+      pivot.add(decalFront);
+
+      const decalBack = new THREE.Mesh(decalGeo, matDecal);
+      decalBack.position.set(leafCx, 1.54, -0.011);
+      decalBack.rotation.y = Math.PI;
+      pivot.add(decalBack);
+    }
+
+    scene.add(pivot);
+    socLeaves.push({
+      pivot,
+      hingeWorld,
+      baseYaw: socBaseYaw,
+      hingeSide: sideInfo.hingeSide,
+      width: socHalfW,
+      height: socDoorH,
+      thick: socDoorThick,
+      openAngle: sideInfo.openAngle,
+      angle: 0,
+    });
   }
 
-  scene.add(socPivot);
   interactiveDoors.push({
     id: 'PAV_CENTRAL_SOCIOS',
     label: 'Central de Sócios (Pavilhão)',
     isGate: false,
-    hingeSide: -1,
-    pivot: socPivot,
-    hingeWorld: socHingeWorld,
     centerWorld: socCenterWorld,
-    baseYaw: socBaseYaw,
-    width: socDoorW,
-    height: socDoorH,
-    thick: socDoorThick,
-    openAngle: THREE.MathUtils.degToRad(95),
+    interactRadius: 3.4,
+    leaves: socLeaves,
     angle: 0,
     isOpen: false,
   });
