@@ -179,6 +179,7 @@ const MATERIAL_PROFILES = {
   Mat_Shutter_White: { category: 'corrugated', normalStrength: 2.2, normalScale: 0.42, roughMin: 0.36, roughMax: 0.58, createDetail: false, envIntensity: 1.30 },
   Mat_GEB_Crest: { roughness: 0.42, metalness: 0.18, envIntensity: 1.25 },
   Mat_Pavilhao_WinGlass: { roughness: 0.12, metalness: 0.28, envIntensity: 1.55 },
+  Mat_Frosted_Glass: { roughness: 0.44, metalness: 0.08, envIntensity: 1.15 },
   Mat_Aluminum: { category: 'steel', normalStrength: 1.2, normalScale: 0.22, roughMin: 0.28, roughMax: 0.44, createDetail: true, detailContrast: 0.04, envIntensity: 1.45 },
   Mat_CornerFlag: { category: 'plaster', normalStrength: 1.9, normalScale: 0.36, roughMin: 0.80, roughMax: 0.95, createDetail: true, detailContrast: 0.06, envIntensity: 0.85 },
   Mat_Exposed_Brick: { category: 'masonry', normalStrength: 2.4, normalScale: 0.48, roughMin: 0.82, roughMax: 0.96, createDetail: false, envIntensity: 0.85 },

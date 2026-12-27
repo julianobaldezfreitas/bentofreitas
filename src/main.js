@@ -20,8 +20,8 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=125';
-const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=125';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=137';
+const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=137';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Limites oeste, leste, sul e norte do mapa recortado (atrás das 4 bordas construídas)
@@ -713,6 +713,269 @@ function createSouthEmergencyDoors() {
     openAngle: THREE.MathUtils.degToRad(95),
     angle: 0,
     isOpen: false,
+  });
+
+  // Porta de vidro da Central de Sócios na galeria térrea do Pavilhão Social (x_stad in [35.8625, 37.1625], y_stad = -55.38):
+  // abre 95° para dentro dando acesso direto ao saguão interno e escadas! Adesivada ao centro com brasão + "CENTRAL DE SÓCIOS".
+  const socDoorW = 1.30;
+  const socDoorH = 2.25;
+  const socDoorThick = 0.055;
+  const socFrameT = 0.055;
+  const socBaseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
+  const socHingeWorld = stadiumToWorld(35.8625, -55.38, 0.14);
+  const socCenterWorld = stadiumToWorld(36.5125, -55.38, 0.14 + socDoorH * 0.5);
+
+  const socPivot = new THREE.Group();
+  socPivot.name = 'InteractiveDoor_Pav_CentralSocios';
+  socPivot.position.copy(socHingeWorld);
+  socPivot.rotation.y = socBaseYaw;
+
+  const socLeafCx = socDoorW * 0.5;
+  const matSocFrame = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.42, metalness: 0.65 });
+  const matSocGlass = new THREE.MeshStandardMaterial({
+    color: 0xcbe4f2,
+    roughness: 0.10,
+    metalness: 0.22,
+    transparent: true,
+    opacity: 0.36,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  registerLitMaterial(matSocFrame);
+  registerLitMaterial(matSocGlass);
+
+  // Moldura fina perimetral da folha de vidro
+  const sFrameL = new THREE.Mesh(new THREE.BoxGeometry(socFrameT, socDoorH, socDoorThick), matSocFrame);
+  sFrameL.position.set(socFrameT * 0.5, socDoorH * 0.5, 0);
+  socPivot.add(sFrameL);
+
+  const sFrameR = new THREE.Mesh(new THREE.BoxGeometry(socFrameT, socDoorH, socDoorThick), matSocFrame);
+  sFrameR.position.set(socDoorW - socFrameT * 0.5, socDoorH * 0.5, 0);
+  socPivot.add(sFrameR);
+
+  const sFrameT = new THREE.Mesh(new THREE.BoxGeometry(socDoorW, 0.06, socDoorThick), matSocFrame);
+  sFrameT.position.set(socLeafCx, socDoorH - 0.03, 0);
+  socPivot.add(sFrameT);
+
+  const sFrameB = new THREE.Mesh(new THREE.BoxGeometry(socDoorW, 0.10, socDoorThick), matSocFrame);
+  sFrameB.position.set(socLeafCx, 0.05, 0);
+  socPivot.add(sFrameB);
+
+  // Painel de vidro temperado translúcido
+  const socGlassPane = new THREE.Mesh(new THREE.BoxGeometry(socDoorW - socFrameT * 1.9, socDoorH - 0.14, 0.018), matSocGlass);
+  socGlassPane.position.set(socLeafCx, socDoorH * 0.5 + 0.02, 0);
+  socPivot.add(socGlassPane);
+
+  // Adesivo central com faixa jateada translúcida + distintivo oficial do GEB + "CENTRAL DE SÓCIOS"
+  const decalCanvas = document.createElement('canvas');
+  decalCanvas.width = 640;
+  decalCanvas.height = 460;
+  const decalTex = new THREE.CanvasTexture(decalCanvas);
+  decalTex.colorSpace = THREE.SRGBColorSpace;
+  decalTex.anisotropy = 8;
+
+  const drawSociosDecal = (shieldImg) => {
+    const ctx = decalCanvas.getContext('2d');
+    const cw = decalCanvas.width;
+    const ch = decalCanvas.height;
+    ctx.clearRect(0, 0, cw, ch);
+
+    // Fundo adesivo vinil branco/jateado arredondado
+    const pad = 14;
+    const r = 22;
+    ctx.beginPath();
+    ctx.moveTo(pad + r, pad);
+    ctx.lineTo(cw - pad - r, pad);
+    ctx.quadraticCurveTo(cw - pad, pad, cw - pad, pad + r);
+    ctx.lineTo(cw - pad, ch - pad - r);
+    ctx.quadraticCurveTo(cw - pad, ch - pad, cw - pad - r, ch - pad);
+    ctx.lineTo(pad + r, ch - pad);
+    ctx.quadraticCurveTo(pad, ch - pad, pad, ch - pad - r);
+    ctx.lineTo(pad, pad + r);
+    ctx.quadraticCurveTo(pad, pad, pad + r, pad);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(246, 248, 250, 0.90)';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(185, 28, 28, 0.92)';
+    ctx.stroke();
+
+    if (shieldImg && shieldImg.complete && shieldImg.naturalWidth > 0) {
+      const targetH = 246;
+      const targetW = targetH * (shieldImg.naturalWidth / shieldImg.naturalHeight);
+      ctx.drawImage(shieldImg, (cw - targetW) * 0.5, 36, targetW, targetH);
+    }
+
+    // Linha vermelha e preta decorativa acima do texto
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(68, 304, cw - 136, 5);
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(68, 311, cw - 136, 3);
+
+    // Texto centralizado "CENTRAL DE SÓCIOS"
+    ctx.fillStyle = '#111827';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 46px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('CENTRAL DE SÓCIOS', cw * 0.5, 376);
+    decalTex.needsUpdate = true;
+  };
+  drawSociosDecal(null);
+  const shieldLoader = new Image();
+  shieldLoader.onload = () => drawSociosDecal(shieldLoader);
+  shieldLoader.src = '/geb_crest_shield.png?v=1';
+
+  const matDecal = new THREE.MeshStandardMaterial({
+    map: decalTex,
+    transparent: true,
+    alphaTest: 0.08,
+    roughness: 0.36,
+    metalness: 0.05,
+  });
+  registerLitMaterial(matDecal);
+
+  const decalGeo = new THREE.PlaneGeometry(1.06, 0.76);
+  const decalFront = new THREE.Mesh(decalGeo, matDecal);
+  decalFront.position.set(socLeafCx, 1.28, 0.022);
+  socPivot.add(decalFront);
+
+  const decalBack = new THREE.Mesh(decalGeo, matDecal);
+  decalBack.position.set(socLeafCx, 1.28, -0.022);
+  decalBack.rotation.y = Math.PI;
+  socPivot.add(decalBack);
+
+  // Puxadores verticais tubulares em inox (frente e verso) + 3 dobradiças
+  const matStainless = new THREE.MeshStandardMaterial({ color: 0xd8dee6, roughness: 0.25, metalness: 0.88 });
+  registerLitMaterial(matStainless);
+  for (const faceSign of [-1, 1]) {
+    const pullBar = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.62, 10), matStainless);
+    pullBar.position.set(socDoorW - 0.14, 1.12, faceSign * 0.062);
+    socPivot.add(pullBar);
+    for (const sy of [0.88, 1.36]) {
+      const standoff = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.052, 8), matStainless);
+      standoff.rotation.x = Math.PI / 2;
+      standoff.position.set(socDoorW - 0.14, sy, faceSign * 0.036);
+      socPivot.add(standoff);
+    }
+  }
+  for (const hy of [0.32, 1.12, 1.94]) {
+    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.12, 8), matHinge);
+    hinge.position.set(0, hy, 0);
+    socPivot.add(hinge);
+  }
+
+  scene.add(socPivot);
+  interactiveDoors.push({
+    id: 'PAV_CENTRAL_SOCIOS',
+    label: 'Central de Sócios (Pavilhão)',
+    isGate: false,
+    hingeSide: -1,
+    pivot: socPivot,
+    hingeWorld: socHingeWorld,
+    centerWorld: socCenterWorld,
+    baseYaw: socBaseYaw,
+    width: socDoorW,
+    height: socDoorH,
+    thick: socDoorThick,
+    openAngle: THREE.MathUtils.degToRad(95),
+    angle: 0,
+    isOpen: false,
+  });
+
+  // Portas internas de passagem do térreo do Pavilhão Social:
+  // 1) Central de Sócios <-> Sala das Bilheterias (x = 44.95, encostada à parede esquerda em y = -54.62..-53.54)
+  // 2) Almoxarifado <-> Pátio Interno do Estádio (x = 51.46, y = -51.99..-50.81)
+  // 3) Central de Sócios <-> Corredor Interno entre Pavilhão Social e Cabines de Rádio (x = 24.94, y = -49.19..-48.01)
+  function addPavInteriorGlassDoor({ id, label, xStad, y0Stad, doorW, doorH = 2.14, openDeg = -95 }) {
+    const doorThick = 0.05;
+    const baseYaw = -PITCH_AZIMUTH_RAD;
+    const hingeWorld = stadiumToWorld(xStad, y0Stad, 0.14);
+    const centerWorld = stadiumToWorld(xStad, y0Stad + doorW * 0.5, 0.14 + doorH * 0.5);
+
+    const pivot = new THREE.Group();
+    pivot.name = `InteractiveDoor_${id}`;
+    pivot.position.copy(hingeWorld);
+    pivot.rotation.y = baseYaw;
+
+    const leafCx = doorW * 0.5;
+    const fL = new THREE.Mesh(new THREE.BoxGeometry(0.05, doorH, doorThick), matSocFrame);
+    fL.position.set(0.025, doorH * 0.5, 0);
+    pivot.add(fL);
+    const fR = new THREE.Mesh(new THREE.BoxGeometry(0.05, doorH, doorThick), matSocFrame);
+    fR.position.set(doorW - 0.025, doorH * 0.5, 0);
+    pivot.add(fR);
+    const fT = new THREE.Mesh(new THREE.BoxGeometry(doorW, 0.055, doorThick), matSocFrame);
+    fT.position.set(leafCx, doorH - 0.0275, 0);
+    pivot.add(fT);
+    const fB = new THREE.Mesh(new THREE.BoxGeometry(doorW, 0.09, doorThick), matSocFrame);
+    fB.position.set(leafCx, 0.045, 0);
+    pivot.add(fB);
+
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.10, doorH - 0.14, 0.018), matSocGlass);
+    glass.position.set(leafCx, doorH * 0.5 + 0.02, 0);
+    pivot.add(glass);
+
+    for (const faceSign of [-1, 1]) {
+      const lever = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.028, 0.03), matHandle);
+      lever.position.set(doorW - 0.12, 1.02, faceSign * (doorThick * 0.5 + 0.025));
+      pivot.add(lever);
+    }
+    for (const hy of [0.32, 1.08, 1.84]) {
+      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.020, 0.11, 8), matHinge);
+      hinge.position.set(0, hy, 0);
+      pivot.add(hinge);
+    }
+
+    scene.add(pivot);
+    interactiveDoors.push({
+      id,
+      label,
+      isGate: false,
+      hingeSide: -1,
+      pivot,
+      hingeWorld,
+      centerWorld,
+      baseYaw,
+      width: doorW,
+      height: doorH,
+      thick: doorThick,
+      openAngle: THREE.MathUtils.degToRad(openDeg),
+      angle: 0,
+      isOpen: false,
+    });
+  }
+
+  addPavInteriorGlassDoor({
+    id: 'PAV_BILHETERIA_DOOR',
+    label: 'Central de Sócios / Bilheterias',
+    xStad: 44.95,
+    y0Stad: -54.62,
+    doorW: 1.08,
+    openDeg: -95,
+  });
+  addPavInteriorGlassDoor({
+    id: 'PAV_SOUTH_PATIO_DOOR',
+    label: 'Almoxarifado / Parte Interna do Estádio',
+    xStad: 51.46,
+    y0Stad: -51.99,
+    doorW: 1.18,
+    openDeg: -95,
+  });
+  addPavInteriorGlassDoor({
+    id: 'PAV_NORTH_CORRIDOR_DOOR',
+    label: 'Central de Sócios / Corredor Interno',
+    xStad: 24.94,
+    y0Stad: -49.19,
+    doorW: 1.18,
+    openDeg: -95,
+  });
+  addPavInteriorGlassDoor({
+    id: 'WN_UNDER_CABINS_DOOR',
+    label: 'Corredor Interno / Embaixo das Cabines de Imprensa',
+    xStad: 23.44,
+    y0Stad: -53.99,
+    doorW: 1.18,
+    openDeg: 95,
   });
 
   // 3 Portões brancos da entrada "ESTÁDIO BENTO FREITAS" divididos ao meio abrindo para fora
