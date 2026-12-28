@@ -20,8 +20,8 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=189';
-const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=189';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=202';
+const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=202';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Limites oeste, leste, sul e norte do mapa recortado (atrás das 4 bordas construídas)
@@ -53,6 +53,7 @@ const FLY_SPRINT_SPEED = 45.0;
 const JUMP_SPEED = 8.2;
 const GRAVITY = 22.0;
 const PHYSICS_STEPS = 5;
+const MAX_STEP_UP = 0.56; // Sobe degraus altos da arquibancada (0.48m) sem precisar pular
 
 // Canal do Pepino — Água animada e física de nado/mergulho
 const WATER_SURFACE_Y = -1.35;
@@ -1589,7 +1590,6 @@ function createSouthEmergencyDoors() {
       { x: 32.382, y: -82.575 }
     );
   }
-  createSouthCadastreLabels();
 }
 
 let cadastreLabelsGroup = null;
@@ -1601,79 +1601,141 @@ function createSouthCadastreLabels() {
   cadastreLabelsGroup.visible = false;
 
   // Coordenadas em Blender world (wx, wy) convertidas para Three.js (wx, y, -wy)
+  // [numero, wx, wy, isClub, sizeMode] — centradas sobre os telhados das casas mapeadas (ou terreno nos lotes sem casa)
   const lots = [
-    ['694', -7.34, -94.72, true],
-    ['662', -67.77, -63.48, false],
-    ['656', -67.49, -69.92, false],
-    ['654', -69.25, -74.87, false],
-    ['650', -71.93, -82.40, false],
-    ['646', -76.54, -95.36, false],
-    ['642', -89.60, -103.72, false],
-    ['640', -92.54, -111.92, false],
-    ['84', -81.37, -111.29, false],
-    ['80', -72.39, -114.39, false],
-    ['78', -56.19, -101.70, false],
-    ['72', -52.23, -122.16, false],
-    ['72A', -43.39, -105.62, false],
-    ['56', -33.58, -119.51, false],
-    ['76', -26.05, -106.59, false],
-    ['50', -17.54, -128.16, false],
-    ['38', -3.32, -137.23, false],
-    ['25', 28.95, -96.18, false],
-    ['21', 37.15, -97.00, false],
-    ['17', 44.94, -97.78, false],
-    ['13', 52.03, -99.86, false],
-    ['9', 60.52, -99.35, false],
-    ['5', 72.81, -102.72, false],
-    ['22', 13.57, -129.74, false],
-    ['20', 24.34, -131.92, false],
-    ['18', 34.81, -135.28, false],
-    ['16', 44.69, -136.42, false],
-    ['14', 53.85, -138.44, false],
-    ['10', 61.93, -139.96, false],
-    ['8', 69.62, -142.22, false],
-    ['6', 76.19, -149.31, false],
-    ['4', 81.46, -163.16, false],
+    ['694', -7.34, -94.72, true, 'big'],
+    ['662', -72.32, -61.62, false, 'std'],
+    ['656', -74.72, -67.35, false, 'std'],
+    ['654', -77.10, -72.08, false, 'std'],
+    ['650', -78.93, -79.92, false, 'std'],
+    ['646', -76.34, -94.48, false, 'std'],
+    ['642', -89.60, -103.72, false, 'std'],
+    ['640', -92.59, -112.13, false, 'std'],
+    ['84', -82.49, -114.47, false, 'std'],
+    ['80', -73.45, -117.40, false, 'std'],
+    ['78', -60.47, -118.34, false, 'std'],
+    ['72', -52.84, -123.91, false, 'std'],
+    ['72A', -43.15, -104.59, false, 'std'],
+    ['56', -35.05, -126.56, false, 'std'],
+    ['76', -25.27, -107.26, false, 'std'],
+    ['50', -20.28, -132.17, false, 'std'],
+    ['38', -4.64, -138.64, false, 'std'],
+    ['25', 32.29, -90.78, false, 'std'],
+    ['21', 40.37, -90.20, false, 'std'],
+    ['17', 48.31, -90.62, false, 'std'],
+    ['13', 55.09, -93.30, false, 'std'],
+    ['9', 63.93, -92.21, false, 'std'],
+    ['5', 74.53, -94.47, false, 'std'],
+    ['22', 8.72, -140.23, false, 'std'],
+    ['20', 17.70, -147.25, false, 'std'],
+    ['18', 32.20, -141.73, false, 'std'],
+    ['16', 39.43, -149.71, false, 'std'],
+    ['14', 47.80, -154.01, false, 'std'],
+    ['10', 56.67, -153.85, false, 'std'],
+    ['8', 63.50, -158.87, false, 'std'],
+    ['6', 76.19, -149.31, false, 'std'],
+    ['4', 81.46, -163.16, false, 'std'],
+    // Leste da Av. Juscelino Kubitschek (mapeamento Prefeitura)
+    ['1550', 130.63, 101.50, false, 'big'],
+    ['1516', 124.93, 63.34, false, 'small'],
+    ['1508', 128.38, 56.25, false, 'std'],
+    ['30', 134.82, 54.80, false, 'small'],
+    ['1498', 128.81, 49.00, false, 'std'],
+    ['40', 138.18, 48.75, false, 'small'],
+    ['1488', 129.21, 42.25, false, 'std'],
+    ['42', 138.54, 42.25, false, 'small'],
+    ['1478', 127.85, 34.00, false, 'std'],
+    ['52', 138.99, 34.00, false, 'small'],
+    ['1468', 130.27, 24.50, false, 'std'],
+    ['1458', 130.85, 14.75, false, 'std'],
+    ['89', 139.70, 21.00, false, 'small'],
+    ['1438', 131.39, 5.30, false, 'std'],
+    ['79', 140.31, 9.65, false, 'small'],
+    ['1408', 132.78, -18.30, false, 'std'],
+    ['40', 139.69, -16.60, false, 'small'],
+    ['44', 143.67, -15.40, false, 'small'],
+    ['1398', 133.44, -28.75, false, 'std'],
+    ['46', 142.37, -27.75, false, 'small'],
+    ['1388', 135.15, -38.00, false, 'std'],
+    ['1378', 136.45, -47.00, false, 'std'],
+    ['1368', 135.18, -57.00, false, 'std'],
+    ['31', 142.15, -57.00, false, 'small'],
+    ['53', 146.05, -57.00, false, 'small'],
+    ['1358', 138.00, -67.75, false, 'std'],
+    ['1330', 137.79, -91.00, false, 'std'],
+    ['1320', 138.49, -102.15, false, 'std'],
+    ['44', 146.72, -96.55, false, 'small'],
+    ['47', 143.94, -140.00, false, 'big'],
+    ['1240', 147.45, -204.95, false, 'std'],
+    ['1230', 142.48, -213.97, false, 'std'],
   ];
 
-  for (const [num, wx, wy, isClub] of lots) {
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 144;
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
+  const texCache = new Map();
+  const dimByMode = {
+    big: [7.2, 4.05],
+    std: [3.8, 2.14],
+    small: [2.8, 1.58],
+  };
+  const geoByMode = {
+    big: new THREE.PlaneGeometry(7.2, 4.05),
+    std: new THREE.PlaneGeometry(3.8, 2.14),
+    small: new THREE.PlaneGeometry(2.8, 1.58),
+  };
 
-    ctx.beginPath();
-    ctx.roundRect(14, 14, c.width - 28, c.height - 28, 28);
-    ctx.fillStyle = isClub ? 'rgba(165, 22, 26, 0.92)' : 'rgba(18, 22, 28, 0.86)';
-    ctx.fill();
-    ctx.lineWidth = isClub ? 8 : 6;
-    ctx.strokeStyle = isClub ? '#fef08a' : '#f8fafc';
-    ctx.stroke();
+  for (const [num, wx, wy, isClub, sizeMode] of lots) {
+    const key = `${num}_${isClub ? 1 : 0}`;
+    let tex = texCache.get(key);
+    if (!tex) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 144;
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = isClub ? '900 72px system-ui, sans-serif' : '800 66px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(num, c.width * 0.5, c.height * 0.5 + 3);
+      ctx.beginPath();
+      ctx.roundRect(14, 14, c.width - 28, c.height - 28, 28);
+      ctx.fillStyle = isClub ? 'rgba(165, 22, 26, 0.90)' : 'rgba(15, 20, 26, 0.80)';
+      ctx.fill();
+      ctx.lineWidth = isClub ? 8 : 6;
+      ctx.strokeStyle = isClub ? '#fef08a' : '#f8fafc';
+      ctx.stroke();
 
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const mat = new THREE.SpriteMaterial({
+      ctx.fillStyle = '#ffffff';
+      ctx.font = isClub ? '900 74px system-ui, sans-serif' : '800 70px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(num, c.width * 0.5, c.height * 0.5 + 3);
+
+      tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      texCache.set(key, tex);
+    }
+
+    const mat = new THREE.MeshBasicMaterial({
       map: tex,
       transparent: true,
-      depthTest: false,
+      side: THREE.FrontSide,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
-    const sp = new THREE.Sprite(mat);
-    sp.position.set(wx, isClub ? 10.5 : 8.5, -wy);
-    sp.renderOrder = 25;
-    sp.userData = {
-      aspect: c.width / c.height,
-      minS: isClub ? 3.2 : 1.7,
-      maxS: isClub ? 7.5 : 3.8,
-    };
-    cadastreLabelsGroup.add(sp);
+    const [pw, ph] = dimByMode[sizeMode] || dimByMode.std;
+    const plaque = new THREE.Mesh(geoByMode[sizeMode] || geoByMode.std, mat);
+    const centerY = getSurfaceHeightAt(wx, -wy, 25);
+    let maxRoofY = centerY;
+    for (const dx of [-0.45 * pw, 0, 0.45 * pw]) {
+      for (const dz of [-0.45 * ph, 0, 0.45 * ph]) {
+        const sy = getSurfaceHeightAt(wx + dx, -wy + dz, 25);
+        if (sy <= centerY + 1.45 && sy > maxRoofY) {
+          maxRoofY = sy;
+        }
+      }
+    }
+    plaque.position.set(wx, Math.max(0.06, maxRoofY) + 0.14, -wy);
+    plaque.rotation.x = -Math.PI / 2;
+    plaque.renderOrder = 6;
+    cadastreLabelsGroup.add(plaque);
   }
   scene.add(cadastreLabelsGroup);
 }
@@ -2789,6 +2851,9 @@ const player = {
   swimStrokeAccum: 0,
   waterRipple: 0,
   swimHintShown: false,
+  visualStepOffset: 0,
+  stepClimbY: 0,
+  stepClimbTimer: 0,
 };
 
 let playerAvatar = null;
@@ -3242,6 +3307,67 @@ function getGroundFloorY(x, z, referenceY = 1.8, allowCanalBed = false) {
   return bestY > -Infinity ? bestY : 0;
 }
 
+const stepRaycaster = new THREE.Raycaster();
+stepRaycaster.near = 0;
+stepRaycaster.far = 0.9;
+stepRaycaster.firstHitOnly = false;
+const stepRayOrigin = new THREE.Vector3();
+const stepHits = [];
+const stepFaceNormal = new THREE.Vector3();
+
+function findWalkableStepY(x, z, minY, maxY) {
+  const startY = maxY + 0.08;
+  stepRayOrigin.set(x, startY, z);
+  stepRaycaster.set(stepRayOrigin, downDir);
+  stepRaycaster.far = (startY - minY) + 0.14;
+  stepHits.length = 0;
+
+  for (let i = 0; i < colliderMeshes.length; i++) {
+    const mesh = colliderMeshes[i];
+    const box = mesh.userData.worldBox;
+    if (
+      box &&
+      (x < box.min.x ||
+        x > box.max.x ||
+        z < box.min.z ||
+        z > box.max.z ||
+        box.min.y > startY ||
+        box.max.y < minY - 0.05)
+    ) {
+      continue;
+    }
+    stepRaycaster.intersectObject(mesh, false, stepHits);
+  }
+
+  let bestY = null;
+  for (let i = 0; i < stepHits.length; i++) {
+    const h = stepHits[i];
+    const hy = h.point.y;
+    if (hy < minY || hy > maxY) continue;
+    if (h.face) {
+      stepFaceNormal.copy(h.face.normal).transformDirection(h.object.matrixWorld);
+      if (stepFaceNormal.y < 0.65) continue;
+    }
+    if (bestY === null || hy > bestY) {
+      bestY = hy;
+    }
+  }
+  return bestY;
+}
+
+function probeStepSurfaceAhead(cx, cz, dirX, dirZ, minY, maxY) {
+  let bestY = null;
+  const offsets = [0.0, 0.22, 0.42];
+  for (let i = 0; i < offsets.length; i++) {
+    const d = offsets[i];
+    const y = findWalkableStepY(cx + dirX * d, cz + dirZ * d, minY, maxY);
+    if (y !== null && (bestY === null || y > bestY)) {
+      bestY = y;
+    }
+  }
+  return bestY;
+}
+
 function getSurfaceHeightAt(x, z, startY = stadiumBounds.max.y + 30) {
   downRaycaster.set(new THREE.Vector3(x, startY, z), downDir);
   downRaycaster.firstHitOnly = false;
@@ -3339,6 +3465,9 @@ function teleportTo(preset, notify = true) {
   if (!modelLoaded) return;
   updateWaterImmersion(false, false);
   player.eyeHeight = EYE_HEIGHT;
+  player.visualStepOffset = 0;
+  player.stepClimbY = 0;
+  player.stepClimbTimer = 0;
 
   if (preset === 'center') {
     const y = getPitchHeightAt(0, 0);
@@ -3779,6 +3908,9 @@ loader.load(
       mesh.userData.worldBox = new THREE.Box3().setFromObject(mesh);
       colliderMeshes.push(mesh);
     }
+
+    // Cria placas cadastrais após colliderMeshes pronto para medir altura exata dos telhados
+    createSouthCadastreLabels();
 
     modelLoaded = true;
     setLoadingUI('Estádio pronto!', 100);
@@ -4528,26 +4660,108 @@ function updatePlayer(dt) {
       if (isPlaying && isJump && player.onGround) {
         player.velocity.y = JUMP_SPEED;
         player.onGround = false;
+        player.stepClimbTimer = 0;
+      }
+      if (!hasHorizontalInput) {
+        player.stepClimbTimer = 0;
+      } else if (player.stepClimbTimer > 0) {
+        player.stepClimbTimer = Math.max(0, player.stepClimbTimer - dt);
       }
 
       // Substeps para colisão precisa com degraus, paredes e arquibancadas
+      const frameStartY = player.position.y;
+      const frameWasGrounded = player.onGround;
       const subDt = dt / PHYSICS_STEPS;
       let groundedThisFrame = false;
 
       for (let s = 0; s < PHYSICS_STEPS; s++) {
+        const prevX = player.position.x;
+        const prevY = player.position.y;
+        const prevZ = player.position.z;
+        const wasStepGrounded = frameWasGrounded || groundedThisFrame;
+
         // Gravidade
         player.velocity.y -= GRAVITY * subDt;
 
         // Movimento horizontal + vertical
-        player.position.x += moveVec.x * speed * subDt;
-        player.position.z += moveVec.z * speed * subDt;
+        const stepMoveX = moveVec.x * speed * subDt;
+        const stepMoveZ = moveVec.z * speed * subDt;
+        const intendedDist = Math.hypot(stepMoveX, stepMoveZ);
+        player.position.x += stepMoveX;
+        player.position.z += stepMoveZ;
         player.position.y += player.velocity.y * subDt;
 
-        const hitGround = resolveCollisions();
+        let hitGround = resolveCollisions();
+        const actualProgress = (player.position.x - prevX) * moveVec.x + (player.position.z - prevZ) * moveVec.z;
+
+        // Mantém apoio da borda do pé ao transpor a quina de um degrau recém-subido
+        if (player.stepClimbTimer > 0 && hasHorizontalInput && player.position.y < player.stepClimbY - 0.005) {
+          const carryY = probeStepSurfaceAhead(
+            player.position.x, player.position.z, moveVec.x, moveVec.z,
+            player.stepClimbY - 0.04, player.stepClimbY + 0.04
+          );
+          if (carryY !== null) {
+            player.position.y = carryY;
+            resolveCollisions();
+            player.velocity.y = 0;
+            hitGround = true;
+          }
+        }
+
+        // Subida automática de degraus altos (ex.: arquibancada 0.48m > PLAYER_RADIUS 0.42m) sem pular
+        if (wasStepGrounded && hasHorizontalInput && player.velocity.y <= 0.25 && intendedDist > 1e-5 && actualProgress < intendedDist * 0.72) {
+          const normX = player.position.x;
+          const normY = player.position.y;
+          const normZ = player.position.z;
+
+          player.position.set(prevX, prevY + MAX_STEP_UP, prevZ);
+          resolveCollisions();
+          if (player.position.y >= prevY + 0.36) {
+            player.position.x += stepMoveX;
+            player.position.z += stepMoveZ;
+            resolveCollisions();
+            const stepProgress = (player.position.x - prevX) * moveVec.x + (player.position.z - prevZ) * moveVec.z;
+            if (stepProgress > actualProgress + Math.max(0.002, intendedDist * 0.15)) {
+              const stepY = probeStepSurfaceAhead(
+                player.position.x, player.position.z, moveVec.x, moveVec.z,
+                prevY + 0.025, prevY + MAX_STEP_UP + 0.03
+              );
+              if (stepY !== null) {
+                player.position.y = stepY;
+                resolveCollisions();
+                const finalProgress = (player.position.x - prevX) * moveVec.x + (player.position.z - prevZ) * moveVec.z;
+                if (finalProgress > actualProgress + 0.001 && player.position.y >= prevY + 0.02 && player.position.y <= prevY + MAX_STEP_UP + 0.04) {
+                  player.position.y = Math.max(player.position.y, stepY);
+                  player.velocity.y = 0;
+                  hitGround = true;
+                  player.stepClimbY = stepY;
+                  player.stepClimbTimer = 0.22;
+                } else {
+                  player.position.set(normX, normY, normZ);
+                }
+              } else {
+                player.position.set(normX, normY, normZ);
+              }
+            } else {
+              player.position.set(normX, normY, normZ);
+            }
+          } else {
+            player.position.set(normX, normY, normZ);
+          }
+        }
+
         if (hitGround && player.velocity.y <= 0) {
           player.velocity.y = 0;
           groundedThisFrame = true;
         }
+      }
+
+      if (groundedThisFrame && player.stepClimbTimer > 0 && !isJump && player.position.y > frameStartY + 0.04) {
+        player.visualStepOffset = THREE.MathUtils.clamp(
+          player.visualStepOffset - (player.position.y - frameStartY),
+          -0.60,
+          0.25
+        );
       }
 
       // Garante que o jogador nunca atravesse ou fique abaixo do solo (permitindo entrar na água do canal)
@@ -4630,6 +4844,11 @@ function updatePlayer(dt) {
   // Transição suave da altura dos olhos entre caminhada (1.65m) e nado (0.85m)
   const targetEyeH = player.inWater ? SWIM_EYE_HEIGHT : EYE_HEIGHT;
   player.eyeHeight += (targetEyeH - player.eyeHeight) * (1 - Math.exp(-7.5 * dt));
+  if (Math.abs(player.visualStepOffset) > 0.0005) {
+    player.visualStepOffset *= Math.exp(-16 * dt);
+  } else {
+    player.visualStepOffset = 0;
+  }
 
   let bobOffset = 0;
   if (player.inWater) {
@@ -4647,7 +4866,7 @@ function updatePlayer(dt) {
     }
     camera.position.set(
       player.position.x,
-      player.position.y + player.eyeHeight + bobOffset,
+      player.position.y + player.eyeHeight + bobOffset + player.visualStepOffset,
       player.position.z
     );
     camera.rotation.set(player.pitch, player.yaw, cameraRoll, 'YXZ');
@@ -4673,7 +4892,7 @@ function updatePlayerAvatar(dt, moveDir, hasMoveInput, isSprint, elapsedSec) {
   const av = createPlayerAvatar();
   if (!av) return;
 
-  av.root.position.copy(player.position);
+  av.root.position.set(player.position.x, player.position.y + player.visualStepOffset, player.position.z);
 
   // Gira o personagem suavemente na direção do deslocamento horizontal
   if (hasMoveInput) {
@@ -4794,7 +5013,7 @@ function castCameraBoomRay(origin, dir, maxDist) {
 
 function updateThirdPersonCamera(dt, cameraRoll) {
   const pivotH = player.inWater ? SWIM_EYE_HEIGHT + 0.18 : 1.48;
-  _boomOrigin.set(player.position.x, player.position.y + pivotH, player.position.z);
+  _boomOrigin.set(player.position.x, player.position.y + pivotH + player.visualStepOffset, player.position.z);
 
   // Deslocamento lateral suave para o ombro direito (evitando atravessar paredes)
   _boomShoulderDir.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
@@ -5106,15 +5325,7 @@ function animate() {
   }
 
   if (cadastreLabelsGroup) {
-    const showCadastre = modelLoaded && isPlaying && (player.flyMode || camera.position.y > 10.5);
-    cadastreLabelsGroup.visible = showCadastre;
-    if (showCadastre) {
-      for (const sp of cadastreLabelsGroup.children) {
-        const dist = camera.position.distanceTo(sp.position);
-        const sFactor = THREE.MathUtils.clamp(dist * 0.085, sp.userData.minS, sp.userData.maxS);
-        sp.scale.set(sFactor * sp.userData.aspect, sFactor, 1);
-      }
-    }
+    cadastreLabelsGroup.visible = modelLoaded && isPlaying && (player.flyMode || camera.position.y > 10.5);
   }
 
   camera.updateMatrixWorld();
