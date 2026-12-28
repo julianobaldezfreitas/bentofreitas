@@ -185,7 +185,7 @@ const MATERIAL_PROFILES = {
   Mat_Exposed_Brick: { category: 'masonry', normalStrength: 2.4, normalScale: 0.48, roughMin: 0.82, roughMax: 0.96, createDetail: false, envIntensity: 0.85 },
   Mat_Cobblestone: { category: 'masonry', normalStrength: 2.8, normalScale: 0.60, roughMin: 0.78, roughMax: 0.95, createDetail: false, envIntensity: 0.95 },
   Mat_Beige_Tile: { category: 'masonry', normalStrength: 1.5, normalScale: 0.28, roughMin: 0.55, roughMax: 0.78, createDetail: false, envIntensity: 1.15 },
-  Mat_Pitch_Turf: { category: 'grass', normalStrength: 2.6, normalScale: 0.52, roughMin: 0.82, roughMax: 0.96, createDetail: false, repeat: [38, 26], envIntensity: 0.75 },
+  Mat_Pitch_Turf: { category: 'grass', normalStrength: 1.8, normalScale: 0.36, roughMin: 0.88, roughMax: 0.98, createDetail: false, repeat: [44, 30], envIntensity: 0.55 },
   Mat_Outer_Ground: { category: 'grass', normalStrength: 2.5, normalScale: 0.55, roughMin: 0.84, roughMax: 0.98, createDetail: true, detailContrast: 0.12, envIntensity: 0.75 },
   Mat_Dirt_Lot: { category: 'grass', normalStrength: 2.8, normalScale: 0.58, roughMin: 0.88, roughMax: 0.99, createDetail: true, detailContrast: 0.12, envIntensity: 0.70 },
   Mat_Tree_Foliage: { category: 'foliage', normalStrength: 2.4, normalScale: 0.55, roughMin: 0.78, roughMax: 0.95, createDetail: true, detailContrast: 0.14, envIntensity: 0.90 },

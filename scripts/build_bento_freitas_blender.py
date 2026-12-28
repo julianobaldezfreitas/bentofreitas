@@ -123,67 +123,92 @@ def _make_packed_tex_material(name, img_name, arr_rgba, roughness=0.85, metallic
     return mat
 
 
-def make_pitch_texture(width=2048, height=1024):
-    """Generates a crisp 2048x1024 football pitch texture with mowed stripes & FIFA markings."""
+def _bilinear_noise(rng, gh, gw, out_h, out_w):
+    """Fast vectorized bilinear-interpolated multi-scale noise in [-1, 1]."""
+    grid = rng.uniform(-1.0, 1.0, size=(gh, gw)).astype(np.float32)
+    ys = np.linspace(0.0, gh - 1.001, out_h, dtype=np.float32)
+    xs = np.linspace(0.0, gw - 1.001, out_w, dtype=np.float32)
+    yi = ys.astype(np.int32)
+    xi = xs.astype(np.int32)
+    yf = (ys - yi)[:, None]
+    xf = (xs - xi)[None, :]
+    g00 = grid[yi[:, None], xi[None, :]]
+    g01 = grid[yi[:, None], xi[None, :] + 1]
+    g10 = grid[yi[:, None] + 1, xi[None, :]]
+    g11 = grid[yi[:, None] + 1, xi[None, :] + 1]
+    return (g00 * (1.0 - xf) + g01 * xf) * (1.0 - yf) + (g10 * (1.0 - xf) + g11 * xf) * yf
+
+
+def make_pitch_texture(width=4096, height=2048):
+    """Generates a 4096x2048 natural olive-green football pitch with subtle mowed bands & fine anti-aliased FIFA lines."""
     plane_w, plane_h = 116.0, 78.0
     pitch_w, pitch_h = 105.0, 68.0
     xs = np.linspace(-plane_w / 2.0, plane_w / 2.0, width, dtype=np.float32)
     ys = np.linspace(-plane_h / 2.0, plane_h / 2.0, height, dtype=np.float32)
     X, Y = np.meshgrid(xs, ys)
 
-    stripe = (np.floor((X + pitch_w / 2.0) / 5.833) % 2).astype(np.float32)
+    # 18 transverse mowing stripes (~5.833m each) with subtle natural light/dark contrast
+    stripe = (np.floor((X + pitch_w / 2.0) / 5.8333) % 2).astype(np.float32)
     rng = np.random.default_rng(42)
-    noise = rng.normal(0.0, 0.022, size=(height, width)).astype(np.float32)
-    # Natural organic turf variation + worn penalty-box & center-circle turf patches
-    patch_x = np.sin(X * 0.23) * np.cos(Y * 0.31) * 0.015 + np.cos(X * 0.67 + Y * 0.53) * 0.008
-    goal_wear = np.zeros_like(X)
-    for sx in (-1.0, 1.0):
-        gd = np.sqrt(((X - sx * (pitch_w * 0.5 - 3.2)) / 4.2) ** 2 + (Y / 5.5) ** 2)
-        goal_wear += np.exp(-gd * gd) * 0.032
-    center_wear = np.exp(-((X * X + Y * Y) / 28.0)) * 0.016
-    wear = np.clip(goal_wear + center_wear, 0.0, 0.045)
+    # Multi-scale organic olive/moss turf mottling (macro 2-3m blotches + meso tufts + fine blade speckle)
+    macro = _bilinear_noise(rng, 44, 66, height, width) * 0.020
+    meso = _bilinear_noise(rng, 160, 260, height, width) * 0.016
+    blade = rng.normal(0.0, 0.018, size=(height, width)).astype(np.float32)
+    mottle = macro + meso + blade
 
-    r = np.where(stripe > 0.5, 0.145, 0.115) + noise * 0.7 + patch_x * 0.6 + wear * 1.4
-    g = np.where(stripe > 0.5, 0.345, 0.285) + noise + patch_x - wear * 0.5
-    b = np.where(stripe > 0.5, 0.095, 0.078) + noise * 0.5 + patch_x * 0.4 + wear * 0.3
+    # Muted earthy olive-green palette matching Presidente Vargas / southern Brazil natural grass
+    r = np.where(stripe > 0.5, 0.165, 0.148) + mottle * 0.90 + macro * 0.45
+    g = np.where(stripe > 0.5, 0.278, 0.248) + mottle * 1.05
+    b = np.where(stripe > 0.5, 0.088, 0.074) + mottle * 0.45
 
     outside = (np.abs(X) > pitch_w / 2.0) | (np.abs(Y) > pitch_h / 2.0)
-    r = np.where(outside, r * 0.85, r)
-    g = np.where(outside, g * 0.88, g)
-    b = np.where(outside, b * 0.85, b)
+    r = np.where(outside, r * 0.88, r)
+    g = np.where(outside, g * 0.90, g)
+    b = np.where(outside, b * 0.88, b)
 
-    lw, hw, hh = 0.16, pitch_w / 2.0, pitch_h / 2.0
-    lines = np.zeros((height, width), dtype=bool)
-    lines |= (np.abs(np.abs(X) - hw) < lw) & (np.abs(Y) <= hh + lw)
-    lines |= (np.abs(np.abs(Y) - hh) < lw) & (np.abs(X) <= hw + lw)
-    lines |= (np.abs(X) < lw) & (np.abs(Y) <= hh)
+    # Fine anti-aliased off-white chalk lines (~9.5cm FIFA width matching reference!)
+    hw, hh = pitch_w / 2.0, pitch_h / 2.0
+    lw_pad = 0.06
+    line_dist = np.full((height, width), 10.0, dtype=np.float32)
+
+    def _upd(mask, d_expr):
+        line_dist[mask] = np.minimum(line_dist[mask], d_expr[mask])
+
+    _upd(np.abs(Y) <= hh + lw_pad, np.abs(np.abs(X) - hw))
+    _upd(np.abs(X) <= hw + lw_pad, np.abs(np.abs(Y) - hh))
+    _upd(np.abs(Y) <= hh, np.abs(X))
     dist_c = np.sqrt(X * X + Y * Y)
-    lines |= np.abs(dist_c - 9.15) < lw
-    lines |= dist_c < 0.35
+    line_dist = np.minimum(line_dist, np.abs(dist_c - 9.15))
+    line_dist = np.minimum(line_dist, np.maximum(0.0, dist_c - 0.16))
 
     for side in (-1.0, 1.0):
         gx = side * hw
         px_edge = side * (hw - 16.5)
         gx_small = side * (hw - 5.5)
         pen_spot_x = side * (hw - 11.0)
-        lines |= (np.abs(X - px_edge) < lw) & (np.abs(Y) <= 20.16 + lw)
-        lines |= (np.abs(np.abs(Y) - 20.16) < lw) & ((X - gx) * (X - px_edge) <= 0.0)
-        lines |= (np.abs(X - gx_small) < lw) & (np.abs(Y) <= 9.16 + lw)
-        lines |= (np.abs(np.abs(Y) - 9.16) < lw) & ((X - gx) * (X - gx_small) <= 0.0)
+        _upd(np.abs(Y) <= 20.16 + lw_pad, np.abs(X - px_edge))
+        _upd((X - gx) * (X - px_edge) <= 0.0, np.abs(np.abs(Y) - 20.16))
+        _upd(np.abs(Y) <= 9.16 + lw_pad, np.abs(X - gx_small))
+        _upd((X - gx) * (X - gx_small) <= 0.0, np.abs(np.abs(Y) - 9.16))
         dist_p = np.sqrt((X - pen_spot_x) ** 2 + Y ** 2)
-        lines |= dist_p < 0.32
+        line_dist = np.minimum(line_dist, np.maximum(0.0, dist_p - 0.14))
         outside_box = (X < px_edge) if side > 0 else (X > px_edge)
-        lines |= (np.abs(dist_p - 9.15) < lw) & outside_box
+        _upd(outside_box, np.abs(dist_p - 9.15))
         for cy in (-hh, hh):
             dist_corner = np.sqrt((X - gx) ** 2 + (Y - cy) ** 2)
             inside_field = (np.abs(X) <= hw) & (np.abs(Y) <= hh)
-            lines |= (np.abs(dist_corner - 1.0) < lw) & inside_field
+            _upd(inside_field, np.abs(dist_corner - 1.0))
 
-    r = np.where(lines, 0.94, np.clip(r, 0.0, 1.0))
-    g = np.where(lines, 0.95, np.clip(g, 0.0, 1.0))
-    b = np.where(lines, 0.94, np.clip(b, 0.0, 1.0))
+    line_alpha = np.clip(1.0 - (line_dist - 0.036) / 0.024, 0.0, 1.0)
+    chalk_noise = blade * 0.30
+    cr = np.clip(0.88 + chalk_noise, 0.76, 0.95)
+    cg = np.clip(0.89 + chalk_noise, 0.77, 0.96)
+    cb = np.clip(0.85 + chalk_noise, 0.73, 0.93)
+    r = np.clip(r * (1.0 - line_alpha) + cr * line_alpha, 0.0, 1.0)
+    g = np.clip(g * (1.0 - line_alpha) + cg * line_alpha, 0.0, 1.0)
+    b = np.clip(b * (1.0 - line_alpha) + cb * line_alpha, 0.0, 1.0)
     rgba = np.stack([r, g, b, np.ones_like(r)], axis=-1).astype(np.float32)
-    return _make_packed_tex_material("Mat_Pitch_Turf", "Pitch_FIFA_Texture", rgba, roughness=0.92)
+    return _make_packed_tex_material("Mat_Pitch_Turf", "Pitch_FIFA_Texture", rgba, roughness=0.95)
 
 
 def make_chair_steel_material():
@@ -294,6 +319,22 @@ def make_precast_panel_material():
     for sy in range(0, h, 84):
         arr[sy:min(h, sy + 5), :, :3] *= 0.50
     return _make_packed_tex_material("Mat_Precast_Wall", "Precast_Panel_Tex", arr, roughness=0.93)
+
+
+def make_dirt_road_material():
+    """Unpaved sandy clay dirt road texture 512x512 for Rua João da Silva Silveira & Lot 694 access."""
+    w, h = 512, 512
+    rng = np.random.default_rng(144)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    u = xx / max(1, w - 1)
+    v = yy / max(1, h - 1)
+    patch = 0.032 * np.sin(u * 12.0 + v * 7.0) + 0.024 * np.cos(u * 23.0 - v * 17.0)
+    pebble = rng.normal(0.0, 0.032, size=(h, w)).astype(np.float32)
+    arr = np.ones((h, w, 4), dtype=np.float32)
+    arr[:, :, 0] = np.clip(0.45 + patch + pebble, 0.24, 0.66)
+    arr[:, :, 1] = np.clip(0.34 + patch * 0.8 + pebble * 0.85, 0.18, 0.54)
+    arr[:, :, 2] = np.clip(0.23 + patch * 0.6 + pebble * 0.70, 0.12, 0.42)
+    return _make_packed_tex_material("Mat_Dirt_Road", "Pelotas_DirtRoad_Tex", arr, roughness=0.96)
 
 
 def make_checker_paver_material():
@@ -474,6 +515,93 @@ def make_chainlink_mesh_material():
         mat.blend_method = "BLEND"
     mat.use_backface_culling = False
     return mat
+
+
+def make_goal_net_material():
+    """Seamless 512x512 translucent square goal-net grid (fine light-gray nylon cords, 100% aligned corners)."""
+    w, h = 512, 512
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    cells = 4.0  # 4 cells per UV unit; paired with 1.7418 UV/m -> 14.35cm square cells (17x51x14 FIFA box)
+    pitch = w / cells
+    fx = np.mod(xx + pitch * 0.5, pitch) - pitch * 0.5
+    fy = np.mod(yy + pitch * 0.5, pitch) - pitch * 0.5
+    dist = np.minimum(np.abs(fx), np.abs(fy))
+
+    cord_hw = 3.2
+    alpha = 0.78 * np.clip(1.0 - (dist - cord_hw) / 2.2, 0.0, 1.0)
+    core = np.clip(1.0 - dist / (cord_hw + 0.8), 0.0, 1.0)
+    shade = 0.74 + 0.14 * core
+
+    arr = np.zeros((h, w, 4), dtype=np.float32)
+    arr[:, :, 0] = shade
+    arr[:, :, 1] = shade
+    arr[:, :, 2] = shade * 0.98
+    arr[:, :, 3] = alpha
+
+    img = bpy.data.images.new("BentoFreitas_GoalNet_Tex", width=w, height=h, alpha=True)
+    img.pixels.foreach_set(arr.ravel())
+    img.pack()
+
+    mat = bpy.data.materials.new(name="Mat_Goal_Net")
+    nt = mat.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = img
+    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])
+    bsdf.inputs["Roughness"].default_value = 0.85
+    bsdf.inputs["Metallic"].default_value = 0.0
+    if hasattr(mat, "blend_method"):
+        mat.blend_method = "BLEND"
+    mat.use_backface_culling = False
+    return mat
+
+
+def make_gate_sign_material(num_str):
+    """Circular numbered gate emblem ('10', '11') painted on the precast concrete wall (Street View verified)."""
+    w, h = 512, 512
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    nx = (xx / (w - 1)) * 2.0 - 1.0
+    ny = (yy / (h - 1)) * 2.0 - 1.0
+    r = np.sqrt(nx * nx + ny * ny)
+
+    arr = np.ones((h, w, 4), dtype=np.float32)
+    arr[:, :, 0:3] = (0.60, 0.59, 0.55)
+    white_disc = r <= 0.86
+    red_ring = (r >= 0.72) & (r <= 0.86)
+    arr[white_disc, 0:3] = (0.93, 0.92, 0.90)
+    arr[red_ring, 0:3] = (0.72, 0.11, 0.11)
+
+    num_mask = np.zeros((h, w), dtype=bool)
+    digit_centers = (-0.23, 0.23)
+    for ch, cx in zip(num_str, digit_centers):
+        if ch == "1":
+            num_mask |= (np.abs(nx - cx) <= 0.085) & (ny >= -0.42) & (ny <= 0.42)
+            num_mask |= (nx >= cx - 0.20) & (nx <= cx) & (ny >= 0.24) & (ny <= 0.42) & ((ny - 0.24) >= 0.45 * (cx - nx - 0.08))
+            num_mask |= (np.abs(nx - cx) <= 0.15) & (ny >= -0.42) & (ny <= -0.32)
+        elif ch == "0":
+            outer = (((nx - cx) / 0.22) ** 2 + (ny / 0.42) ** 2) <= 1.0
+            inner = (((nx - cx) / 0.10) ** 2 + (ny / 0.26) ** 2) <= 1.0
+            num_mask |= outer & (~inner)
+    arr[num_mask, 0:3] = (0.72, 0.11, 0.11)
+    return _make_packed_tex_material(f"Mat_Gate{num_str}_Sign", f"Gate{num_str}_Sign_Tex", arr, roughness=0.86, metallic=0.0)
+
+
+def make_rodoil_logo_material():
+    """Circular yellow-and-red RodOil droplet emblem on crisp white fascia background."""
+    w, h = 256, 256
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    nx = (xx / (w - 1)) * 2.0 - 1.0
+    ny = (yy / (h - 1)) * 2.0 - 1.0
+    r = np.sqrt(nx * nx + ny * ny)
+    arr = np.ones((h, w, 4), dtype=np.float32)
+    arr[:, :, 0:3] = (0.94, 0.94, 0.93)
+    disc = r <= 0.88
+    arr[disc, 0:3] = (0.95, 0.74, 0.08)
+    # Iconic red inner crescent/droplet accent
+    swoop = disc & (((nx - 0.18) ** 2 + (ny + 0.14) ** 2 <= 0.56 ** 2) | ((nx + 0.25) < -0.55 * ny - 0.15)) & (r >= 0.22)
+    arr[swoop, 0:3] = (0.76, 0.11, 0.13)
+    return _make_packed_tex_material("Mat_RodOil_Logo", "RodOil_Logo_Tex", arr, roughness=0.45, metallic=0.05)
 
 
 def add_mesh_panel(name, center, width_x, height_z, mat, uv_scale=2.2, parent=None, collection=None, uv_fit=False, segs_x=1):
@@ -1084,7 +1212,7 @@ def build_stepped_stand(
     name, length, num_steps, step_depth, step_height, base_z,
     mat_concrete, mat_wall, mat_rail, mat_parapet, origin, rot_z=0.0,
     vomitory_positions=None, mat_yellow=None, mat_red=None, mat_dark=None,
-    mat_back_ext=None, paint_red_tiers=False, open_back_frame=False,
+    mat_back_ext=None, paint_red_tiers=False, open_back_frame=False, open_back_parapet_z=None,
     parapet_height=2.1, side_wall_left=True, side_wall_right=True,
     lower_door_positions=None, lower_door_w=1.48, lower_door_h=2.08,
     lower_win_positions=None, lower_win_w=1.05, lower_win_z0=1.60, lower_win_z1=2.10,
@@ -1190,6 +1318,16 @@ def build_stepped_stand(
     if lower_door_positions:
         # Piso contínuo de concreto sob toda a arquibancada (libera acesso real caminhável pelas portas!)
         link_child(add_box(f"{name}_UnderConcourseFloor", (0.0, total_depth * 0.5, -0.01), (length + 0.4, total_depth + 0.8, 0.08), mat_back_ext or mat_concrete, collection=collection))
+    if vomitory_positions:
+        # Laje contínua sólida de teto/piso na altura onde iniciam os vomitórios (flush com VomFloor, sem vãos ou escadas ao andar inferior!)
+        v_z_front_c = base_z + v_step_start * step_height
+        v_floor_zc = max(0.2, v_z_front_c - 2.3)
+        ceil_i = max(1, int(math.floor((v_floor_zc + 0.55 - base_z) / step_height)))
+        y_ceil0 = min(total_depth - 1.0, (ceil_i + 0.95) * step_depth)
+        y_ceil1 = total_depth + 0.16
+        z_ceil_bot = v_floor_zc - 0.11
+        z_ceil_top = v_floor_zc + 0.11
+        link_child(add_box(f"{name}_UnderCeiling", (0.0, (y_ceil0 + y_ceil1) * 0.5, (z_ceil_bot + z_ceil_top) * 0.5), (length + 0.2, y_ceil1 - y_ceil0, z_ceil_top - z_ceil_bot), ext_mat, collection=collection))
     for px in np.arange(-length / 2.0 + 2.0, length / 2.0, pillar_spacing):
         if vomitory_positions and any(abs(float(px) - vx) < 2.2 for vx in vomitory_positions):
             continue
@@ -1197,7 +1335,7 @@ def build_stepped_stand(
             py = frac * total_depth
             pz = base_z + frac * (top_z - base_z)
             link_child(add_box(f"{name}_Pillar", (float(px), py, pz / 2.0), (0.65, 0.65, pz), ext_mat, collection=collection))
-        if open_back_frame:
+        if open_back_frame or open_back_parapet_z is not None:
             # Exposed horizontal tie-beam along back structural frame (Street View verified on East stand!)
             link_child(add_box(f"{name}_BackColExt", (float(px), total_depth + 0.45, (top_z + parapet_height) * 0.5), (0.65, 0.72, top_z + parapet_height), ext_mat, collection=collection))
 
@@ -1208,6 +1346,21 @@ def build_stepped_stand(
         link_child(add_box(f"{name}_BackParapet_TopOut", (0.0, total_depth + 0.42, top_z + parapet_height * 0.5), (length + 0.2, 0.28, parapet_height + 1.2), ext_mat, collection=collection))
         for beam_z in (3.8, 7.4):
             link_child(add_box(f"{name}_TieBeam_{beam_z:.1f}", (0.0, total_depth + 0.40, beam_z), (length, 0.55, 0.65), ext_mat, collection=collection))
+        if vomitory_positions:
+            # Mureta de proteção na altura do pescoço do avatar (1.35m acima do piso dos vomitórios) mantendo embaixo e em cima vazados!
+            v_z_front_g = base_z + v_step_start * step_height
+            v_floor_zg = max(0.2, v_z_front_g - 2.3)
+            g_z0 = v_floor_zg - 0.11
+            g_z1 = v_floor_zg + 0.11 + 1.35
+            link_child(add_box(f"{name}_BackGuard", (0.0, total_depth + 0.14, (g_z0 + g_z1) * 0.5), (length + 0.2, 0.28, g_z1 - g_z0), ext_mat, collection=collection))
+    elif open_back_parapet_z is not None:
+        # Parede de fundo apenas até a altura do pescoço do avatar no nível dos vomitórios (proteção); restante vazado para fora!
+        link_child(add_box(f"{name}_BackParapet_LowIn", (0.0, total_depth + 0.14, open_back_parapet_z * 0.5), (length + 0.2, 0.28, open_back_parapet_z), mat_parapet, collection=collection))
+        if mat_back_ext is not None:
+            link_child(add_box(f"{name}_BackParapet_LowOut", (0.0, total_depth + 0.42, open_back_parapet_z * 0.5), (length + 0.2, 0.28, open_back_parapet_z), ext_mat, collection=collection))
+        link_child(add_box(f"{name}_BackParapet_TopIn", (0.0, total_depth + 0.14, top_z + parapet_height * 0.5 - 0.30), (length + 0.2, 0.28, parapet_height + 0.60), mat_parapet, collection=collection))
+        if mat_back_ext is not None:
+            link_child(add_box(f"{name}_BackParapet_TopOut", (0.0, total_depth + 0.42, top_z + parapet_height * 0.5 - 0.30), (length + 0.2, 0.28, parapet_height + 0.60), ext_mat, collection=collection))
     else:
         link_child(add_box(f"{name}_BackParapet_In", (0.0, total_depth + 0.14, (top_z + parapet_height) / 2.0), (length + 0.2, 0.28, top_z + parapet_height), mat_parapet, collection=collection))
         if mat_back_ext is not None:
@@ -1220,7 +1373,7 @@ def build_stepped_stand(
     if side_wall_right:
         add_sloped_railing(f"{name}_EndRail_R", (length / 2.0 - 0.05, 0.0, base_z), (length / 2.0 - 0.05, total_depth, top_z), mat_rail, height=1.1, parent=parent, collection=collection)
 
-    # 5. Open-top recessed vomitories with yellow safety paths
+    # 5. Open-top recessed vomitories with walkable stairs (area interna <-> arquibancada!)
     if vomitory_positions:
         v_y0, v_y1 = v_step_start * step_depth, v_step_end * step_depth
         v_depth = v_y1 - v_y0
@@ -1228,10 +1381,22 @@ def build_stepped_stand(
         v_z_front = base_z + v_step_start * step_height
         v_z_back = base_z + v_step_end * step_height
         v_floor_z = max(0.2, v_z_front - 2.3)
-        door_top_z = v_floor_z + 2.15
+        v_floor_top = v_floor_z + 0.11
+        door_top_z = v_floor_z + 2.25
         for idx, vx in enumerate(vomitory_positions):
-            link_child(add_box(f"{name}_VomFloor_{idx}", (vx, v_cy, v_floor_z), (vom_half_w * 2.0, v_depth + 0.4, 0.22), mat_dark or mat_rail, collection=collection))
-            link_child(add_box(f"{name}_VomDoorHole_{idx}", (vx, v_y1 + 0.55, (v_floor_z + door_top_z) * 0.5), (vom_half_w * 1.75, 0.9, door_top_z - v_floor_z), mat_dark or mat_rail, collection=collection))
+            link_child(add_box(f"{name}_VomFloor_{idx}", (vx, v_cy, v_floor_z), (vom_half_w * 2.0, v_depth + 0.4, 0.22), ext_mat, collection=collection))
+            # Escadaria caminhável em cimento puro dentro de cada vomitório (piso interno -> degrau frontal)
+            n_vst = 10
+            vst_y1 = v_y1 - 0.14
+            vst_span = vst_y1 - v_y0
+            vst_w = vom_half_w * 2.0 - 0.08
+            for vsi in range(n_vst):
+                t0_v = vsi / float(n_vst)
+                t1_v = (vsi + 1) / float(n_vst)
+                vy_a = vst_y1 - t0_v * vst_span
+                vy_b = vst_y1 - t1_v * vst_span
+                vz_t = v_floor_top + t1_v * (v_z_front + 0.025 - v_floor_top)
+                link_child(add_box(f"{name}_VomStair_{idx}_{vsi:02d}", (vx, (vy_a + vy_b) * 0.5, (v_floor_top + vz_t) * 0.5), (vst_w, (vy_a - vy_b) + 0.04, vz_t - v_floor_top), mat_concrete, collection=collection))
             wall_mat = mat_red or mat_concrete
             outer_mat = mat_dark or mat_rail
             for seg in range(3):
@@ -1239,26 +1404,44 @@ def build_stepped_stand(
                 sy1 = v_y0 + ((seg + 1) / 3.0) * v_depth
                 scy = (sy0 + sy1) * 0.5
                 s_top = base_z + (v_step_start + seg + 1) * step_height + 0.45
-                s_h = s_top - v_floor_z
-                s_cz = v_floor_z + s_h * 0.5
-                link_child(add_box(f"{name}_VomL_{idx}_{seg}", (vx - vom_half_w - 0.10, scy, s_cz), (0.20, (sy1 - sy0) + 0.04, s_h), wall_mat, collection=collection))
-                link_child(add_box(f"{name}_VomR_{idx}_{seg}", (vx + vom_half_w + 0.10, scy, s_cz), (0.20, (sy1 - sy0) + 0.04, s_h), wall_mat, collection=collection))
-                link_child(add_box(f"{name}_VomOutL_{idx}_{seg}", (vx - vom_half_w - 0.22, scy, s_cz + 0.15), (0.06, (sy1 - sy0) + 0.04, s_h * 0.58), outer_mat, collection=collection))
-                link_child(add_box(f"{name}_VomOutR_{idx}_{seg}", (vx + vom_half_w + 0.22, scy, s_cz + 0.15), (0.06, (sy1 - sy0) + 0.04, s_h * 0.58), outer_mat, collection=collection))
+                s_tier_bot = base_z + (v_step_start + seg) * step_height - 0.55
+                # Parte inferior visível nos andares internos = cor de cimento igual à arquibancada; parte superior voltada ao campo mantém detalhe vermelho/preto
+                if s_tier_bot > v_floor_z + 0.05:
+                    h_in = s_tier_bot - v_floor_z
+                    link_child(add_box(f"{name}_VomL_In_{idx}_{seg}", (vx - vom_half_w - 0.10, scy, v_floor_z + h_in * 0.5), (0.20, (sy1 - sy0) + 0.04, h_in), ext_mat, collection=collection))
+                    link_child(add_box(f"{name}_VomR_In_{idx}_{seg}", (vx + vom_half_w + 0.10, scy, v_floor_z + h_in * 0.5), (0.20, (sy1 - sy0) + 0.04, h_in), ext_mat, collection=collection))
+                z_up0 = max(v_floor_z, s_tier_bot)
+                h_up = s_top - z_up0
+                if h_up > 0.05:
+                    z_up_c = z_up0 + h_up * 0.5
+                    link_child(add_box(f"{name}_VomL_{idx}_{seg}", (vx - vom_half_w - 0.10, scy, z_up_c), (0.20, (sy1 - sy0) + 0.04, h_up), wall_mat, collection=collection))
+                    link_child(add_box(f"{name}_VomR_{idx}_{seg}", (vx + vom_half_w + 0.10, scy, z_up_c), (0.20, (sy1 - sy0) + 0.04, h_up), wall_mat, collection=collection))
+                    link_child(add_box(f"{name}_VomOutL_{idx}_{seg}", (vx - vom_half_w - 0.22, scy, z_up_c), (0.06, (sy1 - sy0) + 0.04, h_up * 0.72), outer_mat, collection=collection))
+                    link_child(add_box(f"{name}_VomOutR_{idx}_{seg}", (vx + vom_half_w + 0.22, scy, z_up_c), (0.06, (sy1 - sy0) + 0.04, h_up * 0.72), outer_mat, collection=collection))
             if mat_yellow:
                 for i in range(v_step_start):
-                    link_child(add_box(f"{name}_VomPathBot_{idx}_{i:02d}", (vx, (i + 0.5) * step_depth, base_z + (i + 1) * step_height + 0.025), (2.2, step_depth * 0.96, 0.05), mat_yellow, collection=collection))
+                    zt_i = base_z + (i + 1) * step_height + 0.025
+                    link_child(add_box(f"{name}_VomPathBot_{idx}_{i:02d}", (vx, (i + 0.5) * step_depth, zt_i - 0.025), (2.2, step_depth * 0.96, 0.05), mat_yellow, collection=collection))
+                    if i >= 1:
+                        zh_i = base_z + (i + 0.5) * step_height + 0.025
+                        link_child(add_box(f"{name}_VomPathBotH_{idx}_{i:02d}", (vx, (i - 0.23) * step_depth, (base_z + i * step_height + zh_i) * 0.5), (2.2, step_depth * 0.48, zh_i - (base_z + i * step_height)), mat_yellow, collection=collection))
                 for i in range(v_step_start, v_step_end):
+                    zt_i = base_z + (i + 1) * step_height + 0.025
+                    zh_i = base_z + (i + 0.5) * step_height + 0.025
                     for side_s in (-1.0, 1.0):
-                        link_child(add_box(f"{name}_VomPathSide_{idx}_{i:02d}_{side_s}", (vx + side_s * (vom_half_w + 0.88), (i + 0.5) * step_depth, base_z + (i + 1) * step_height + 0.025), (1.3, step_depth * 0.96, 0.05), mat_yellow, collection=collection))
+                        link_child(add_box(f"{name}_VomPathSide_{idx}_{i:02d}_{side_s}", (vx + side_s * (vom_half_w + 0.88), (i + 0.5) * step_depth, zt_i - 0.025), (1.3, step_depth * 0.96, 0.05), mat_yellow, collection=collection))
+                        link_child(add_box(f"{name}_VomPathSideH_{idx}_{i:02d}_{side_s}", (vx + side_s * (vom_half_w + 0.88), (i - 0.23) * step_depth, (base_z + i * step_height + zh_i) * 0.5), (1.3, step_depth * 0.48, zh_i - (base_z + i * step_height)), mat_yellow, collection=collection))
                 for i in range(v_step_end, num_steps):
-                    link_child(add_box(f"{name}_VomPathTop_{idx}_{i:02d}", (vx, (i + 0.5) * step_depth, base_z + (i + 1) * step_height + 0.025), (2.2, step_depth * 0.96, 0.05), mat_yellow, collection=collection))
+                    zt_i = base_z + (i + 1) * step_height + 0.025
+                    zh_i = base_z + (i + 0.5) * step_height + 0.025
+                    link_child(add_box(f"{name}_VomPathTop_{idx}_{i:02d}", (vx, (i + 0.5) * step_depth, zt_i - 0.025), (2.2, step_depth * 0.96, 0.05), mat_yellow, collection=collection))
+                    link_child(add_box(f"{name}_VomPathTopH_{idx}_{i:02d}", (vx, (i - 0.23) * step_depth, (base_z + i * step_height + zh_i) * 0.5), (2.2, step_depth * 0.48, zh_i - (base_z + i * step_height)), mat_yellow, collection=collection))
             back_top_z = v_z_back + 0.45
             lintel_h = max(0.35, back_top_z - door_top_z)
-            link_child(add_box(f"{name}_VomBackLintel_{idx}", (vx, v_y1 + 0.12, door_top_z + lintel_h * 0.5), (vom_half_w * 2.0 + 0.44, 0.24, lintel_h), wall_mat, collection=collection))
+            link_child(add_box(f"{name}_VomBackLintel_{idx}", (vx, v_y1 + 0.12, door_top_z + lintel_h * 0.5), (vom_half_w * 2.0 + 0.44, 0.24, lintel_h), ext_mat, collection=collection))
             jamb_w, jamb_h = 0.28, door_top_z - v_floor_z
-            link_child(add_box(f"{name}_VomJambL_{idx}", (vx - vom_half_w + jamb_w * 0.5, v_y1 + 0.12, v_floor_z + jamb_h * 0.5), (jamb_w, 0.24, jamb_h), wall_mat, collection=collection))
-            link_child(add_box(f"{name}_VomJambR_{idx}", (vx + vom_half_w - jamb_w * 0.5, v_y1 + 0.12, v_floor_z + jamb_h * 0.5), (jamb_w, 0.24, jamb_h), wall_mat, collection=collection))
+            link_child(add_box(f"{name}_VomJambL_{idx}", (vx - vom_half_w + jamb_w * 0.5, v_y1 + 0.12, v_floor_z + jamb_h * 0.5), (jamb_w, 0.24, jamb_h), ext_mat, collection=collection))
+            link_child(add_box(f"{name}_VomJambR_{idx}", (vx + vom_half_w - jamb_w * 0.5, v_y1 + 0.12, v_floor_z + jamb_h * 0.5), (jamb_w, 0.24, jamb_h), ext_mat, collection=collection))
             add_sloped_railing(f"{name}_VomRailL_{idx}", (vx - vom_half_w - 0.10, v_y0, v_z_front + 0.45), (vx - vom_half_w - 0.10, v_y1 + 0.12, back_top_z), mat_rail, height=0.65, post_spacing=1.5, parent=parent, collection=collection)
             add_sloped_railing(f"{name}_VomRailR_{idx}", (vx + vom_half_w + 0.10, v_y0, v_z_front + 0.45), (vx + vom_half_w + 0.10, v_y1 + 0.12, back_top_z), mat_rail, height=0.65, post_spacing=1.5, parent=parent, collection=collection)
             add_sloped_railing(f"{name}_VomRailBack_{idx}", (vx - vom_half_w - 0.10, v_y1 + 0.12, back_top_z), (vx + vom_half_w + 0.10, v_y1 + 0.12, back_top_z), mat_rail, height=0.65, post_spacing=1.6, parent=parent, collection=collection)
@@ -1270,7 +1453,7 @@ def build_continuous_corner(
     name, corner_inner, dir_a, dir_b, num_steps, step_depth, step_height,
     base_z, parapet_height, mat_concrete, mat_wall, mat_rail, mat_parapet,
     mat_dark, mat_red, mat_yellow, mat_back_ext=None, mat_win_glass=None, segments=3, r_inner=4.2,
-    tunnel_opening=False, red_vomitory=False, parent_root=None, collection=None,
+    tunnel_opening=False, red_vomitory=False, open_back=False, parent_root=None, collection=None,
 ):
     cx, cy = corner_inner
     ax, ay = dir_a
@@ -1311,11 +1494,33 @@ def build_continuous_corner(
             r0, r1 = i * step_depth, (i + 1) * step_depth + 0.04
             z_top = base_z + (i + 1) * step_height
             add_quad_prism(f"{name}_Tier_{i:02d}_s{s}", arc_pt(t0, r0), arc_pt(t1, r0), arc_pt(t1, r1), arc_pt(t0, r1), z_top - (step_height + 0.55), z_top, mat_concrete, parent=parent_root, collection=collection)
-        z_par_in_bot = (top_z - 1.2) if (tunnel_opening and s == tunnel_seg) else 0.0
-        z_par_out_bot = (base_z + tunnel_tiers * step_height - 0.9) if (tunnel_opening and s == tunnel_seg) else 0.0
+        if open_back:
+            z_par_in_bot = top_z - 1.2
+            z_par_out_bot = top_z - 1.2
+        else:
+            z_par_in_bot = (top_z - 1.2) if (tunnel_opening and s == tunnel_seg) else 0.0
+            z_par_out_bot = (base_z + tunnel_tiers * step_height - 0.9) if (tunnel_opening and s == tunnel_seg) else 0.0
         add_quad_prism(f"{name}_ParapetIn_{s}", arc_pt(t0, total_depth), arc_pt(t1, total_depth), arc_pt(t1, total_depth + 0.30), arc_pt(t0, total_depth + 0.30), z_par_in_bot, top_z + parapet_height, mat_parapet, parent=parent_root, collection=collection)
         if mat_back_ext is not None:
             add_quad_prism(f"{name}_ParapetOut_{s}", arc_pt(t0, total_depth + 0.28), arc_pt(t1, total_depth + 0.28), arc_pt(t1, total_depth + 0.58), arc_pt(t0, total_depth + 0.58), z_par_out_bot, top_z + parapet_height, mat_back_ext, parent=parent_root, collection=collection)
+
+    # Piso térreo + teto contínuo na altura da base dos vomitórios nas curvas de ligação Sul <-> Leste <-> Norte (preservando vão do túnel da ambulância!)
+    r_ceil0 = 1.95 * step_depth
+    r_ceil1 = total_depth + 0.30
+    z_c_bot, z_c_top = 2.44, 2.66
+    for s in range(segments):
+        if tunnel_opening and s == tunnel_seg:
+            continue
+        t0, t1 = t_vals[s], t_vals[s + 1]
+        add_quad_prism(f"{name}_UnderConcourseFloor_{s}", arc_pt(t0, -0.2), arc_pt(t1, -0.2), arc_pt(t1, total_depth + 0.35), arc_pt(t0, total_depth + 0.35), -0.15, 0.03, mat_back_ext or mat_concrete, parent=parent_root, collection=collection)
+        add_quad_prism(f"{name}_UnderCeiling_{s}", arc_pt(t0, r_ceil0), arc_pt(t1, r_ceil0), arc_pt(t1, r_ceil1), arc_pt(t0, r_ceil1), z_c_bot, z_c_top, mat_back_ext or mat_concrete, parent=parent_root, collection=collection)
+        if open_back:
+            add_quad_prism(f"{name}_BackGuard_{s}", arc_pt(t0, total_depth), arc_pt(t1, total_depth), arc_pt(t1, total_depth + 0.30), arc_pt(t0, total_depth + 0.30), z_c_bot, z_c_top + 1.35, mat_back_ext or mat_concrete, parent=parent_root, collection=collection)
+            add_quad_prism(f"{name}_TieBeam_{s}", arc_pt(t0, total_depth + 0.14), arc_pt(t1, total_depth + 0.14), arc_pt(t1, total_depth + 0.58), arc_pt(t0, total_depth + 0.58), 7.08, 7.72, mat_back_ext or mat_concrete, parent=parent_root, collection=collection)
+    if open_back:
+        for k, tv in enumerate(t_vals):
+            bp = arc_pt(tv, total_depth + 0.43)
+            add_box(f"{name}_BackCol_{k}", (bp[0], bp[1], (top_z + parapet_height) * 0.5), (0.65, 0.65, top_z + parapet_height), mat_back_ext or mat_concrete, parent=parent_root, collection=collection)
 
     if tunnel_opening:
         # Túnel VAZADO ao nível do chão para acesso de ambulâncias/veículos atravessando toda a Curva Nordeste até a rua!
@@ -1366,10 +1571,10 @@ def build_continuous_corner(
             add_quad_prism(f"{name}_RedVomCheekR_{i:02d}", arc_pt(t1 - 0.022, r0_s), arc_pt(t1 + 0.015, r0_s), arc_pt(t1 + 0.015, r1_s), arc_pt(t1 - 0.022, r1_s), z_floor_se, z_step_top, mat_red, parent=parent_root, collection=collection)
         # Viga vermelha horizontal (verga) sob o 11º degrau + boca profunda escura do túnel sob os 6 degraus superiores
         add_quad_prism(f"{name}_RedVomLintel", arc_pt(t0 - 0.015, r_vom - 0.30), arc_pt(t1 + 0.015, r_vom - 0.30), arc_pt(t1 + 0.015, r_vom + 0.45), arc_pt(t0 - 0.015, r_vom + 0.45), z_vom_top - 0.92, z_vom_top + 0.12, mat_red, parent=parent_root, collection=collection)
-        # Paredes internas do túnel de acesso sob os degraus superiores (r_vom .. r_vom + 3.4)
-        add_quad_prism(f"{name}_RedVomTunL", arc_pt(t0, r_vom + 0.2), arc_pt(t0 + 0.03, r_vom + 0.2), arc_pt(t0 + 0.03, r_vom + 3.4), arc_pt(t0, r_vom + 3.4), z_floor_se, z_vom_top - 0.85, mat_red, parent=parent_root, collection=collection)
-        add_quad_prism(f"{name}_RedVomTunR", arc_pt(t1 - 0.03, r_vom + 0.2), arc_pt(t1, r_vom + 0.2), arc_pt(t1, r_vom + 3.4), arc_pt(t1 - 0.03, r_vom + 3.4), z_floor_se, z_vom_top - 0.85, mat_red, parent=parent_root, collection=collection)
-        add_quad_prism(f"{name}_RedVomTunBack", arc_pt(t0, r_vom + 3.1), arc_pt(t1, r_vom + 3.1), arc_pt(t1, r_vom + 3.6), arc_pt(t0, r_vom + 3.6), z_floor_se, z_vom_top - 0.85, mat_dark, parent=parent_root, collection=collection)
+        # Paredes internas do túnel de acesso sob os degraus superiores (r_vom .. r_vom + 3.4) — cimento igual à arquibancada e fundo aberto!
+        add_quad_prism(f"{name}_RedVomTunL", arc_pt(t0, r_vom + 0.2), arc_pt(t0 + 0.03, r_vom + 0.2), arc_pt(t0 + 0.03, r_vom + 3.4), arc_pt(t0, r_vom + 3.4), z_floor_se, z_vom_top - 0.85, mat_back_ext or mat_concrete, parent=parent_root, collection=collection)
+        add_quad_prism(f"{name}_RedVomTunR", arc_pt(t1 - 0.03, r_vom + 0.2), arc_pt(t1, r_vom + 0.2), arc_pt(t1, r_vom + 3.4), arc_pt(t1 - 0.03, r_vom + 3.4), z_floor_se, z_vom_top - 0.85, mat_back_ext or mat_concrete, parent=parent_root, collection=collection)
+        add_quad_prism(f"{name}_RedVomBackStep", arc_pt(t0, r_vom + 3.2), arc_pt(t1, r_vom + 3.2), arc_pt(t1, r_vom + 3.8), arc_pt(t0, r_vom + 3.8), z_c_top - 0.05, (z_c_top + z_floor_se) * 0.5, mat_concrete, parent=parent_root, collection=collection)
         # Guarda-corpo preto de metal SOMENTE sobre a parte vermelha do vomitório (em U: laterais i=1..9 + topo da verga!)
         rail_h_vom = 0.82
         z_rail_start = base_z + 1.5 * step_height + 0.32
@@ -1385,22 +1590,52 @@ def build_continuous_corner(
             r0_y, r1_y = i * step_depth + 0.02, (i + 1) * step_depth - 0.02
             z_st = base_z + (i + 1) * step_height + 0.045
             add_quad_prism(f"{name}_RedVomYellowStair_{i:02d}", seg2_pt(0.03, r0_y), seg2_pt(0.36, r0_y), seg2_pt(0.36, r1_y), seg2_pt(0.03, r1_y), z_st - 0.06, z_st, mat_yellow, parent=parent_root, collection=collection)
+            if i >= 1:
+                zh_st = base_z + (i + 0.5) * step_height + 0.045
+                add_quad_prism(f"{name}_RedVomYellowStairH_{i:02d}", seg2_pt(0.03, (i - 0.48) * step_depth), seg2_pt(0.36, (i - 0.48) * step_depth), seg2_pt(0.36, i * step_depth + 0.04), seg2_pt(0.03, i * step_depth + 0.04), base_z + i * step_height, zh_st, mat_yellow, parent=parent_root, collection=collection)
 
 
-def build_goal(name, x_pos, facing_dir, mat_white, mat_net, parent_root=None, collection=None):
-    w, h, d, post_r = 7.32, 2.44, 2.2, 0.065
-    add_cylinder(f"{name}_PostL", (x_pos, -w / 2.0, h / 2.0), post_r, h, mat_white, 10, parent=parent_root, collection=collection)
-    add_cylinder(f"{name}_PostR", (x_pos, w / 2.0, h / 2.0), post_r, h, mat_white, 10, parent=parent_root, collection=collection)
-    add_cylinder(f"{name}_Crossbar", (x_pos, 0.0, h), post_r, w + post_r * 2, mat_white, 10, rot=(math.pi / 2.0, 0.0, 0.0), parent=parent_root, collection=collection)
-    bx = x_pos - facing_dir * d
+def build_goal(name, x_pos, facing_dir, mat_white, mat_net, mat_pole, parent_root=None, collection=None):
+    """FIFA goalposts with smooth rounded corners, taut rectangular box net, and dark rear tension poles."""
+    w, h, d, post_r = 7.32, 2.44, 2.01, 0.062
+    add_cylinder(f"{name}_PostL", (x_pos, -w / 2.0, h / 2.0), post_r, h, mat_white, 16, parent=parent_root, collection=collection)
+    add_cylinder(f"{name}_PostR", (x_pos, w / 2.0, h / 2.0), post_r, h, mat_white, 16, parent=parent_root, collection=collection)
+    add_cylinder(f"{name}_Crossbar", (x_pos, 0.0, h), post_r, w, mat_white, 16, rot=(math.pi / 2.0, 0.0, 0.0), parent=parent_root, collection=collection)
+    add_icosphere(f"{name}_JointL", (x_pos, -w / 2.0, h), post_r, mat_white, subdivisions=2, parent=parent_root, collection=collection)
+    add_icosphere(f"{name}_JointR", (x_pos, w / 2.0, h), post_r, mat_white, subdivisions=2, parent=parent_root, collection=collection)
+
+    x_front = x_pos - facing_dir * 0.045
+    bx = x_front - facing_dir * d
+    pole_x = bx - facing_dir * 0.045
+    pole_h = h + 0.08
     for sy in (-w / 2.0, w / 2.0):
-        add_box(f"{name}_BackBar_{sy}", (x_pos - facing_dir * (d / 2.0), sy, 0.05), (d, 0.06, 0.06), mat_white, parent=parent_root, collection=collection)
-        add_box(f"{name}_TopBar_{sy}", (x_pos - facing_dir * (d / 2.0), sy, h - 0.15), (d, 0.05, 0.05), mat_white, parent=parent_root, collection=collection)
-        add_box(f"{name}_BackVert_{sy}", (bx, sy, (h - 0.15) / 2.0), (0.05, 0.05, h - 0.15), mat_white, parent=parent_root, collection=collection)
-    add_box(f"NoCollide_{name}_NetBack", (bx, 0.0, h / 2.0), (0.04, w, h), mat_net, parent=parent_root, collection=collection)
-    add_box(f"NoCollide_{name}_NetTop", (x_pos - facing_dir * (d / 2.0), 0.0, h - 0.05), (d, w, 0.04), mat_net, parent=parent_root, collection=collection)
-    add_box(f"NoCollide_{name}_NetSideL", (x_pos - facing_dir * (d / 2.0), -w / 2.0, h / 2.0), (d, 0.04, h), mat_net, parent=parent_root, collection=collection)
-    add_box(f"NoCollide_{name}_NetSideR", (x_pos - facing_dir * (d / 2.0), w / 2.0, h / 2.0), (d, 0.04, h), mat_net, parent=parent_root, collection=collection)
+        add_cylinder(f"{name}_RearPole_{sy}", (pole_x, sy, pole_h * 0.5), 0.042, pole_h, mat_pole, 12, parent=parent_root, collection=collection)
+        add_box(f"{name}_RearPoleCap_{sy}", (pole_x, sy, pole_h - 0.02), (0.12, 0.14, 0.04), mat_pole, parent=parent_root, collection=collection)
+
+    # Single-sheet zero-thickness box net (4 quads) with exact 17x51x14 square cord alignment (0.1435m pitch)
+    net_mesh = bpy.data.meshes.new(f"NoCollide_{name}_Net")
+    net_obj = bpy.data.objects.new(f"NoCollide_{name}_Net", net_mesh)
+    (collection or bpy.context.scene.collection).objects.link(net_obj)
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    u_w, u_d, v_h = 51.0 / 4.0, 14.0 / 4.0, 17.0 / 4.0  # 12.75, 3.50, 4.25 (exact multiples of 0.25 cord pitch)
+    y0, y1 = -w * 0.5, w * 0.5
+    quads = [
+        ([(bx, y0, 0.0), (bx, y1, 0.0), (bx, y1, h), (bx, y0, h)], [(0.0, 0.0), (u_w, 0.0), (u_w, v_h), (0.0, v_h)]),
+        ([(x_front, y0, h), (bx, y0, h), (bx, y1, h), (x_front, y1, h)], [(0.0, 0.0), (u_d, 0.0), (u_d, u_w), (0.0, u_w)]),
+        ([(x_front, y0, 0.0), (bx, y0, 0.0), (bx, y0, h), (x_front, y0, h)], [(0.0, 0.0), (u_d, 0.0), (u_d, v_h), (0.0, v_h)]),
+        ([(x_front, y1, 0.0), (bx, y1, 0.0), (bx, y1, h), (x_front, y1, h)], [(0.0, 0.0), (u_d, 0.0), (u_d, v_h), (0.0, v_h)]),
+    ]
+    for pts, uvs in quads:
+        verts = [bm.verts.new(p) for p in pts]
+        f = bm.faces.new(verts)
+        for loop, uv in zip(f.loops, uvs):
+            loop[uv_layer].uv = uv
+    bm.to_mesh(net_mesh)
+    bm.free()
+    net_obj.data.materials.append(mat_net)
+    if parent_root is not None:
+        net_obj.parent = parent_root
 
 
 def build_floodlight_mast(name, x, y, height, yaw, mat_metal, mat_lamp, parent_root=None, collection=None):
@@ -1502,25 +1737,132 @@ def build_terrain_and_canal(mats, col):
     # Urban Pelotas ground color (warm muted grey-earth/concrete, NOT suburban bright green!)
     obj.data.materials.append(mats["urban_ground"])
 
-    # Canal wooden footbridge mid-block over Canal do Pepino (walls & grass banks built clipped to streets in build_canal_median_banks!)
-    fb_x, fb_y = 103.5, -2.0
-    fb_yaw = math.radians(-4.5)
+    # Canal wooden footbridge before/left of Portão 11 over Canal do Pepino (walls & grass banks built clipped to streets in build_canal_median_banks!)
+    fb_x, fb_y = 107.7, -59.9
+    fb_yaw = math.radians(-3.8)
+    cf, sf = math.cos(fb_yaw), math.sin(fb_yaw)
     add_box("Canal_WoodBridge_Deck", (fb_x, fb_y, 0.10), (10.5, 2.2, 0.18), mats["wood_timber"], rot_z=fb_yaw, collection=col)
     for side in (-1.0, 1.0):
-        add_sloped_railing(f"Canal_WoodBridge_Rail_{side:+.0f}", (fb_x - 5.1, fb_y + side * 1.02, 0.18), (fb_x + 5.1, fb_y + side * 1.02, 0.18), mats["wood_timber"], height=1.05, post_spacing=1.7, collection=col)
+        ra_x, ra_y = fb_x + (-5.1 * cf - (side * 1.02) * sf), fb_y + (-5.1 * sf + (side * 1.02) * cf)
+        rb_x, rb_y = fb_x + (+5.1 * cf - (side * 1.02) * sf), fb_y + (+5.1 * sf + (side * 1.02) * cf)
+        add_sloped_railing(f"Canal_WoodBridge_Rail_{side:+.0f}", (ra_x, ra_y, 0.18), (rb_x, rb_y, 0.18), mats["wood_timber"], height=1.05, post_spacing=1.7, collection=col)
 
     # Green grassy park wedge NE of Av. Olavo Afonso Alves (clipped cleanly to North & East cuts!)
     add_polygon_prism("NE_Park_Grass", [(121.5, 123.9), (139.0, 125.1), (125.32, 135.95)], -0.17, -0.03, mats["ground_grass"], collection=col)
 
-    # SE Vacant Grassy Corner Lot (5 R. Barão de Butuí, verified in Street View!)
-    se_lot = [local_to_world(78, -118), local_to_world(125, -116), local_to_world(132, -138), local_to_world(78, -138)]
-    add_polygon_prism("SE_VacantLot_Grass", se_lot, -0.18, -0.03, mats["ground_grass"], collection=col)
-    add_precast_wall_segment(se_lot[3], se_lot[2], 2.2, mats["precast_wall"], mats["concrete_weathered"], col, "SE_VacantLot_WallS")
+    # SE corner & South block lots (694 club yard + cadastral parcels 662..4) are built cleanly by build_south_cadastre_lots()
 
-    # East Unpaved Grass/Dirt Wedge Lot + Tall Modular Precast Concrete Wall recessed behind Ciclovia & Wide Pedestrian Walkway!
-    wedge_pts = [local_to_world(54.0, 56.0), (71.1, 88.0), (80.2, -76.0), local_to_world(54.0, -56.0)]
+    # East Unpaved Grass/Dirt Wedge Lot + Tall Modular Precast Concrete Wall aligned along north side of R. João da Silva Silveira up to Curva_Sudeste NE corner!
+    wedge_pts = [local_to_world(54.0, 56.0), (71.1, 88.0), (79.940, -71.308), (33.630, -67.480)]
     add_polygon_prism("East_Unpaved_WedgeLot", wedge_pts, -0.18, -0.04, mats["dirt_lot"], collection=col)
-    add_precast_wall_segment((71.1, 88.0), (80.2, -76.0), 2.85, mats["precast_wall"], mats["concrete_weathered"], col, "East_PrecastPerimeterWall")
+    add_polygon_prism("JSS_North_GrassVerge", [(33.28, -71.73), (80.18, -75.61), (79.940, -71.308), (33.630, -67.480)], -0.17, 0.045, mats["ground_grass"], collection=col)
+    # Frente Leste na Av. JK: Xavabanda (d=1.2..13.2) + fechamento lateral (13.2..18.7) + muro limite interno (v=89.5) + Portão 8 (d=26.0) + Portão 10 (d=41.0) + Portão 11 (d=125.0)
+    p_ew0, p_ew1 = (71.1, 88.0), (80.2, -76.0)
+    ew_dx, ew_dy = p_ew1[0] - p_ew0[0], p_ew1[1] - p_ew0[1]
+    ew_len = math.hypot(ew_dx, ew_dy)
+    ew_ux, ew_uy = ew_dx / ew_len, ew_dy / ew_len
+    ew_nx, ew_ny = -ew_uy, ew_ux
+    ew_yaw = math.atan2(ew_dy, ew_dx)
+
+    # Casa Xavabanda alinhada exatamente ao ângulo da calçada da Av. JK (d=0.3..13.2) e às divisas do terreno (Posto RodOil / muro do estádio)
+    xav_d0, xav_d1, xav_depth, xav_h = 0.3, 13.2, 12.5, 4.65
+    xav_len = xav_d1 - xav_d0
+    xav_d = (xav_d0 + xav_d1) * 0.5
+    xav_ne = (p_ew0[0] + ew_ux * xav_d0, p_ew0[1] + ew_uy * xav_d0)
+    xav_se = (p_ew0[0] + ew_ux * xav_d1, p_ew0[1] + ew_uy * xav_d1)
+    _xav_une, _xav_vne = world_to_local(*xav_ne)
+    _xav_use, _xav_vse = world_to_local(*xav_se)
+    xav_nw = local_to_world(_xav_une - xav_depth, _xav_vne)
+    xav_sw = local_to_world(_xav_use - xav_depth, _xav_vse)
+    xav_poly = [xav_sw, xav_se, xav_ne, xav_nw]
+    add_polygon_prism("Xavabanda_Body", xav_poly, 0.0, xav_h, mats["apt_dark"], collection=col)
+    add_polygon_prism("Xavabanda_RoofCap", xav_poly, xav_h, xav_h + 0.14, mats["black"], collection=col)
+
+    xav_fx = p_ew0[0] + ew_ux * xav_d
+    xav_fy = p_ew0[1] + ew_uy * xav_d
+    xav_parent = bpy.data.objects.new("Xavabanda_Facade", None)
+    col.objects.link(xav_parent)
+    xav_parent.location = Vector((xav_fx, xav_fy, 0.0))
+    xav_parent.rotation_euler = Euler((0.0, 0.0, ew_yaw), "XYZ")
+    add_box("Xavabanda_Apron", (0.0, 0.25, 0.065), (xav_len + 0.4, 0.80, 0.17), mats["sidewalk"], parent=xav_parent, collection=col)
+    # Faixa superior em listras verticais pretas e claras + letreiro "XAVABANDA"
+    n_xav_stripes = 26
+    sw_xav = xav_len / n_xav_stripes
+    for si in range(n_xav_stripes):
+        sx = -xav_len * 0.5 + (si + 0.5) * sw_xav
+        s_mat = mats["black"] if (si % 2 == 0) else mats["concrete"]
+        add_box(f"Xavabanda_Stripe_{si:02d}", (sx, 0.02, 3.85), (sw_xav + 0.005, 0.05, 1.56), s_mat, parent=xav_parent, collection=col)
+    add_3d_text(
+        "Xavabanda_Text",
+        "XAVABANDA",
+        (0.0, 0.11, 3.85),
+        (math.pi / 2.0, 0.0, math.pi),
+        1.10,
+        mats["white"],
+        extrude=0.04,
+        target_width=9.6,
+        target_height=1.10,
+        outline_mat=mats["black"],
+        outline_offset=0.035,
+        parent=xav_parent,
+        collection=col,
+    )
+    # Porta de enrolar vermelha + janelas horizontais altas (foto Street View!)
+    add_box("Xavabanda_RedShutter", (-3.8, 0.04, 1.25), (2.20, 0.12, 2.50), mats["red_brasil"], parent=xav_parent, collection=col)
+    add_box("Xavabanda_WinL", (0.4, 0.04, 2.68), (4.00, 0.10, 0.44), mats["glass_dark"], parent=xav_parent, collection=col)
+    add_box("Xavabanda_WinR", (-3.8, 0.04, 2.78), (2.20, 0.10, 0.34), mats["glass_dark"], parent=xav_parent, collection=col)
+    # Fechamento sul até o muro limite do estádio (d=13.2..18.7)
+    add_precast_wall_segment(xav_se, (p_ew0[0] + ew_ux * 18.7, p_ew0[1] + ew_uy * 18.7), 2.85, mats["metal_roof"], mats["concrete_weathered"], col, "Xavabanda_YardFence")
+
+    # Muro interno marcando o limite norte do estádio (do lado direito do Portão 8, d=18.7 -> u=7.4 no Pódio Norte)
+    p_lim_e = (p_ew0[0] + ew_ux * 18.7, p_ew0[1] + ew_uy * 18.7)
+    p_lim_w = local_to_world(7.4, 89.50)
+    add_precast_wall_segment(p_lim_w, p_lim_e, 2.85, mats["precast_wall"], mats["concrete_weathered"], col, "North_Visitor_BoundaryWall")
+
+    # Trecho escuro do muro à direita do Portão 8 (d=18.7..24.3)
+    g8_d, g8_hw = 26.0, 1.70
+    g8_pn = (p_ew0[0] + ew_ux * (g8_d - g8_hw), p_ew0[1] + ew_uy * (g8_d - g8_hw))
+    g8_ps = (p_ew0[0] + ew_ux * (g8_d + g8_hw), p_ew0[1] + ew_uy * (g8_d + g8_hw))
+    g8_pc = (p_ew0[0] + ew_ux * g8_d, p_ew0[1] + ew_uy * g8_d)
+    add_precast_wall_segment(p_lim_e, g8_pn, 2.85, mats["apt_dark"], mats["concrete_weathered"], col, "East_Gate8_DarkWallR")
+    add_box("East_Gate8_PostN", (g8_pn[0], g8_pn[1], 1.56), (0.28, 0.34, 3.12), mats["concrete_weathered"], rot_z=ew_yaw, collection=col)
+    add_box("East_Gate8_PostS", (g8_ps[0], g8_ps[1], 1.56), (0.28, 0.34, 3.12), mats["concrete_weathered"], rot_z=ew_yaw, collection=col)
+    add_box("East_Gate8_Threshold", (g8_pc[0] + ew_nx * 0.12, g8_pc[1] + ew_ny * 0.12, -0.02), (g8_hw * 2.0 + 0.2, 1.80, 0.22), mats["dirt_lot"], rot_z=ew_yaw, collection=col)
+
+    # Vãos restantes no muro Leste: Portão 10 (Ambulância em d=41.0m) e Portão 11 (d=125.0m)
+    east_gates = [
+        ("Gate10", 41.0, 2.90, mats["gate10_sign"]),
+        ("Gate11", 125.0, 2.80, mats["gate11_sign"]),
+    ]
+    g_cursor = g8_d + g8_hw
+    wall_seg_names = ["East_PrecastPerimeterWall_N", "East_PrecastPerimeterWall_Mid"]
+    for idx_g, (gtag, gd, ghw, gsign_mat) in enumerate(east_gates):
+        p_seg0 = (p_ew0[0] + ew_ux * g_cursor, p_ew0[1] + ew_uy * g_cursor)
+        g_pn = (p_ew0[0] + ew_ux * (gd - ghw), p_ew0[1] + ew_uy * (gd - ghw))
+        g_ps = (p_ew0[0] + ew_ux * (gd + ghw), p_ew0[1] + ew_uy * (gd + ghw))
+        g_pc = (p_ew0[0] + ew_ux * gd, p_ew0[1] + ew_uy * gd)
+        add_precast_wall_segment(p_seg0, g_pn, 2.85, mats["precast_wall"], mats["concrete_weathered"], col, wall_seg_names[idx_g])
+        add_box(f"East_{gtag}_PostN", (g_pn[0], g_pn[1], 1.56), (0.30, 0.36, 3.12), mats["concrete_weathered"], rot_z=ew_yaw, collection=col)
+        add_box(f"East_{gtag}_PostS", (g_ps[0], g_ps[1], 1.56), (0.30, 0.36, 3.12), mats["concrete_weathered"], rot_z=ew_yaw, collection=col)
+        add_box(f"East_{gtag}_Threshold", (g_pc[0] + ew_nx * 0.12, g_pc[1] + ew_ny * 0.12, -0.02), (ghw * 2.0 + 0.2, 1.80, 0.22), mats["dirt_lot"], rot_z=ew_yaw, collection=col)
+        sign_d = gd - ghw - 1.55
+        sign_obj = add_plaque_box(
+            f"East_{gtag}_Sign",
+            (p_ew0[0] + ew_ux * sign_d + ew_nx * 0.115, p_ew0[1] + ew_uy * sign_d + ew_ny * 0.115, 1.92),
+            0.92,
+            0.04,
+            0.92,
+            gsign_mat,
+            collection=col,
+        )
+        sign_obj.rotation_euler = Euler((0.0, 0.0, ew_yaw + math.pi), "XYZ")
+        g_cursor = gd + ghw
+    add_precast_wall_segment((p_ew0[0] + ew_ux * g_cursor, p_ew0[1] + ew_uy * g_cursor), (79.940, -71.308), 2.85, mats["precast_wall"], mats["concrete_weathered"], col, "East_PrecastPerimeterWall_S")
+    add_precast_wall_segment((79.940, -71.308), (33.630, -67.480), 2.85, mats["precast_wall"], mats["concrete_weathered"], col, "East_PrecastPerimeterWall_South")
+    # Muro pré-moldado isolando a entrada da ambulância (Curva Nordeste) e torcida visitante (Portões 8 e 10) da torcida local (Portão 11 / Arquibancada Leste)
+    p_iso_w = (67.65, 38.62)  # Curva_Nordeste_BackCol_2 (quina direita do túnel da ambulância)
+    p_iso_e = (p_ew0[0] + ew_ux * 45.2, p_ew0[1] + ew_uy * 45.2)  # logo ao sul do Portão 10 (Ambulância)
+    add_precast_wall_segment(p_iso_w, p_iso_e, 2.85, mats["precast_wall"], mats["concrete_weathered"], col, "East_Visitor_SouthIsolationWall")
 
 
 # ---------------------------------------------------------------------------
@@ -1780,6 +2122,7 @@ def add_road_polyline(
     hw_right_override=None, sidewalk_left_w=None, sidewalk_right_w=None,
     sw_z_top=0.150, curb_z_top=0.162, skip_curb_fn=None,
     clip_surface_to_roads=False, surface_z_bot=None,
+    mat_sidewalk_right=None, sw_z_top_right=None,
 ):
     """
     Intersection-clean road builder:
@@ -1933,6 +2276,8 @@ def add_road_polyline(
             if s_w > 0.1:
                 r_out = side * (hw_s + s_w)
                 r_mid = side * (hw_s + s_w * 0.5)
+                sw_mat = mat_sidewalk_right if (side < 0 and mat_sidewalk_right is not None) else mat_sidewalk
+                sw_zt = sw_z_top_right if (side < 0 and sw_z_top_right is not None) else sw_z_top
                 sw_runs = find_t_runs(
                     i, seg_len, r_in, r_out, r_mid,
                     lambda tx, ty: _point_blocked_for_sidewalk(tx, ty, name, my_idx, all_roads),
@@ -1944,7 +2289,7 @@ def add_road_polyline(
                         pt_at_t(i, ta_out, r_out),
                         pt_at_t(i, tb_out, r_out),
                         pt_at_t(i, tb_in, r_in),
-                        z_bot, sw_z_top, mat_sidewalk, collection=col,
+                        z_bot, sw_zt, sw_mat, collection=col,
                     )
 
             if curb_mat is not None:
@@ -2047,7 +2392,7 @@ def build_bordering_streets(mats, col):
 
     stub_sete = [(-69.30, 71.01), (-47.0, 63.1)]
     stub_princesa_w = [(-108.03, -37.84), (-86.9, -45.4)]
-    stub_princesa_se = [(46.0, -82.8), (92.7, -95.9)]
+    stub_princesa_se = [(32.85, -77.12), (91.92, -82.00)]
     stub_jose = [(-35.58, -166.38), (-28.9, -145.6)]
     stub_olavo = [(113.9, 116.5), (138.80, 118.30)]
     stub_baldomero = [(115.5, 59.4), (129.4, 68.0), (139.00, 60.60)]
@@ -2062,7 +2407,7 @@ def build_bordering_streets(mats, col):
         ("Road_BaraoButui", barao_butui, 4.6, 4.6, 2.5, 2.5, True, True, True),
         ("Stub_SeteSetembro", stub_sete, 4.1, 4.1, 2.3, 2.3, True, True, True),
         ("Stub_PrincesaIsabel_W", stub_princesa_w, 4.2, 4.2, 2.3, 2.3, True, True, True),
-        ("Stub_PrincesaIsabel_SE", stub_princesa_se, 3.6, 3.6, 1.8, 1.8, True, True, True),
+        ("Stub_PrincesaIsabel_SE", stub_princesa_se, 3.6, 3.6, 1.8, 1.8, False, True, True),
         ("Stub_JosePatrocinio", stub_jose, 4.1, 4.1, 2.2, 2.2, True, True, True),
         ("Stub_OlavoAfonso", stub_olavo, 4.5, 4.5, 2.3, 2.3, True, True, True),
         ("Stub_BaldomeroTrapaga", stub_baldomero, 4.0, 4.0, 2.0, 2.0, True, True, True),
@@ -2094,7 +2439,7 @@ def build_bordering_streets(mats, col):
     # 6. Immediate Cross-Street Stubs (uniform Z=0.150 sidewalks + continuous white curbs Z=0.162!)
     add_road_polyline("Stub_SeteSetembro", stub_sete, 8.2, mats["cobblestone"], mats["sidewalk"], None, col, all_roads, sidewalk_w=2.3, dashed=False, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], surface_uv=0.45, z_top_override=0.019)
     add_road_polyline("Stub_PrincesaIsabel_W", stub_princesa_w, 8.4, mats["cobblestone"], mats["sidewalk"], None, col, all_roads, sidewalk_w=2.3, dashed=False, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], surface_uv=0.45, z_top_override=0.019)
-    add_road_polyline("Stub_PrincesaIsabel_SE", stub_princesa_se, 7.2, mats["cobblestone"], mats["sidewalk"], None, col, all_roads, sidewalk_w=1.8, dashed=False, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], surface_uv=0.45, z_top_override=0.019)
+    add_road_polyline("Stub_PrincesaIsabel_SE", stub_princesa_se, 7.2, mats["dirt_road"], mats["ground_grass"], None, col, all_roads, sidewalk_w=1.8, dashed=False, mat_curb_left=None, mat_curb_right=mats["white_road"], surface_uv=0.20, z_top_override=0.019, sw_z_top=0.045, mat_sidewalk_right=mats["sidewalk"], sw_z_top_right=0.150)
     add_road_polyline("Stub_JosePatrocinio", stub_jose, 8.2, mats["asphalt"], mats["sidewalk"], None, col, all_roads, sidewalk_w=2.2, dashed=False, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], z_top_override=0.019)
     add_road_polyline("Stub_OlavoAfonso", stub_olavo, 9.0, mats["asphalt"], mats["sidewalk"], mats["white_road"], col, all_roads, sidewalk_w=2.3, dashed=False, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], z_top_override=0.019)
     add_road_polyline("Stub_BaldomeroTrapaga", stub_baldomero, 8.0, mats["asphalt"], mats["sidewalk"], None, col, all_roads, sidewalk_w=2.0, dashed=False, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], z_top_override=0.019)
@@ -2129,7 +2474,7 @@ def build_bordering_streets(mats, col):
         ("Road_BaraoButui", "Poles_BaraoButui", -5.0, 28.0),
         ("Stub_SeteSetembro", "Poles_SeteSetembro", +4.6, 26.0),
         ("Stub_PrincesaIsabel_W", "Poles_PrincesaW", +4.7, 26.0),
-        ("Stub_PrincesaIsabel_SE", "Poles_PrincesaSE", +4.1, 24.0),
+        ("Stub_PrincesaIsabel_SE", "Poles_PrincesaSE", -4.1, 24.0),
         ("Stub_JosePatrocinio", "Poles_JosePatrocinio", +4.6, 26.0),
         ("Stub_OlavoAfonso", "Poles_OlavoAfonso", +5.0, 26.0),
         ("Stub_BaldomeroTrapaga", "Poles_Baldomero", +4.5, 26.0),
@@ -2159,7 +2504,7 @@ def build_bordering_streets(mats, col):
         ("Road_XavierFerreira", "Road_BaraoButui", (98.1, -187.4)),
         ("Stub_SeteSetembro", "Road_JoaoPessoa", (-47.0, 63.1)),
         ("Stub_PrincesaIsabel_W", "Road_JoaoPessoa", (-86.9, -45.4)),
-        ("Stub_PrincesaIsabel_SE", "Road_XavierFerreira", (92.7, -95.9)),
+        ("Stub_PrincesaIsabel_SE", "Road_XavierFerreira", (91.92, -82.00)),
         ("Stub_JosePatrocinio", "Road_BaraoButui", (-28.9, -145.6)),
         ("Stub_OlavoAfonso", "Road_AvJK", (113.9, 116.5)),
         ("Stub_BaldomeroTrapaga", "Road_AvJK", (115.5, 59.4)),
@@ -2518,9 +2863,12 @@ def build_modern_north_complex(mats, col):
 
 def build_gas_station_ne(mats, col):
     """
-    Real NE Corner Gas Station (Street View jul. de 2026!):
-    Positioned strictly INSIDE the NE lot (u in [+9.0, +29.0], v in [+106.5, +130.5]) so NOTHING
-    encroaches on Rua General Neto (v >= 136.9) or Rua Xavier Ferreira (u >= 32.4 at top)!
+    Real NE Corner RodOil Gas Station (1533 Av. JK — Street View jul. de 2026!):
+    Occupies the entire trapezoidal NE corner lot (u in [8.0, 37.88], v in [106.5, 137.4]):
+    - Full-forecourt corner trapezoidal canopy with red fascia, yellow bottom stripe, raised white RodOil center signs & white columns
+    - 4 fuel islands with tall yellow support arches/shrouds, numbered badges & red/black dispensers + overhead promo banners
+    - Dark-glass convenience store & white backdrop wall with red RodOil billboard along West/South lot edge + Morales boundary wall
+    - NE corner curved green grass island, tall sculpted white/red RodOil price totem & A-frame price boards
     """
     wx, wy = local_to_world(19.0, 118.5)
     parent = bpy.data.objects.new("Posto_RodOil_NE", None)
@@ -2528,7 +2876,6 @@ def build_gas_station_ne(mats, col):
     parent.location = Vector((wx, wy, 0.0))
     parent.rotation_euler = Euler((0.0, 0.0, -PITCH_AZIMUTH_RAD), "XYZ")
 
-    # Exact trapezoidal concrete forecourt slab aligned flush to General Neto (-7.65m) and Xavier Ferreira (-11.05m) outer sidewalks!
     _gn_pts = [(-110.0, 193.0), (-87.5, 184.9), (-13.7, 157.7), (80.3, 125.5), (100.9, 120.1), (113.9, 116.5)]
     _xf_pts = [(75.8, 200.0), (80.3, 125.5), (81.3, 108.4), (92.7, -95.9), (98.1, -187.4), (100.2, -210.0)]
 
@@ -2550,53 +2897,182 @@ def build_gas_station_ne(mats, col):
     posto_ne = _ix2(_gn_s0, _gn_s1, _xf_w0, _xf_w1)
     posto_nw = local_to_world(8.0, 137.0)
     posto_sw = local_to_world(8.0, 106.5)
-    _se_ref_a, _se_ref_b = local_to_world(8.0, 106.5), local_to_world(45.0, 106.5)
+    _se_ref_a, _se_b = local_to_world(8.0, 106.5), local_to_world(45.0, 106.5)
     _xf_w2a, _xf_w2b = _off_seg(_xf_pts[2], _xf_pts[3], -11.05)
-    posto_se = _ix2(_se_ref_a, _se_ref_b, _xf_w2a, _xf_w2b)
+    posto_se = _ix2(_se_ref_a, _se_b, _xf_w2a, _xf_w2b)
     add_polygon_prism("Posto_Pad", [posto_sw, posto_se, posto_ne, posto_nw], 0.0, 0.150, mats["concrete"], collection=col)
 
-    # White canopy with red fascia + cream/beige accent trim
-    canopy_z = 5.6
-    add_box("Posto_Canopy", (0.5, 2.5, canopy_z), (14.8, 11.4, 0.95), mats["white"], parent=parent, collection=col)
-    add_box("Posto_CanopyRed", (0.5, 2.5, canopy_z + 0.25), (15.0, 11.6, 0.38), mats["red_brasil"], parent=parent, collection=col)
-    add_box("Posto_CanopyCream", (0.5, 2.5, canopy_z - 0.18), (14.95, 11.55, 0.20), mats["building_cream"], parent=parent, collection=col)
-    for lx in (-4.0, 0.5, 5.0):
-        add_box(f"Posto_UnderLight_{lx}", (lx, 2.5, canopy_z - 0.50), (1.2, 8.2, 0.08), mats["lamp"], parent=parent, collection=col)
+    # Local helper (rel coords centered at (19.0, 118.5))
+    def u_east_rel(v_abs):
+        return (24.87 + ((137.4 - v_abs) / 30.9) * (37.88 - 24.87)) - 19.0
 
-    # 4 DARK CHARCOAL STEEL COLUMNS + 3 pump islands + yellow bollards
-    for px in (-4.0, 5.0):
-        for py in (-0.6, 5.6):
-            add_box(f"Posto_Col_{px}_{py}", (px, py, canopy_z * 0.5), (0.55, 0.55, canopy_z), mats["apt_dark"], parent=parent, collection=col)
-    for ix, px in enumerate((-4.0, 0.5, 5.0)):
-        add_box(f"Posto_Island_{ix}", (px, 2.5, 0.22), (1.20, 5.8, 0.24), mats["concrete_dark"], parent=parent, collection=col)
-        for by in (-0.3, 5.3):
-            add_cylinder(f"Posto_Bollard_{ix}_{by}", (px, by, 0.60), 0.10, 0.85, mats["yellow_stair"], 6, parent=parent, collection=col)
-        for py in (0.9, 4.1):
-            add_box(f"Posto_PumpBody_{ix}_{py}", (px, py, 1.15), (0.80, 0.52, 1.75), mats["red_brasil"], parent=parent, collection=col)
-            add_box(f"Posto_PumpDisp_{ix}_{py}", (px, py, 1.48), (0.84, 0.40, 0.52), mats["white"], parent=parent, collection=col)
-            add_box(f"Posto_PumpTop_{ix}_{py}", (px, py, 1.92), (0.82, 0.55, 0.18), mats["yellow_stair"], parent=parent, collection=col)
+    # 1. FULL-LOT WHITE REAR BACKDROP WALL (against Complex_Podium) + SOUTH MORALES DIVIDER + CONVENIENCE STORE
+    # Parede branca traseira colada ao Complex_Podium com painel publicitário vermelho RodOil (visível atrás das bombas!)
+    add_box("Posto_WhiteBackWall", (-11.35, 5.8, 3.20), (0.35, 29.2, 6.40), mats["white"], parent=parent, collection=col)
+    add_box("Posto_SouthMoralesWall", (3.8, -11.85, 1.85), (29.8, 0.35, 3.70), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Posto_PromoBoardBg", (-11.10, 7.8, 3.45), (0.14, 9.2, 2.25), mats["red_brasil"], parent=parent, collection=col)
+    add_box("Posto_PromoBoardTrim", (-11.06, 7.8, 2.40), (0.16, 9.2, 0.22), mats["yellow_stair"], parent=parent, collection=col)
+    add_3d_text("Posto_PromoTxt", "RodOil  COMBUSTIVEIS", (-10.98, 7.8, 3.55), (math.pi / 2.0, 0.0, math.pi / 2.0), 0.62, mats["white"], extrude=0.02, parent=parent, collection=col)
 
-    # Convenience store + raised dark outdoor deck with 3 wooden picnic/bistro tables
-    add_box("Posto_Shop", (-1.0, -8.5, 2.3), (14.0, 5.6, 4.6), mats["white"], parent=parent, collection=col)
-    add_box("Posto_ShopTrim", (-1.0, -5.65, 4.25), (14.2, 0.28, 0.72), mats["red_brasil"], parent=parent, collection=col)
-    add_box("Posto_ShopGlass", (-1.0, -5.68, 1.75), (11.0, 0.15, 2.6), mats["glass_dark"], parent=parent, collection=col)
-    add_box("Posto_Deck", (-1.0, -4.0, 0.24), (10.8, 2.8, 0.28), mats["apt_dark"], parent=parent, collection=col)
-    for tx in (-4.4, -1.0, 2.4):
-        add_box(f"Posto_TableTop_{tx}", (tx, -4.0, 0.96), (1.30, 0.82, 0.08), mats["wood_timber"], parent=parent, collection=col)
-        add_box(f"Posto_TableBenchA_{tx}", (tx, -4.60, 0.64), (1.30, 0.28, 0.06), mats["wood_timber"], parent=parent, collection=col)
-        add_box(f"Posto_TableBenchB_{tx}", (tx, -3.40, 0.64), (1.30, 0.28, 0.06), mats["wood_timber"], parent=parent, collection=col)
-        add_box(f"Posto_TableLeg_{tx}", (tx, -4.0, 0.64), (0.14, 0.72, 0.58), mats["steel_dark"], parent=parent, collection=col)
+    # Loja de conveniência ampla (ala oeste-sul: u = 8.2..16.2 -> rel x = -10.8..-2.8, v = 107..122 -> rel y = -11.5..+3.5)
+    store_w, store_d, store_h = 7.8, 14.8, 4.35
+    store_cx, store_cy = -7.0, -4.1
+    add_box("Posto_ShopBody", (store_cx, store_cy, store_h * 0.5), (store_w, store_d, store_h), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Posto_ShopGlass", (store_cx + store_w * 0.5 + 0.02, store_cy, 1.65), (0.12, store_d - 1.2, 2.80), mats["glass_dark"], parent=parent, collection=col)
+    for mi in range(5):
+        my = store_cy - (store_d - 1.4) * 0.5 + mi * ((store_d - 1.4) / 4.0)
+        add_box(f"Posto_ShopMullion_{mi}", (store_cx + store_w * 0.5 + 0.04, my, 1.65), (0.16, 0.12, 2.84), mats["black"], parent=parent, collection=col)
+    add_box("Posto_ShopFasciaWhite", (store_cx + 0.4, store_cy, 3.85), (store_w + 1.0, store_d + 0.4, 0.72), mats["white"], parent=parent, collection=col)
+    add_box("Posto_ShopFasciaRed", (store_cx + 0.42, store_cy, 3.85), (store_w + 1.04, store_d + 0.44, 0.36), mats["red_brasil"], parent=parent, collection=col)
+    add_box("Posto_Deck", (store_cx + store_w * 0.5 + 1.15, store_cy - 1.5, 0.24), (2.2, 8.6, 0.28), mats["concrete_dark"], parent=parent, collection=col)
+    for tx_off in (-2.6, 0.2, 3.0):
+        ty = store_cy - 1.5 + tx_off
+        add_box(f"Posto_TableTop_{tx_off:.1f}", (store_cx + store_w * 0.5 + 1.15, ty, 0.96), (0.85, 1.30, 0.08), mats["wood_timber"], parent=parent, collection=col)
+        add_box(f"Posto_TableLeg_{tx_off:.1f}", (store_cx + store_w * 0.5 + 1.15, ty, 0.64), (0.72, 0.14, 0.58), mats["steel_dark"], parent=parent, collection=col)
 
-    add_3d_text("Posto_RodOil_N", "RodOil  •  POSTO DO BRASIL", (0.5, 8.42, canopy_z + 0.16), (math.pi / 2.0, 0.0, math.pi), 0.50, mats["white"], extrude=0.04, parent=parent, collection=col)
-    add_3d_text("Posto_RodOil_E", "RodOil", (8.12, 2.5, canopy_z + 0.16), (math.pi / 2.0, 0.0, math.pi / 2.0), 0.68, mats["white"], extrude=0.04, parent=parent, collection=col)
+    # 2. FULL-FORECOURT TRAPEZOIDAL CANOPY (cobrindo praticamente todo o pátio entre Rua General Neto e Av. JK!)
+    can_z_bot, can_z_top = 5.15, 6.12
+    can_uv_pts = [
+        (13.2, 108.4),
+        (19.0 + u_east_rel(108.4) - 1.65, 108.4),
+        (19.0 + u_east_rel(134.8) - 1.85, 134.8),
+        (11.4, 134.8),
+    ]
+    can_world_pts = [local_to_world(u, v) for u, v in can_uv_pts]
+    # Laje branca do forro inferior + testeira vermelha perimetral + filete amarelo inferior (RodOil)
+    add_polygon_prism("Posto_CanopyCeiling", can_world_pts, can_z_bot, can_z_bot + 0.18, mats["white"], collection=col)
+    add_polygon_prism("Posto_CanopyRed", can_world_pts, can_z_bot + 0.16, can_z_top, mats["red_brasil"], collection=col)
+    add_polygon_prism("Posto_CanopyYellowLine", can_world_pts, can_z_bot - 0.05, can_z_bot + 0.08, mats["yellow_stair"], collection=col)
 
-    # Corner price totem tucked cleanly inside Posto_Pad corner (clear of -11.0m walkway!)
-    tot_ang = math.radians(8.0)
-    add_box("Posto_TotemBase", (4.0, 10.2, 4.2), (1.75, 0.55, 8.4), mats["white"], rot_z=tot_ang, parent=parent, collection=col)
-    add_box("Posto_TotemTopRed", (4.0, 10.2, 7.6), (1.80, 0.60, 1.7), mats["red_brasil"], rot_z=tot_ang, parent=parent, collection=col)
-    add_box("Posto_TotemYellow", (4.0, 10.2, 6.55), (1.78, 0.58, 0.45), mats["yellow_stair"], rot_z=tot_ang, parent=parent, collection=col)
-    add_box("Posto_TotemPanel", (4.0, 10.2, 4.4), (1.48, 0.62, 3.4), mats["black"], rot_z=tot_ang, parent=parent, collection=col)
-    add_3d_text("Posto_TotemTxt", "RodOil", (4.0 - 0.35 * math.sin(tot_ang), 10.2 + 0.35 * math.cos(tot_ang), 7.6), (math.pi / 2.0, 0.0, math.pi + tot_ang), 0.36, mats["white"], extrude=0.02, parent=parent, collection=col)
+    # Faixas brancas trapezoidais elevadas no centro das duas testas principais (Av. JK Leste & R. General Neto Norte) com logo + texto "RodOil"!
+    for f_tag, p_a_uv, p_b_uv, sign_span in (
+        ("East", can_uv_pts[1], can_uv_pts[2], 11.4),
+        ("North", can_uv_pts[2], can_uv_pts[3], 8.8),
+    ):
+        au, av = p_a_uv
+        bu, bv = p_b_uv
+        du, dv = bu - au, bv - av
+        flen = math.hypot(du, dv)
+        ux, uy = du / flen, dv / flen
+        # Normal outward in (u, v) points right of a->b? Check: sw->se->ne->nw is CCW in (u, v), so outward = (+uy, -ux)
+        onx, ony = uy, -ux
+        mu_rel = (au + bu) * 0.5 - 19.0
+        mv_rel = (av + bv) * 0.5 - 118.5
+        fyaw = math.atan2(dv, du)
+        # Trapezoidal chamfered white signboard panel + red border accent
+        add_box(
+            f"Posto_SignPanel_{f_tag}",
+            (mu_rel + onx * 0.08, mv_rel + ony * 0.08, (can_z_bot + can_z_top) * 0.5 + 0.06),
+            (sign_span, 0.14, (can_z_top - can_z_bot) + 0.12),
+            mats["white"],
+            rot_z=fyaw,
+            parent=parent,
+            collection=col,
+            bevel=0.04,
+        )
+        # Circular yellow/red RodOil droplet badge (left) + bold red "RodOil" text (center-right)
+        badge_off = -2.3
+        bx_r = mu_rel + ux * badge_off + onx * 0.17
+        by_r = mv_rel + uy * badge_off + ony * 0.17
+        logo_p = add_plaque_box(
+            f"Posto_FasciaLogo_{f_tag}",
+            local_to_world(19.0 + bx_r, 118.5 + by_r) + (can_z_bot + 0.56,),
+            0.84,
+            0.03,
+            0.84,
+            mats["rodoil_logo"],
+            collection=col,
+        )
+        logo_p.rotation_euler = Euler((0.0, 0.0, fyaw - PITCH_AZIMUTH_RAD), "XYZ")
+        tx_r = mu_rel + ux * 0.85 + onx * 0.19
+        ty_r = mv_rel + uy * 0.85 + ony * 0.19
+        add_3d_text(
+            f"Posto_RodOil_{f_tag}",
+            "RodOil",
+            (tx_r, ty_r, can_z_bot + 0.56),
+            (math.pi / 2.0, 0.0, fyaw),
+            0.66,
+            mats["red_brasil"],
+            extrude=0.03,
+            parent=parent,
+            collection=col,
+        )
+
+    # Luminárias LED brancas embutidas no forro da cobertura sobre cada baia de abastecimento
+    for (lu_v, lv_v) in ((18.2, 127.5), (24.4, 127.5), (21.0, 116.5), (28.5, 116.5), (17.0, 122.0), (26.5, 122.0)):
+        add_box(f"Posto_LED_{lu_v:.0f}_{lv_v:.0f}", (lu_v - 19.0, lv_v - 118.5, can_z_bot - 0.02), (2.4, 1.15, 0.05), mats["lamp"], parent=parent, collection=col)
+
+    # 3. 4 ILHAS DE ABASTECIMENTO COM PÓRTICOS AMARELOS ENCORPADOS + BOMBAS VERMELHAS + COLUNAS BRANCAS
+    islands_uv = [
+        (1, 18.2, 127.5),
+        (2, 24.4, 127.5),
+        (3, 21.0, 116.5),
+        (4, 28.5, 116.5),
+    ]
+    for isl_id, iu, iv in islands_uv:
+        ix, iy = iu - 19.0, iv - 118.5
+        # Ilha de concreto com borda amarela
+        add_box(f"Posto_Island_{isl_id}", (ix, iy, 0.22), (1.36, 4.50, 0.24), mats["concrete_dark"], parent=parent, collection=col)
+        add_box(f"Posto_IslandRim_{isl_id}", (ix, iy, 0.17), (1.42, 4.56, 0.10), mats["yellow_stair"], parent=parent, collection=col)
+        # Coluna branca central sustentando a cobertura (fiel às colunas brancas da foto real!)
+        add_box(f"Posto_Col_{isl_id}", (ix, iy, can_z_bot * 0.5 + 0.08), (0.42, 0.42, can_z_bot - 0.10), mats["white"], parent=parent, collection=col, bevel=0.03)
+        # Pórtico amarelo largo RodOil envolvendo as 2 bombas (pilares laterais + travessa superior com número da ilha)
+        for dy_p in (-1.62, 1.62):
+            add_box(f"Posto_ArchPillar_{isl_id}_{dy_p:+.1f}", (ix, iy + dy_p, 1.72), (0.96, 0.42, 3.10), mats["yellow_stair"], parent=parent, collection=col, bevel=0.03)
+            add_cylinder(f"Posto_Bollard_{isl_id}_{dy_p:+.1f}", (ix, iy + (2.05 if dy_p > 0 else -2.05), 0.55), 0.09, 0.80, mats["yellow_stair"], 6, parent=parent, collection=col)
+        add_box(f"Posto_ArchTop_{isl_id}", (ix, iy, 3.15), (1.02, 3.68, 0.48), mats["yellow_stair"], parent=parent, collection=col, bevel=0.03)
+        add_box(f"Posto_ArchBadge_{isl_id}", (ix + 0.52, iy + 1.48, 3.15), (0.06, 0.46, 0.42), mats["red_brasil"], parent=parent, collection=col)
+        add_3d_text(f"Posto_IslNum_{isl_id}", str(isl_id), (ix + 0.57, iy + 1.48, 3.15), (math.pi / 2.0, 0.0, math.pi / 2.0), 0.28, mats["white"], extrude=0.015, parent=parent, collection=col)
+        # 2 bombas de combustível vermelhas + visor preto + painel de bicos
+        for dy_b in (-0.82, 0.82):
+            add_box(f"Posto_PumpBody_{isl_id}_{dy_b:+.1f}", (ix, iy + dy_b, 1.15), (0.82, 0.62, 1.80), mats["red_brasil"], parent=parent, collection=col, bevel=0.025)
+            add_box(f"Posto_PumpDisp_{isl_id}_{dy_b:+.1f}", (ix, iy + dy_b, 1.48), (0.86, 0.44, 0.58), mats["black"], parent=parent, collection=col)
+            add_box(f"Posto_PumpFace_{isl_id}_{dy_b:+.1f}", (ix, iy + dy_b, 0.72), (0.85, 0.46, 0.55), mats["white"], parent=parent, collection=col)
+
+    # Colunas brancas adicionais de apoio na extremidade sul/oeste da cobertura + banners suspensos sob o teto
+    for cname, cu, cv in (("SW", 14.8, 109.8), ("SE", 34.2, 109.8)):
+        add_box(f"Posto_CornerCol_{cname}", (cu - 19.0, cv - 118.5, can_z_bot * 0.5 + 0.08), (0.42, 0.42, can_z_bot - 0.10), mats["white"], parent=parent, collection=col, bevel=0.03)
+    for b_idx, (bu, bv) in enumerate(((21.3, 127.5), (24.8, 116.5), (26.4, 122.0))):
+        add_box(f"Posto_HangBanner_{b_idx}", (bu - 19.0, bv - 118.5, 4.18), (0.08, 3.20, 0.74), mats["apt_dark"], parent=parent, collection=col)
+        add_box(f"Posto_HangBannerY_{b_idx}", (bu - 19.0, bv - 118.5, 4.44), (0.10, 3.22, 0.16), mats["yellow_stair"], parent=parent, collection=col)
+
+    # 4. CANTEIRO VERDE NA ESQUINA NE + TOTEM RODOIL ESCULPIDO COM PAINEL DE PREÇOS + PLACAS DE ESQUINA
+    grass_uv_pts = [
+        (24.0, 122.5),
+        (19.0 + u_east_rel(122.5) - 0.25, 122.5),
+        (19.0 + u_east_rel(132.8) - 0.25, 132.8),
+        (21.2, 132.8),
+    ]
+    add_polygon_prism("Posto_CornerGrass", [local_to_world(u, v) for u, v in grass_uv_pts], 0.0, 0.20, mats["ground_grass"], collection=col)
+
+    # Totem vertical RodOil arredondado (parte superior branca com emblema + coluna inferior vermelha com 4 displays de preço!)
+    tot_ang = math.radians(-22.0)
+    tot_x, tot_y = 24.4 - 19.0, 129.8 - 118.5
+    add_box("Posto_TotemBaseRed", (tot_x, tot_y, 2.35), (1.72, 0.56, 4.50), mats["red_brasil"], rot_z=tot_ang, parent=parent, collection=col, bevel=0.08)
+    add_box("Posto_TotemTopWhite", (tot_x, tot_y, 5.95), (1.78, 0.58, 2.80), mats["white"], rot_z=tot_ang, parent=parent, collection=col, bevel=0.14)
+    add_box("Posto_TotemStripeY", (tot_x, tot_y, 4.55), (1.82, 0.60, 0.26), mats["yellow_stair"], rot_z=tot_ang, parent=parent, collection=col)
+    for pi_slot, pz in enumerate((1.15, 1.85, 2.55, 3.25)):
+        add_box(f"Posto_TotemPriceSlot_{pi_slot}", (tot_x, tot_y, pz), (1.28, 0.62, 0.48), mats["black"], rot_z=tot_ang, parent=parent, collection=col)
+        add_box(f"Posto_TotemPriceLED_{pi_slot}", (tot_x, tot_y, pz), (0.98, 0.64, 0.24), mats["white"] if pi_slot < 3 else mats["lamp"], rot_z=tot_ang, parent=parent, collection=col)
+    for side_s, soff in (("F", -0.31), ("B", 0.31)):
+        tx_l = tot_x - soff * math.sin(tot_ang)
+        ty_l = tot_y + soff * math.cos(tot_ang)
+        add_3d_text(f"Posto_TotemTxt_{side_s}", "RodOil", (tx_l, ty_l, 5.55), (math.pi / 2.0, 0.0, tot_ang + (0.0 if soff < 0 else math.pi)), 0.36, mats["red_brasil"], extrude=0.02, parent=parent, collection=col)
+        t_logo = add_plaque_box(
+            f"Posto_TotemLogo_{side_s}",
+            local_to_world(19.0 + tx_l, 118.5 + ty_l) + (6.45,),
+            0.78,
+            0.03,
+            0.78,
+            mats["rodoil_logo"],
+            collection=col,
+        )
+        t_logo.rotation_euler = Euler((0.0, 0.0, tot_ang - PITCH_AZIMUTH_RAD + (0.0 if soff < 0 else math.pi)), "XYZ")
+
+    # Placas cavalete de preço na esquina (estilo "6,29" / "4,69" dentro do terreno do posto!)
+    for idx_b, (bu, bv, bmat) in enumerate(((26.5, 121.0, mats["red_brasil"]), (22.5, 134.8, mats["ground_grass"]))):
+        add_box(f"Posto_PriceBoard_{idx_b}", (bu - 19.0, bv - 118.5, 0.62), (0.85, 0.36, 1.10), bmat, rot_z=tot_ang, parent=parent, collection=col)
+        add_box(f"Posto_PriceBoardFace_{idx_b}", (bu - 19.0, bv - 118.5, 0.66), (0.72, 0.39, 0.56), mats["white"], rot_z=tot_ang, parent=parent, collection=col)
 
 
 def add_tree(name, x, y, height, radius, mats, col, rng=None, palm=False):
@@ -2830,33 +3306,353 @@ def build_surrounding_buildings_and_pois(mats, col):
         add_box(f"N_GagoLanches_E_Shut_{k}", (fx, fy, 1.35), (2.2, 0.14, 2.55), mats["metal_roof"], rot_z=gl_eyaw, collection=col)
         add_box(f"N_GagoLanches_E_Win_{k}", (fx, fy, 4.70), (2.0, 0.12, 1.25), mats["glass_dark"], rot_z=gl_eyaw, collection=col)
 
-    # 5. SOUTH BLOCK — Street View Verified!
-    # 5a. BAR ESTRELA DALVA immediately south of compacted SW entrance (v = -79.1; ALL buildings on setback u = -55.4!)
-    add_pelotas_building("SW_BarEstrelaDalva", -48.4, -86.1, 14.0, 14.0, 4.6, mats["white"], mats["roof_terracotta"], mats, col, roof_type="platibanda", face_dir="-u", sign_text="BAR ESTRELA DALVA", sign_bg=mats["red_brasil"], awning_mat=mats["red_brasil"], shutter_mat=mats["white"], floors=1)
-    add_pelotas_building("SW_CRSolucoes", -48.4, -100.6, 14.0, 15.0, 5.2, mats["white"], mats["roof_terracotta"], mats, col, roof_type="platibanda", face_dir="-u", sign_text="CR SOLUCOES", sign_bg=mats["blue_sign"], shutter_mat=mats["steel_dark"], floors=1)
-    add_pelotas_building("SW_DetalhamentoMartins", -48.4, -116.1, 14.0, 16.0, 5.0, mats["concrete"], mats["roof_metal_dark"], mats, col, roof_type="platibanda", face_dir="-u", sign_text="DETALHAMENTO MARTINS", sign_bg=mats["black"], awning_mat=mats["red_brasil"], shutter_mat=mats["steel_dark"], floors=1)
-    # Recessed sidewalk strip extending cleanly from Bar Estrela Dalva (v = -79.1) to Rua Barão de Butuí's north sidewalk (-142.1, Z=0.150)!
+    # 5. SOUTH BLOCK — Prefeitura Cadastral Parcel Subdivision (694 Club Bus Yard + Houses 662..4)!
+    # Preserves SW_RecessedSidewalk (u = -60.45..-55.20, v = -142.1..-79.1) flush with João Pessoa!
     sw_sw_x, sw_sw_y = local_to_world(-57.825, -110.60)
     add_box("SW_RecessedSidewalk", (sw_sw_x, sw_sw_y, 0.07), (5.25, 63.0, 0.16), mats["sidewalk"], rot_z=-PITCH_AZIMUTH_RAD, collection=col)
 
-    # 5b. CONTIGUOUS 1-story Pelotas casas geminadas aligned flush to NORTH sidewalk of Rua Barão de Butuí!
-    south_north_row = [
-        ("S_NRow1_Brick", -37.0, 17.0, 16.0, 4.6, mats["exposed_brick"], mats["roof_terracotta"], "platibanda", "-v", None, None, None, mats["shutter_brown"], True, 1, 0.45),
-        ("S_NRow2_White", -20.0, 17.0, 16.0, 4.8, mats["white"], mats["roof_terracotta"], "gable", "-v", None, None, None, mats["shutter_brown"], True, 1, 0.0),
-        ("S_NRow3_Grey", -3.0, 17.0, 16.0, 4.8, mats["concrete"], mats["roof_terracotta"], "gable", "-v", None, None, None, mats["white"], True, 1, 0.0),
-        ("S_NRow4_Leka", 14.0, 17.0, 16.0, 4.6, mats["wall_pink"], mats["roof_terracotta"], "gable", "-v", "LEKA LANCHES", mats["red_brasil"], mats["yellow_stair"], mats["metal_roof"], False, 1, 0.0),
-        ("S_NRow5_Cream", 31.0, 17.0, 16.0, 4.8, mats["building_cream"], mats["roof_terracotta"], "platibanda", "-v", None, None, None, mats["shutter_brown"], True, 1, 0.0),
-        ("S_NRow6_Garage", 48.0, 17.0, 16.0, 4.4, mats["white"], mats["roof_metal_dark"], "platibanda", "-v", None, None, None, mats["white"], False, 1, 0.0),
-        ("S_NRow7_SkyBlue", 64.5, 16.0, 15.0, 4.2, mats["sky_blue"], mats["roof_terracotta"], "platibanda", "-v", None, None, None, mats["steel_dark"], False, 1, 0.0),
-    ]
-    for s in south_north_row:
-        lv = bb_north_front(s[1], s[3])
-        bb_seg_yaw = _seg_yaw(_bb_loc, s[1], 0, rot_offset=0.0) - PITCH_AZIMUTH_RAD
-        add_pelotas_building(s[0], s[1], lv, s[2], s[3], s[4], s[5], s[6], mats, col, roof_type=s[7], face_dir=s[8], sign_text=s[9], sign_bg=s[10], awning_mat=s[11], shutter_mat=s[12], front_wall=s[13], floors=s[14], wall_uv=s[15], custom_yaw=bb_seg_yaw)
+    def build_south_cadastre_lots():
+        _xf_pts_loc = [(30.12, 125.12), (109.34, -63.54), (145.11, -147.97)]
 
-    # Mid-block rowhouses directly behind South Stand (filling lot depth cleanly)
-    for idx, (bu, mw) in enumerate(((-30, mats["building_cream"]), (-12, mats["wall_ochre"]), (6, mats["white"]))):
-        add_pelotas_building(f"S_InnerBack_{idx}", float(bu), -106.0, 18.0, 18.0, 5.2, mw, mats["roof_terracotta"], mats, col, roof_type="gable", face_dir="-v", floors=1)
+        def bb_n_v(u):
+            pts = [(-67.05, -141.32), (21.45, -139.76), (116.22, -137.23), (155.12, -136.58)]
+            for (u0, v0), (u1, v1) in zip(pts, pts[1:]):
+                if u0 - 0.5 <= u <= u1 + 0.5:
+                    return v0 + ((u - u0) / (u1 - u0)) * (v1 - v0) + 0.08
+            return -138.0
+
+        def xf_v_for_u(u):
+            u0, v0 = _xf_pts_loc[1][0] - 0.08, _xf_pts_loc[1][1]
+            u1, v1 = _xf_pts_loc[2][0] - 0.08, _xf_pts_loc[2][1]
+            return v0 + ((u - u0) / (u1 - u0)) * (v1 - v0)
+
+        def xf_w_u(v):
+            for (u0, v0), (u1, v1) in zip(_xf_pts_loc, _xf_pts_loc[1:]):
+                if v1 - 0.5 <= v <= v0 + 0.5:
+                    return (u0 - 0.08) + ((v - v0) / (v1 - v0)) * (u1 - u0)
+            return _xf_pts_loc[1][0] - 0.08
+
+        def jss_s_v(u):
+            return -67.20 + ((u - 56.92) / (115.47 - 56.92)) * (-51.66 - (-67.20)) - 0.08
+
+        def line_ix(p1, p2, p3, p4):
+            dx1, dy1 = p2[0] - p1[0], p2[1] - p1[1]
+            dx2, dy2 = p4[0] - p3[0], p4[1] - p3[1]
+            det = dx1 * (-dy2) - dy1 * (-dx2)
+            t = ((p3[0] - p1[0]) * (-dy2) - (p3[1] - p1[1]) * (-dx2)) / det
+            return (p1[0] + t * dx1, p1[1] + t * dy1)
+
+        uW, u84, u80, u78W, u72W, u72M, u56W, u76W, u50W, u38W, u22W_bot = (
+            -55.20, -44.10, -34.60, -25.10, -12.30, -4.20, 0.50, 6.50, 17.80, 36.20, 50.00
+        )
+        pV = (51.20, -126.00)
+        v662_top, v662_bot, v656_bot, v654_bot, v650_bot, v646_bot, v642_bot = (
+            -79.10, -85.50, -91.50, -96.00, -107.50, -123.50, -132.00
+        )
+
+        p694_s0 = (-35.50, v662_top)
+        p694_s1 = (u78W, v662_bot)
+        p694_s2 = (u72W, -92.50)
+        p694_s3 = (u56W, -99.80)
+        p694_s4 = (u76W, -103.20)
+        p694_s5 = (u50W, -109.50)
+        p694_s6 = (u38W, -118.50)
+
+        p_ne = line_ix((_xf_pts_loc[1][0] - 0.08, _xf_pts_loc[1][1]), (_xf_pts_loc[2][0] - 0.08, _xf_pts_loc[2][1]), (56.92, jss_s_v(56.92)), (115.47, jss_s_v(115.47)))
+        p_se = line_ix((_xf_pts_loc[1][0] - 0.08, _xf_pts_loc[1][1]), (_xf_pts_loc[2][0] - 0.08, _xf_pts_loc[2][1]), (21.45, -139.68), (155.12, -136.50))
+        p5_se = line_ix((_xf_pts_loc[1][0] - 0.08, _xf_pts_loc[1][1]), (_xf_pts_loc[2][0] - 0.08, _xf_pts_loc[2][1]), (54.10, -96.50), (117.14, -82.13))
+
+        def mid_v(u):
+            return -96.50 + ((u - 54.10) / (p5_se[0] - 54.10)) * (p5_se[1] - (-96.50))
+
+        u25_t, u21_t, u17_t, u13_t, u9_t, u5_t = 58.19, 64.92, 72.92, 80.12, 87.92, 95.52
+        u25_m, u21_m, u17_m, u13_m, u9_m = 62.10, 70.10, 77.30, 85.10, 92.70
+
+        # (lot_id, poly_local, yard_mat, low_front_edges_idx_set)
+        # Walls are built around ALL polygon edges cleanly, using precast along 694, low 1.15m walls on open street frontages,
+        # and deduplicated 1.95m masonry walls on every interior lot-to-lot division.
+        parcels = [
+            ("662", [(uW, v662_bot), p694_s1, p694_s0, (uW, v662_top)], mats["concrete_dark"], {3}),
+            ("656", [(uW, v656_bot), (u78W, v656_bot), p694_s1, (uW, v662_bot)], mats["dirt_lot"], {3}),
+            ("654", [(uW, v654_bot), (u78W, v654_bot), (u78W, v656_bot), (uW, v656_bot)], mats["concrete"], {3}),
+            ("650", [(uW, v650_bot), (u78W, v650_bot), (u78W, v654_bot), (uW, v654_bot)], mats["concrete_dark"], {3}),
+            ("646", [(uW, v646_bot), (u84, v646_bot), (u80, v646_bot), (u78W, v646_bot), (u78W, v650_bot), (uW, v650_bot)], mats["concrete"], {5}),
+            ("642", [(uW, v642_bot), (u84, v642_bot), (u84, v646_bot), (uW, v646_bot)], mats["concrete_dark"], {3}),
+            ("640", [(uW, bb_n_v(uW)), (u84, bb_n_v(u84)), (u84, v642_bot), (uW, v642_bot)], mats["concrete"], {0, 3}),
+            ("84",  [(u84, bb_n_v(u84)), (u80, bb_n_v(u80)), (u80, v646_bot), (u84, v646_bot), (u84, v642_bot)], mats["concrete_dark"], {0}),
+            ("80",  [(u80, bb_n_v(u80)), (u78W, bb_n_v(u78W)), (u78W, v646_bot), (u80, v646_bot)], mats["dirt_lot"], {0}),
+            ("78",  [(u78W, bb_n_v(u78W)), (u72W, bb_n_v(u72W)), p694_s2, p694_s1, (u78W, v656_bot), (u78W, v654_bot), (u78W, v650_bot), (u78W, v646_bot)], mats["concrete"], {0}),
+            ("72",  [(u72W, bb_n_v(u72W)), (u72M, bb_n_v(u72M)), (u72M, -125.0), (u72W, -125.0)], mats["concrete_dark"], {0}),
+            ("72A", [(u72M, bb_n_v(u72M)), (u56W, bb_n_v(u56W)), p694_s3, p694_s2, (u72W, -125.0), (u72M, -125.0)], mats["dirt_lot"], {0}),
+            ("56",  [(u56W, bb_n_v(u56W)), (u50W, bb_n_v(u50W)), (u50W, -112.5), (u76W, -112.5), (u76W, p694_s4[1]), p694_s4, p694_s3], mats["concrete"], {0}),
+            ("76",  [(u76W, -112.5), (u50W, -112.5), p694_s5, p694_s4], mats["concrete_dark"], set()),
+            ("50",  [(u50W, bb_n_v(u50W)), (u38W, bb_n_v(u38W)), p694_s6, p694_s5, (u50W, -112.5)], mats["sidewalk"], {0}),
+            ("38",  [(u38W, bb_n_v(u38W)), (u22W_bot, bb_n_v(u22W_bot)), pV, p694_s6], mats["dirt_lot"], {0}),
+            ("25",  [(54.10, mid_v(54.10)), (u25_m, mid_v(u25_m)), (u21_t, jss_s_v(u21_t)), (u25_t, jss_s_v(u25_t))], mats["ground_grass"], {2}),
+            ("21",  [(u25_m, mid_v(u25_m)), (u21_m, mid_v(u21_m)), (u17_t, jss_s_v(u17_t)), (u21_t, jss_s_v(u21_t))], mats["dirt_lot"], {2}),
+            ("17",  [(u21_m, mid_v(u21_m)), (u17_m, mid_v(u17_m)), (u13_t, jss_s_v(u13_t)), (u17_t, jss_s_v(u17_t))], mats["concrete"], {2}),
+            ("13",  [(u17_m, mid_v(u17_m)), (u17_m, mid_v(u17_m) - 2.8), (u13_m, mid_v(u13_m) - 2.8), (u13_m, mid_v(u13_m)), (u9_t, jss_s_v(u9_t)), (u13_t, jss_s_v(u13_t))], mats["concrete_dark"], {4}),
+            ("9",   [(u13_m, mid_v(u13_m)), (u9_m, mid_v(u9_m)), (u5_t, jss_s_v(u5_t)), (u9_t, jss_s_v(u9_t))], mats["dirt_lot"], {2}),
+            ("5",   [(u9_m, mid_v(u9_m)), p5_se, p_ne, (u5_t, jss_s_v(u5_t))], mats["concrete"], {1, 2}),
+            ("22",  [(50.0, bb_n_v(50.0)), (59.0, bb_n_v(59.0)), (u25_m, mid_v(u25_m)), (54.10, mid_v(54.10)), pV], mats["ground_grass"], {0}),
+            ("20",  [(59.0, bb_n_v(59.0)), (72.5, bb_n_v(72.5)), (74.8, mid_v(74.8)), (u21_m, mid_v(u21_m)), (u25_m, mid_v(u25_m))], mats["ground_grass"], {0}),
+            ("18",  [(72.5, bb_n_v(72.5)), (82.0, bb_n_v(82.0)), (83.5, mid_v(83.5) - 2.8), (u17_m, mid_v(u17_m) - 2.8), (u17_m, mid_v(u17_m)), (74.8, mid_v(74.8))], mats["concrete_dark"], {0}),
+            ("16",  [(82.0, bb_n_v(82.0)), (92.0, bb_n_v(92.0)), (93.5, mid_v(93.5)), (u9_m, mid_v(u9_m)), (u13_m, mid_v(u13_m)), (u13_m, mid_v(u13_m) - 2.8), (83.5, mid_v(83.5) - 2.8)], mats["ground_grass"], {0}),
+            ("14",  [(92.0, bb_n_v(92.0)), (101.0, bb_n_v(101.0)), (102.0, mid_v(102.0)), (93.5, mid_v(93.5))], mats["dirt_lot"], {0}),
+            ("10",  [(101.0, bb_n_v(101.0)), (108.5, bb_n_v(108.5)), (109.5, mid_v(109.5)), (102.0, mid_v(102.0))], mats["concrete"], {0}),
+            ("8",   [(108.5, bb_n_v(108.5)), (117.5, bb_n_v(117.5)), (117.5, xf_v_for_u(117.5)), p5_se, (109.5, mid_v(109.5))], mats["ground_grass"], {0}),
+            ("6_4", [(117.5, bb_n_v(117.5)), p_se, (117.5, xf_v_for_u(117.5))], mats["ground_grass"], {0, 1}),
+        ]
+
+        def _wall_key(a, b):
+            ka = (round(a[0], 2), round(a[1], 2))
+            kb = (round(b[0], 2), round(b[1], 2))
+            return (ka, kb) if ka <= kb else (kb, ka)
+
+        drawn_walls = set()
+
+        def add_masonry_wall(tag, p0_loc, p1_loc, height=1.95, thick=0.22, wall_mat=None, is_precast=False):
+            w_k = _wall_key(p0_loc, p1_loc)
+            if w_k in drawn_walls:
+                return
+            drawn_walls.add(w_k)
+            w0, w1 = local_to_world(*p0_loc), local_to_world(*p1_loc)
+            seg_l = math.hypot(w1[0] - w0[0], w1[1] - w0[1])
+            if seg_l < 0.25:
+                return
+            if is_precast:
+                add_precast_wall_segment(w0, w1, height, mats["precast_wall"], mats["concrete_weathered"], col, tag)
+                return
+            wyaw = math.atan2(w1[1] - w0[1], w1[0] - w0[0])
+            mx, my = 0.5 * (w0[0] + w1[0]), 0.5 * (w0[1] + w1[1])
+            mat_w = wall_mat if wall_mat is not None else mats["building_cream"]
+            add_box(f"{tag}_Wall", (mx, my, height * 0.5), (seg_l, thick, height), mat_w, rot_z=wyaw, collection=col, uv_scale=0.35)
+            add_box(f"{tag}_Cap", (mx, my, height + 0.04), (seg_l + 0.04, thick + 0.06, 0.08), mats["concrete_weathered"], rot_z=wyaw, collection=col)
+
+        # Build Club Parcel 694 boundary perimeter (tall 2.35m precast concrete walls, sealing from South_SW_CornerCol to JSS gate!)
+        spine_694 = [(-32.28, -77.85), p694_s0, p694_s1, p694_s2, p694_s3, p694_s4, p694_s5, p694_s6, pV, (54.10, mid_v(54.10)), (u25_t, jss_s_v(u25_t))]
+        for si, (pa, pb) in enumerate(zip(spine_694, spine_694[1:])):
+            add_masonry_wall(f"Wall_694_Perim_{si}", pa, pb, height=2.35, is_precast=True)
+
+        # Full-width entrance gate at exact 90-degree angle across Rua João da Silva Silveira -> Club Parcel 694
+        # Spans perpendicularly from Curva_Sudeste NE corner / EastWall_South (33.630, -67.480) to 694/25 corner (32.382, -82.575)
+        p_jss_n = world_to_local(33.630, -67.480)
+        p_jss_s = (u25_t, jss_s_v(u25_t))
+        wn_x, wn_y = local_to_world(*p_jss_n)
+        ws_x, ws_y = local_to_world(*p_jss_s)
+        g_dx, g_dy = ws_x - wn_x, ws_y - wn_y
+        g_len = max(0.1, math.hypot(g_dx, g_dy))
+        g_ux, g_uy = g_dx / g_len, g_dy / g_len
+        g_yaw = math.atan2(g_dy, g_dx)
+        pier_positions = (
+            ("PierN", (wn_x + g_ux * 0.31, wn_y + g_uy * 0.31)),
+            ("PierS", (ws_x - g_ux * 0.31, ws_y - g_uy * 0.31)),
+        )
+        for ptag, (px, py) in pier_positions:
+            add_box(f"Gate_694_JSS_{ptag}", (px, py, 1.48), (0.62, 0.62, 2.96), mats["concrete_weathered"], rot_z=g_yaw, collection=col)
+            add_box(f"Gate_694_JSS_{ptag}_Cap", (px, py, 3.00), (0.72, 0.72, 0.12), mats["concrete"], rot_z=g_yaw, collection=col)
+
+        # Club Parcel 694 ground surfaces (convex chunks hugging Arq_Sul & Curva_Sudeste without entering under bowl + compacted bus yard!)
+        lot694_chunks = [
+            ("Lot_694_YardW", [p694_s0, p694_s1, p694_s2, p694_s3, (0.5, -77.6), (-32.5, -77.6)]),
+            ("Lot_694_YardC", [p694_s3, p694_s4, p694_s5, p694_s6, (34.8, -77.6), (0.5, -77.6)]),
+            ("Lot_694_YardE", [p694_s6, pV, (54.10, mid_v(54.10)), p_jss_s, p_jss_n, (49.5, -65.0), (34.8, -77.6)]),
+        ]
+        for cname, cpts in lot694_chunks:
+            add_polygon_prism(cname, [local_to_world(*p) for p in cpts], -0.18, -0.02, mats["ground_grass"], collection=col)
+        # Dirt access lane flowing straight through the 90-deg Rua João da Silva Silveira Gate into visiting bus yard behind Arquibancada Sul
+        bus_lane_pts = [(58.2, -57.0), (58.2, -66.9), (48.0, -96.0), (14.0, -96.0), (14.0, -82.0), (42.0, -76.5), (54.3, -52.3)]
+        add_polygon_prism("Lot_694_BusDriveway", [local_to_world(*p) for p in bus_lane_pts], -0.16, 0.02, mats["dirt_road"], collection=col)
+        bx_bus, by_bus = local_to_world(34.0, -89.0)
+        add_vehicle("Bus_Visitante_694", bx_bus, by_bus, -PITCH_AZIMUTH_RAD + math.radians(12.0), "bus", mats["car_dark"], mats, col)
+        for idx_c, (cu, cv, cm, cyaw) in enumerate(((46.5, -79.5, mats["white"], -0.25), (21.5, -86.0, mats["car_silver"], 0.15))):
+            cx_v, cy_v = local_to_world(cu, cv)
+            add_vehicle(f"Car_Club_694_{idx_c}", cx_v, cy_v, -PITCH_AZIMUTH_RAD + cyaw, "suv", cm, mats, col)
+        for (tu, tv) in ((-23.0, -82.5), (47.5, -110.5), (-4.0, -90.5)):
+            tx, ty = local_to_world(tu, tv)
+            add_tree(f"Tree_694_{tu:.0f}", tx, ty, float(rng.uniform(7.5, 10.5)), float(rng.uniform(3.2, 4.2)), mats, col, rng)
+
+        # Build yard grounds and boundary walls for ALL 31 house/commercial lots
+        for lot_id, pts, yard_mat, street_edges in parcels:
+            if lot_id == "72A":
+                add_polygon_prism("Lot_72A_YardFront", [local_to_world(*p) for p in [pts[0], pts[1], (u56W, -125.0), (u72M, -125.0)]], -0.18, -0.01, yard_mat, collection=col)
+                add_polygon_prism("Lot_72A_YardBack", [local_to_world(*p) for p in [(u72W, -125.0), (u56W, -125.0), pts[2], pts[3]]], -0.18, -0.01, yard_mat, collection=col)
+            else:
+                add_polygon_prism(f"Lot_{lot_id}_Yard", [local_to_world(*p) for p in pts], -0.18, -0.01, yard_mat, collection=col)
+            n_p = len(pts)
+            for ei in range(n_p):
+                pa, pb = pts[ei], pts[(ei + 1) % n_p]
+                is_front = ei in street_edges
+                add_masonry_wall(
+                    f"Wall_{lot_id}_{ei}", pa, pb,
+                    height=1.22 if is_front else 1.95,
+                    wall_mat=mats["concrete"] if is_front else mats["building_cream"],
+                )
+
+        def add_quad_house(tag, pts_loc, h_wall, wall_mat, roof_mat, roof_type="gable", ridge_axis="fb"):
+            """Builds a street-and-lot-aligned polygon house [fl, fr, br, bl] with watertight roof."""
+            wpts = [local_to_world(*p) for p in pts_loc]
+            add_polygon_prism(f"{tag}_Body", wpts, 0.0, h_wall, wall_mat, collection=col)
+            if roof_type == "platibanda":
+                add_polygon_prism(f"{tag}_Parapet", wpts, h_wall, h_wall + 0.56, wall_mat, collection=col)
+                cx = sum(p[0] for p in wpts) * 0.25
+                cy = sum(p[1] for p in wpts) * 0.25
+                inner = [(p[0] + (cx - p[0]) * 0.06, p[1] + (cy - p[1]) * 0.06) for p in wpts]
+                add_polygon_prism(f"{tag}_Slab", inner, h_wall + 0.06, h_wall + 0.22, roof_mat, collection=col)
+                return
+            if roof_type != "gable":
+                add_polygon_prism(f"{tag}_Slab", wpts, h_wall, h_wall + 0.26, roof_mat, collection=col)
+                return
+
+            w_fl, w_fr, w_br, w_bl = wpts
+            span_f = math.hypot(w_fr[0] - w_fl[0], w_fr[1] - w_fl[1])
+            span_d = math.hypot(w_bl[0] - w_fl[0], w_bl[1] - w_fl[1])
+            ridge_h = min(1.85, max(0.85, min(span_f, span_d) * 0.20))
+
+            if ridge_axis == "fb":
+                a0, a1, b0, b1 = w_fl, w_fr, w_bl, w_br
+            else:
+                a0, a1, b0, b1 = w_fl, w_bl, w_fr, w_br
+            r0 = (0.5 * (a0[0] + a1[0]), 0.5 * (a0[1] + a1[1]))
+            r1 = (0.5 * (b0[0] + b1[0]), 0.5 * (b0[1] + b1[1]))
+
+            # Watertight gable wedge wall
+            mesh_g = bpy.data.meshes.new(f"{tag}_GableWall")
+            obj_g = bpy.data.objects.new(f"{tag}_GableWall", mesh_g)
+            col.objects.link(obj_g)
+            bm_g = bmesh.new()
+            va0 = bm_g.verts.new((a0[0], a0[1], h_wall))
+            va1 = bm_g.verts.new((a1[0], a1[1], h_wall))
+            vb0 = bm_g.verts.new((b0[0], b0[1], h_wall))
+            vb1 = bm_g.verts.new((b1[0], b1[1], h_wall))
+            vr0 = bm_g.verts.new((r0[0], r0[1], h_wall + ridge_h))
+            vr1 = bm_g.verts.new((r1[0], r1[1], h_wall + ridge_h))
+            for fverts in ((va0, va1, vb1, vb0), (va0, va1, vr0), (vb1, vb0, vr1), (va0, vr0, vr1, vb0), (va1, vb1, vr1, vr0)):
+                try:
+                    bm_g.faces.new(fverts)
+                except ValueError:
+                    pass
+            bmesh.ops.recalc_face_normals(bm_g, faces=bm_g.faces)
+            bm_g.to_mesh(mesh_g)
+            bm_g.free()
+            obj_g.data.materials.append(wall_mat)
+
+            # Watertight overhanging pitched roof shell (0.16m overhang & 0.20m thickness)
+            rcx = (a0[0] + a1[0] + b0[0] + b1[0]) * 0.25
+            rcy = (a0[1] + a1[1] + b0[1] + b1[1]) * 0.25
+
+            def _ov(pt):
+                dx, dy = pt[0] - rcx, pt[1] - rcy
+                d = max(0.01, math.hypot(dx, dy))
+                return (pt[0] + (dx / d) * 0.16, pt[1] + (dy / d) * 0.16)
+
+            ea0, ea1, eb0, eb1 = _ov(a0), _ov(a1), _ov(b0), _ov(b1)
+            er0, er1 = (0.5 * (ea0[0] + ea1[0]), 0.5 * (ea0[1] + ea1[1])), (0.5 * (eb0[0] + eb1[0]), 0.5 * (eb0[1] + eb1[1]))
+            t_r = 0.20
+            mesh_r = bpy.data.meshes.new(f"{tag}_Roof")
+            obj_r = bpy.data.objects.new(f"{tag}_Roof", mesh_r)
+            col.objects.link(obj_r)
+            bm_r = bmesh.new()
+            # 6 bottom + 6 top vertices
+            pa0, pa1, pb0, pb1 = [bm_r.verts.new((p[0], p[1], h_wall)) for p in (ea0, ea1, eb0, eb1)]
+            pr0, pr1 = [bm_r.verts.new((p[0], p[1], h_wall + ridge_h)) for p in (er0, er1)]
+            qa0, qa1, qb0, qb1 = [bm_r.verts.new((p[0], p[1], h_wall + t_r)) for p in (ea0, ea1, eb0, eb1)]
+            qr0, qr1 = [bm_r.verts.new((p[0], p[1], h_wall + ridge_h + t_r)) for p in (er0, er1)]
+            for fverts in (
+                (qa0, qr0, qr1, qb0), (qr0, qa1, qb1, qr1),  # top roof slopes
+                (pa0, pb0, pr1, pr0), (pr0, pr1, pb1, pa1),  # undersides
+                (pa0, qa0, qb0, pb0), (pa1, pb1, qb1, qa1),  # eaves edges
+                (pa0, pr0, qr0, qa0), (pr0, pa1, qa1, qr0),  # front gable rim
+                (pb0, qb0, qr1, pr1), (pr1, qr1, qb1, pb1),  # back gable rim
+            ):
+                try:
+                    bm_r.faces.new(fverts)
+                except ValueError:
+                    pass
+            bmesh.ops.recalc_face_normals(bm_r, faces=bm_r.faces)
+            bm_r.to_mesh(mesh_r)
+            bm_r.free()
+            obj_r.data.materials.append(roof_mat)
+
+        def jss_house(u_wl, u_wr, setback, depth):
+            fl = (u_wl + 0.45, jss_s_v(u_wl + 0.45) - setback)
+            fr = (u_wr - 0.45, jss_s_v(u_wr - 0.45) - setback)
+            bl = (fl[0] - 0.0965 * depth, fl[1] - depth)
+            br = (fr[0] - 0.0965 * depth, fr[1] - depth)
+            return [fr, fl, bl, br]  # CCW facing north (+v toward JSS)
+
+        def bb_house(u_wl, u_wr, setback, depth, tilt=0.0, pad=0.45):
+            fl = (u_wl + pad, bb_n_v(u_wl + pad) + setback)
+            fr = (u_wr - pad, bb_n_v(u_wr - pad) + setback)
+            bl = (fl[0] + tilt * depth, fl[1] + depth)
+            br = (fr[0] + tilt * depth, fr[1] + depth)
+            return [fl, fr, br, bl]  # CCW facing south (-v toward Barão de Butuí)
+
+        def rect_loc(u0, u1, v0, v1):
+            return [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+
+        # Corner-beveled footprint for #5 (JSS x Av. JK)
+        fl5 = (u5_t + 0.55, jss_s_v(u5_t + 0.55) - 0.55)
+        fr5_v = jss_s_v(p_ne[0] - 0.65) - 0.55
+        fr5 = (xf_w_u(fr5_v) - 0.55, fr5_v)
+        br5_v = fr5[1] - 15.5
+        br5 = (xf_w_u(br5_v) - 0.55, br5_v)
+        bl5 = (fl5[0] - 0.0965 * 15.5, fl5[1] - 15.5)
+
+        # Authentic street-and-lot-aligned houses matching Prefeitura aerial imagery
+        quad_houses = [
+            # West João Pessoa row (662..642) flush with João Pessoa
+            ("H_662", rect_loc(uW + 0.45, uW + 15.0, v662_bot + 0.45, v662_top - 0.45), 3.6, mats["concrete"], mats["roof_metal_dark"], "flat", "lr"),
+            ("H_656", rect_loc(uW + 0.45, uW + 14.3, v656_bot + 0.45, v662_bot - 0.45), 3.8, mats["wall_peach"], mats["roof_terracotta"], "gable", "lr"),
+            ("H_654", rect_loc(uW + 0.45, uW + 13.0, v654_bot + 0.35, v656_bot - 0.35), 3.6, mats["white"], mats["roof_metal_dark"], "platibanda", "lr"),
+            ("H_650_F", rect_loc(uW + 0.45, uW + 14.8, v650_bot + 0.8, v654_bot - 0.8), 4.0, mats["building_cream"], mats["roof_terracotta"], "gable", "lr"),
+            ("H_650_B", rect_loc(uW + 16.5, u78W - 0.6, v650_bot + 1.4, v654_bot - 1.4), 3.4, mats["white"], mats["concrete_dark"], "flat", "lr"),
+            ("H_646", rect_loc(uW + 0.6, u78W - 0.8, v646_bot + 4.0, v650_bot - 2.2), 4.0, mats["concrete_dark"], mats["roof_metal_dark"], "flat", "lr"),
+            ("H_642", rect_loc(uW + 0.45, u84 - 0.45, v642_bot + 0.5, v646_bot - 0.5), 3.8, mats["white"], mats["concrete_dark"], "platibanda", "lr"),
+            # Barão de Butuí corner & West-Mid row (640, 84, 80, 78, 72, 72A, 56, 76, 50, 38)
+            ("H_640", bb_house(uW, u84, 0.45, 7.6), 4.2, mats["wall_salmon"], mats["roof_terracotta"], "gable", "lr"),
+            ("H_84", bb_house(u84, u80, 0.45, 9.6), 3.8, mats["building_cream"], mats["roof_terracotta"], "gable", "lr"),
+            ("H_80", bb_house(u80, u78W, 0.45, 9.8), 3.6, mats["white"], mats["roof_terracotta"], "gable", "lr"),
+            ("H_78_F", bb_house(u78W + 2.8, u72W, 0.50, 16.2), 3.8, mats["wall_peach"], mats["roof_terracotta"], "gable", "fb"),
+            ("H_78_B", rect_loc(u78W + 3.2, u72W - 0.6, -118.0, -100.5), 3.4, mats["exposed_brick"], mats["roof_terracotta"], "gable", "fb"),
+            ("H_72", bb_house(u72W, u72M, 0.45, 10.6), 3.7, mats["building_cream"], mats["roof_terracotta"], "gable", "fb"),
+            ("H_72A", rect_loc(u72W + 1.2, u56W - 0.6, -122.0, -104.0), 3.5, mats["white"], mats["concrete_dark"], "flat", "fb"),
+            ("H_56_Main", bb_house(u56W + 1.0, u50W - 0.5, 0.65, 16.5), 4.4, mats["building_cream"], mats["roof_terracotta"], "gable", "fb"),
+            ("H_56_Shed", rect_loc(u56W + 0.8, u76W + 3.5, -120.0, -113.8), 3.2, mats["concrete"], mats["roof_metal_dark"], "flat", "lr"),
+            ("H_76", [(u76W + 0.65, -111.85), (u50W - 0.65, -111.85), (u50W - 0.65, -110.15), (u76W + 0.65, -104.25)], 3.2, mats["concrete_dark"], mats["roof_metal_dark"], "flat", "lr"),
+            ("H_50_Main", bb_house(u50W + 0.6, u38W - 4.2, 0.85, 14.8), 4.6, mats["wall_ochre"], mats["roof_terracotta"], "gable", "fb"),
+            ("H_50_Annex", rect_loc(u50W + 0.70, u38W - 9.2, -122.0, -115.6), 3.5, mats["white"], mats["concrete_dark"], "flat", "fb"),
+            ("H_38", bb_house(u38W + 0.6, u22W_bot - 2.6, 0.55, 12.8), 3.8, mats["concrete"], mats["roof_metal_dark"], "flat", "fb"),
+            # East upper row (25, 21, 17, 13, 9, 5) — 100% aligned to R. João da Silva Silveira (+14.86 deg) & parcel sides!
+            ("H_25", jss_house(u25_t, u21_t, 1.4, 14.5), 3.8, mats["concrete_dark"], mats["concrete_dark"], "flat", "fb"),
+            ("H_21", jss_house(u21_t, u17_t, 0.6, 13.5), 3.8, mats["building_cream"], mats["roof_terracotta"], "gable", "fb"),
+            ("H_17", jss_house(u17_t, u13_t, 0.6, 13.0), 3.7, mats["white"], mats["roof_metal_dark"], "platibanda", "fb"),
+            ("H_13", jss_house(u13_t, u9_t, 0.6, 17.5), 4.0, mats["concrete"], mats["concrete_dark"], "flat", "fb"),
+            ("H_9", jss_house(u9_t, u5_t, 1.4, 12.0), 3.6, mats["wall_peach"], mats["roof_metal_dark"], "platibanda", "fb"),
+            ("H_5", [fr5, fl5, bl5, br5], 4.2, mats["white"], mats["roof_terracotta"], "gable", "fb"),
+            # East lower row (22, 20, 18, 16, 14, 10, 8) — strictly inside parcel walls!
+            ("H_22", bb_house(50.0, 59.0, 0.6, 18.0, tilt=0.08, pad=0.75), 3.7, mats["concrete_dark"], mats["roof_metal_dark"], "flat", "fb"),
+            ("H_20", bb_house(59.0, 72.5, 0.6, 10.2, tilt=0.055, pad=0.55), 3.6, mats["wall_ochre"], mats["roof_terracotta"], "gable", "lr"),
+            ("H_18", bb_house(72.5, 82.0, 1.2, 28.5, tilt=0.042, pad=0.60), 3.8, mats["concrete"], mats["concrete_dark"], "flat", "fb"),
+            ("H_16", bb_house(82.0, 92.0, 0.6, 19.0, tilt=0.035, pad=0.55), 3.8, mats["white"], mats["roof_metal_dark"], "platibanda", "fb"),
+            ("H_14", bb_house(92.0, 101.0, 0.6, 16.0, tilt=0.02), 3.8, mats["building_cream"], mats["roof_terracotta"], "gable", "fb"),
+            ("H_10", bb_house(101.0, 108.5, 1.0, 21.0, tilt=0.02), 3.6, mats["wall_peach"], mats["roof_terracotta"], "gable", "fb"),
+            ("H_8", bb_house(108.5, 117.5, 0.6, 16.5, tilt=0.01, pad=0.55), 3.8, mats["wall_salmon"], mats["roof_terracotta"], "gable", "fb"),
+        ]
+        for hs in quad_houses:
+            add_quad_house(*hs)
+
+        # Lot 50 iconic blue backyard swimming pool + white pool deck (recessed cleanly inside Lot 50 & Wall_694_Perim!)
+        px_50, py_50 = local_to_world(30.2, -121.4)
+        bb_yaw_50 = -PITCH_AZIMUTH_RAD + math.radians(1.53)
+        add_box("Lot_50_PoolDeck", (px_50, py_50, 0.05), (4.8, 3.2, 0.14), mats["white"], rot_z=bb_yaw_50, collection=col)
+        add_box("Lot_50_PoolWater", (px_50, py_50, 0.08), (4.0, 2.4, 0.12), mats["sky_blue"], rot_z=bb_yaw_50, collection=col)
+
+        # Lot 20 landmark large dark-green backyard tree (exact match to aerial photo!)
+        tx_20, ty_20 = local_to_world(67.0, -113.5)
+        add_tree("Tree_Lot20_Main", tx_20, ty_20, 10.2, 4.8, mats, col, rng)
+
+    build_south_cadastre_lots()
 
     # 5c. SOUTH OPPOSITE SIDE of Rua Barão de Butuí aligned flush to south outer sidewalk edge & street angle!
     south_opp_row = [
@@ -2923,7 +3719,7 @@ def build_surrounding_buildings_and_pois(mats, col):
         for s in range(steps):
             t = (s + 0.5) / steps
             px, py = ax + (bx - ax) * t, ay + (by - ay) * t
-            if abs(py - 121.0) < 14.0 or abs(py + 189.0) < 15.0 or abs(py + 2.0) < 7.0:
+            if abs(py - 121.0) < 14.0 or abs(py + 189.0) < 15.0 or abs(py + 59.9) < 7.5:
                 continue
             for side in (-1.0, 1.0):
                 tx = px + nx_v * side * float(rng.uniform(5.2, 7.0))
@@ -2932,25 +3728,21 @@ def build_surrounding_buildings_and_pois(mats, col):
                 add_tree(f"Tree_Canal_{tree_idx}", tx, ty, float(rng.uniform(6.0, 9.5)), float(rng.uniform(2.5, 4.0)), mats, col, rng, palm=is_palm)
                 tree_idx += 1
 
-    # Young palm trees strictly inside Posto lot edge (completely off Rua Xavier Ferreira!)
-    for (lu, lv) in ((30.5, 108.0), (30.5, 115.5)):
+    # Young palm trees strictly inside Posto NW lot edge (matching Street View right corner against white wall!)
+    for (lu, lv) in ((10.6, 133.6), (12.0, 131.4)):
         wx, wy = local_to_world(lu, lv)
         add_tree(f"Palm_Posto_{tree_idx}", wx, wy, 5.2, 1.9, mats, col, rng, palm=True)
         tree_idx += 1
 
-    # Large dense dark-green leafy tree cluster behind SE/South Stand (verified in Street View & Satellite!)
-    for (lu, lv) in ((32, -88), (42, -92), (38, -100), (48, -98), (54, -90), (26, -95), (60, -82), (66, -72)):
-        wx, wy = local_to_world(lu, lv)
-        add_tree(f"Tree_SECluster_{tree_idx}", wx, wy, float(rng.uniform(8.2, 12.2)), float(rng.uniform(3.6, 5.2)), mats, col, rng)
-        tree_idx += 1
+    # (SE/South Stand perimeter trees now placed cleanly inside Lot 694 & Lot 20 by build_south_cadastre_lots!)
 
     # NE Park trees across Canal (strictly inside clipped NE_Park_Grass, North & East cuts!)
     for (wx, wy) in ((128, 129), (134, 129)):
         add_tree(f"Tree_NEPark_{tree_idx}", float(wx), float(wy), float(rng.uniform(7.5, 10.5)), float(rng.uniform(3.2, 4.4)), mats, col, rng)
         tree_idx += 1
 
-    # Small street trees in sidewalk cutouts along R. Barão de Butuí & East ciclovia strip (strictly off asphalt & walls, inside West cut!)
-    for (lu, lv) in ((-40, -141.6), (-12, -141.1), (20, -140.5), (54, -139.7), (64, 18), (68, -22), (74, -46)):
+    # Small street trees in sidewalk cutouts along R. Barão de Butuí (East unpaved wedge lot kept clear per user request!)
+    for (lu, lv) in ((-40, -141.6), (-12, -141.1), (20, -140.5), (54, -139.7)):
         wx, wy = local_to_world(lu, lv)
         add_tree(f"Tree_Urban_{tree_idx}", wx, wy, float(rng.uniform(5.2, 8.0)), float(rng.uniform(2.2, 3.3)), mats, col, rng)
         tree_idx += 1
@@ -2972,14 +3764,10 @@ def build_surrounding_buildings_and_pois(mats, col):
         add_vehicle(f"Car_JP_Move_{v_idx}", wx, wy, jp_yaw, "car", car_paints[v_idx % len(car_paints)], mats, col)
         v_idx += 1
 
-    # Matchday broadcast/service trucks in NW yard
-    for lv in (30.0, 44.0):
-        wx, wy = local_to_world(-50.0, lv)
-        add_vehicle(f"Truck_NW_{v_idx}", wx, wy, jp_yaw, "truck", mats["red_brasil"] if v_idx % 2 == 0 else mats["car_blue"], mats, col)
-        v_idx += 1
+    # (Broadcast/service trucks in NW yard next to Cabines de Rádio removed per user request)
 
-    # Cars refueling cleanly under repositioned RodOil / Posto do Brasil canopy (center u=19.0, v=118.5)
-    for (lu, lv) in ((17.2, 121.0), (22.0, 121.0), (17.5, 115.0)):
+    # Cars refueling cleanly under expanded full-lot RodOil canopy beside the 4 yellow-arched islands
+    for (lu, lv) in ((16.2, 127.5), (26.4, 127.5), (26.5, 116.5)):
         ox, oy = local_to_world(lu, lv)
         add_vehicle(f"Car_Posto_{v_idx}", ox, oy, gn_yaw + math.pi, "suv" if v_idx % 2 == 0 else "car", car_paints[v_idx % len(car_paints)], mats, col)
         v_idx += 1
@@ -3025,12 +3813,12 @@ def build_surrounding_buildings_and_pois(mats, col):
         wx, wy = local_to_world(lu, lv)
         add_person(f"Person_{p_idx}", wx, wy, 0.15, float(rng.uniform(0, 2 * math.pi)), shirts[p_idx % len(shirts)], pants[p_idx % len(pants)], skins[p_idx % len(skins)], mats, col, xavante_fan=(p_idx % 2 == 0))
         p_idx += 1
-    posto_p1 = local_to_world(18.0, 117.5)
-    posto_p2 = local_to_world(21.5, 118.5)
-    posto_p3 = local_to_world(16.5, 114.5)
+    posto_p1 = local_to_world(19.6, 127.5)
+    posto_p2 = local_to_world(25.8, 127.5)
+    posto_p3 = local_to_world(17.2, 114.5)
     opp_sw_p1 = local_to_world(-72.8, -32.0)
     opp_sw_p2 = local_to_world(-72.4, -33.5)
-    for (wx, wy, wz) in [(posto_p1[0], posto_p1[1], 0.15), (posto_p2[0], posto_p2[1], 0.15), (posto_p3[0], posto_p3[1], 0.38), (73.1, 97.2, 0.15), (73.0, 99.4, 0.15), (120.5, 96.5, 0.15), (opp_sw_p1[0], opp_sw_p1[1], 0.15), (opp_sw_p2[0], opp_sw_p2[1], 0.15), (103.5, -2.0, 0.20), (128.0, 44.0, 0.15), (132.0, -52.0, 0.15)]:
+    for (wx, wy, wz) in [(posto_p1[0], posto_p1[1], 0.15), (posto_p2[0], posto_p2[1], 0.15), (posto_p3[0], posto_p3[1], 0.38), (73.1, 97.2, 0.15), (73.0, 99.4, 0.15), (120.5, 96.5, 0.15), (opp_sw_p1[0], opp_sw_p1[1], 0.15), (opp_sw_p2[0], opp_sw_p2[1], 0.15), (107.7, -59.9, 0.20), (128.0, 44.0, 0.15), (132.0, -52.0, 0.15)]:
         add_person(f"Person_W_{p_idx}", wx, wy, wz, float(rng.uniform(0, 2 * math.pi)), shirts[p_idx % len(shirts)], pants[p_idx % len(pants)], skins[p_idx % len(skins)], mats, col, xavante_fan=(p_idx % 3 == 0))
         p_idx += 1
 
@@ -3193,6 +3981,9 @@ def main():
         "checker_paver": make_checker_paver_material(),
         "shutter_white": make_rollup_shutter_material(),
         "geb_crest": make_geb_crest_material(),
+        "rodoil_logo": make_rodoil_logo_material(),
+        "gate10_sign": make_gate_sign_material("10"),
+        "gate11_sign": make_gate_sign_material("11"),
         "pav_win_glass": make_pavilhao_window_material(),
         "frosted_glass": make_frosted_glass_material(),
         "chainlink_mesh": make_chainlink_mesh_material(),
@@ -3224,12 +4015,14 @@ def main():
         "scoreboard_bulb": make_material("Mat_Scoreboard_Bulb", (0.76, 0.72, 0.62), roughness=0.26, metallic=0.08),
         "rust_steel": make_material("Mat_Rust_Lattice", (0.36, 0.19, 0.12), roughness=0.78, metallic=0.48),
         "lamp": make_material("Mat_Lamp_Glow", (1.0, 0.97, 0.88), roughness=0.2, emission=(1.0, 0.95, 0.82), emission_strength=2.2),
-        "net": make_material("Mat_Goal_Net", (0.92, 0.92, 0.92), roughness=0.9, alpha=0.38),
+        "net": make_goal_net_material(),
+        "goal_pole_dark": make_material("Mat_Goal_PoleDark", (0.065, 0.070, 0.078), roughness=0.55, metallic=0.35),
         "asphalt": make_material("Mat_Asphalt", (0.16, 0.17, 0.18), roughness=0.94),
         "sidewalk": make_material("Mat_Sidewalk", (0.44, 0.44, 0.43), roughness=0.90),
         "urban_ground": make_material("Mat_Urban_Ground", (0.17, 0.17, 0.15), roughness=0.95),
         "ground_grass": make_material("Mat_Outer_Ground", (0.20, 0.30, 0.15), roughness=0.95),
         "dirt_lot": make_material("Mat_Dirt_Lot", (0.36, 0.34, 0.25), roughness=0.96),
+        "dirt_road": make_dirt_road_material(),
         "canal_water": make_material("Mat_Canal_Water", (0.05, 0.11, 0.10), roughness=0.14, metallic=0.12),
         "wood_timber": make_material("Mat_Wood_Timber", (0.38, 0.25, 0.14), roughness=0.88),
         "shutter_brown": make_material("Mat_Shutter_Brown", (0.24, 0.14, 0.10), roughness=0.62, metallic=0.25),
@@ -3281,8 +4074,8 @@ def main():
     bm.free()
     pitch_obj.data.materials.append(mats["pitch"])
 
-    build_goal("Goal_North", -52.5, 1.0, mats["white"], mats["net"], parent_root=stadium_root, collection=col)
-    build_goal("Goal_South", 52.5, -1.0, mats["white"], mats["net"], parent_root=stadium_root, collection=col)
+    build_goal("Goal_North", -52.5, 1.0, mats["white"], mats["net"], mats["goal_pole_dark"], parent_root=stadium_root, collection=col)
+    build_goal("Goal_South", 52.5, -1.0, mats["white"], mats["net"], mats["goal_pole_dark"], parent_root=stadium_root, collection=col)
     for cx in (-52.5, 52.5):
         for cy in (-34.0, 34.0):
             add_cylinder(f"CornerFlag_Pole_{cx}_{cy}", (cx, cy, 0.78), 0.025, 1.56, mats["white"], 8, parent=stadium_root, collection=col)
@@ -3327,7 +4120,8 @@ def main():
         add_box(f"East_DoorFrameL_{etag}", (ex - 0.72, 38.75, 1.04), (0.08, 0.56, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"East_DoorFrameR_{etag}", (ex + 0.72, 38.75, 1.04), (0.08, 0.56, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"East_DoorFrameT_{etag}", (ex, 38.75, 2.06), (1.52, 0.56, 0.08), mats["steel_dark"], parent=stadium_root, collection=col)
-        add_box(f"East_UnderLamp_{etag}", (ex, 41.2, 2.85), (1.10, 0.24, 0.06), mats["lamp"], parent=stadium_root, collection=col)
+        add_box(f"East_UnderLamp_{etag}", (ex, 41.2, 2.41), (1.10, 0.24, 0.06), mats["lamp"], parent=stadium_root, collection=col)
+        add_box(f"NoCollide_East_CeilingLamp_{etag}", (ex, 46.5, 2.41), (1.30, 0.28, 0.06), mats["lamp"], parent=stadium_root, collection=col)
 
     # 3. ARQUIBANCADA SUL ("A MAIOR E MAIS FIEL", 22 degraus — proporção real centralizada atrás do gol!)
     south_steps = 22
@@ -3347,7 +4141,7 @@ def main():
         mat_concrete=mats["concrete"], mat_wall=mats["wall_black"], mat_rail=mats["steel_dark"], mat_parapet=mats["black"],
         origin=(56.5, south_cy, 0.0), rot_z=-math.pi / 2.0, vomitory_positions=south_vom_lxs,
         mat_yellow=mats["yellow_stair"], mat_red=mats["red_brasil"], mat_dark=mats["black"], mat_back_ext=mats["concrete_weathered"],
-        paint_red_tiers=False, parapet_height=south_parapet_h, side_wall_left=False, side_wall_right=False,
+        paint_red_tiers=False, open_back_parapet_z=4.97, parapet_height=south_parapet_h, side_wall_left=False, side_wall_right=False,
         lower_door_positions=south_vom_lxs, lower_door_w=1.48, lower_door_h=2.08,
         lower_win_positions=south_win_lxs, lower_win_w=1.05, lower_win_z0=1.60, lower_win_z1=2.10,
         mat_win_glass=mats["pitch_win_glass"],
@@ -3386,6 +4180,27 @@ def main():
         add_box(f"South_DoorFrameR_{etag}", (56.25, ey + 0.72, 1.04), (0.56, 0.08, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"South_DoorFrameT_{etag}", (56.25, ey, 2.06), (0.56, 1.52, 0.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"South_UnderLamp_{etag}", (58.7, ey, 2.85), (0.24, 1.10, 0.06), mats["lamp"], parent=stadium_root, collection=col)
+        add_box(f"NoCollide_South_CeilingLamp_{etag}", (65.0, ey, 3.37), (0.28, 1.30, 0.06), mats["lamp"], parent=stadium_root, collection=col)
+
+    # Fechamento vertical + escadaria de transição na mudança de nível entre Curva Sudeste (2.66m) e Arquibancada Sul (3.62m)
+    add_box("South_SE_CeilStepBulkhead_A", (56.5 + 5.25, south_y_east, 3.03), (3.4, 0.28, 1.18), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    add_box("South_SE_CeilStepBulkhead_B", (56.5 + 15.25, south_y_east, 3.03), (10.3, 0.28, 1.18), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    for si in range(5):
+        t_s = (si + 1) / 5.0
+        sy_c = south_y_east + (2.40 - (si * 0.48 + 0.24))
+        sz_top = 2.66 + t_s * (3.62 - 2.66)
+        add_box(f"South_SE_UpperStair_{si:02d}", (65.05, sy_c, (2.66 + sz_top) * 0.5), (3.1, 0.52, sz_top - 2.66), mats["concrete_weathered"], parent=stadium_root, collection=col)
+
+    # Fechamento do 1º andar (térreo até a laje UnderCeiling z=3.62m) + mureta de proteção (z=3.62..4.97m) nas duas extremidades da Arquibancada Sul (SW e SE)
+    for end_tag, end_y, guard_x0, guard_x1 in (("SW", south_y_west, 63.10, 77.30), ("SE", south_y_east, 66.60, 77.30)):
+        add_box(f"South_{end_tag}_FirstFloorCloseWall", (68.70, end_y, 1.81), (17.20, 0.30, 3.62), mats["concrete_weathered"], parent=stadium_root, collection=col)
+        add_box(f"South_{end_tag}_SecondFloorGuardParapet", ((guard_x0 + guard_x1) * 0.5, end_y, 4.295), (guard_x1 - guard_x0, 0.30, 1.35), mats["concrete_weathered"], parent=stadium_root, collection=col)
+        for fi in range(4):
+            fx_c = 56.5 + (fi + 0.5) * bowl_step_d
+            fz_top = 2.22 if fi == 0 else min(3.62, bowl_base_z + (fi + 1) * bowl_step_h - (bowl_step_h + 0.50))
+            add_box(f"South_{end_tag}_FirstFloorCloseFront_{fi:02d}", (fx_c, end_y, fz_top * 0.5), (bowl_step_d + 0.04, 0.30, fz_top), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    # Pilar estrutural de concreto bem na ponta SW da Arquibancada Sul (apoio da mureta superior e da quina externa)
+    add_box("South_SW_CornerCol", (56.5 + south_depth + 0.45, south_y_west + 0.22, (south_top_z + south_parapet_h) * 0.5), (0.72, 0.65, south_top_z + south_parapet_h), mats["concrete_weathered"], parent=stadium_root, collection=col)
 
     # -----------------------------------------------------------------------
     # 3A-3. INÍCIO DE CURVA NO CANTO SUDOESTE (2 segmentos curvos: 0° -> -24° -> -48°)
@@ -3481,18 +4296,21 @@ def main():
         parent=stadium_root,
         collection=col,
     )
-    # Pilares verticais de concreto na borda externa (-48°): frente, apoio da viga vermelha e fundo
+    # Pilares verticais de concreto na borda externa (-48°, -24°, -12° e 0°): estrutura vazada exposta sem placas fechando a curva SW!
     add_box("SW_Curve_FrontCornerCol", (col_p0[0], col_p0[1], bowl_base_z * 0.5), (0.58, 0.58, bowl_base_z + 0.2), mats["concrete"], parent=stadium_root, collection=col)
     add_box("SW_Curve_MidSupportCol", (col_p1[0], col_p1[1], lintel_z_top * 0.5), (0.62, 0.62, lintel_z_top + 0.1), mats["concrete"], parent=stadium_root, collection=col)
-    pc_back = sw_arc_pt(sw_ang_end, sw_depth * 0.96)
-    add_box("SW_Curve_BackSupportCol", (pc_back[0], pc_back[1], sw_top_z * 0.5), (0.62, 0.62, sw_top_z), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    pc_back = sw_arc_pt(sw_ang_end, sw_depth + 0.35)
+    add_box("SW_Curve_BackSupportCol", (pc_back[0], pc_back[1], (sw_top_z + sw_parapet_h) * 0.5), (0.62, 0.62, sw_top_z + sw_parapet_h), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    pc_0 = sw_arc_pt(0.0, sw_depth + 0.43)
+    pc_mid = sw_arc_pt(sw_ang_mid, sw_depth + 0.43)
+    pc_seg0_mid = ((pc_0[0] + pc_mid[0]) * 0.5, (pc_0[1] + pc_mid[1]) * 0.5)
+    for cname, cpt in (("SW_Curve_BackCol_0", pc_0), ("SW_Curve_BackCol_Seg0Mid", pc_seg0_mid), ("SW_Curve_BackCol_Mid", pc_mid)):
+        add_box(cname, (cpt[0], cpt[1], (sw_top_z + sw_parapet_h) * 0.5), (0.62, 0.62, sw_top_z + sw_parapet_h), mats["concrete_weathered"], parent=stadium_root, collection=col)
 
-    # Mureta superior preta acompanhando os 2 segmentos da curva SW
-    # (No segmento 1 atrás do vomitório, a parede externa abre um pórtico livre até z=4.6m para a escada passar!)
+    # Mureta superior acompanhando os 2 segmentos da curva SW (aberta/exposta abaixo de sw_top_z - 1.2 como a Sul/Leste!)
     for seg_i, (a0, a1) in enumerate(((0.0, sw_ang_mid), (sw_ang_mid, sw_ang_end))):
         add_quad_prism(f"SW_Curve_ParapetIn_{seg_i}", sw_arc_pt(a0, sw_depth), sw_arc_pt(a1, sw_depth), sw_arc_pt(a1, sw_depth + 0.30), sw_arc_pt(a0, sw_depth + 0.30), sw_top_z - 1.2, sw_top_z + sw_parapet_h, mats["black"], parent=stadium_root, collection=col)
-        z_out_bot = 4.6 if seg_i == 1 else 0.0
-        add_quad_prism(f"SW_Curve_ParapetOut_{seg_i}", sw_arc_pt(a0, sw_depth + 0.28), sw_arc_pt(a1, sw_depth + 0.28), sw_arc_pt(a1, sw_depth + 0.58), sw_arc_pt(a0, sw_depth + 0.58), z_out_bot, sw_top_z + sw_parapet_h, mats["concrete_weathered"], parent=stadium_root, collection=col)
+        add_quad_prism(f"SW_Curve_ParapetOut_{seg_i}", sw_arc_pt(a0, sw_depth + 0.28), sw_arc_pt(a1, sw_depth + 0.28), sw_arc_pt(a1, sw_depth + 0.58), sw_arc_pt(a0, sw_depth + 0.58), sw_top_z - 1.2, sw_top_z + sw_parapet_h, mats["concrete_weathered"], parent=stadium_root, collection=col)
     add_sloped_railing("SW_Curve_EndRail", (*sw_arc_pt(sw_ang_end, 0.0), bowl_base_z + 0.25), (*sw_arc_pt(sw_ang_end, sw_depth), sw_top_z), mats["steel_dark"], height=1.12, parent=stadium_root, collection=col)
 
     # -----------------------------------------------------------------------
@@ -3502,7 +4320,7 @@ def main():
     # -----------------------------------------------------------------------
     vom_mid_ang = (sw_ang_vom0 + sw_ang_end) * 0.5  # -38° (eixo central do grande vomitório)
     st_top_pt = sw_arc_pt(vom_mid_ang, vr1 + 0.25)  # começa direto no fundo do vomitório (r = 10.37m, z = 2.45m)
-    st_bot_pt = sw_arc_pt(vom_mid_ang, 19.6)        # chega no pátio atrás da Entrada Principal (z = 0.14m)
+    st_bot_pt = sw_arc_pt(vom_mid_ang, sw_depth - 0.04)  # inicia exatamente abaixo da borda externa da estrutura (r_offset = 15.60m, sem invadir o pátio)
     st_dx, st_dy = st_bot_pt[0] - st_top_pt[0], st_bot_pt[1] - st_top_pt[1]
     st_len = math.hypot(st_dx, st_dy)
     st_yaw = math.atan2(st_dy, st_dx)
@@ -3510,8 +4328,8 @@ def main():
     st_nx, st_ny = -st_uy, st_ux
     st_w = 5.4
 
-    # 12 degraus largos de concreto descendo pelo fundo do vomitório até o pátio da Entrada Principal
-    n_main_steps = 12
+    # 13 degraus largos de concreto descendo sob o túnel até imediatamente abaixo da borda da estrutura (z = 0.14m)
+    n_main_steps = 13
     z_bot_land = 0.14
     for mi in range(n_main_steps):
         t0 = mi / float(n_main_steps)
@@ -3531,7 +4349,7 @@ def main():
         )
 
     # Paredes laterais do túnel sob os degraus superiores (r = vr1 .. sw_depth) + luminárias no teto
-    tunnel_len = sw_depth - vr1 + 0.5
+    tunnel_len = sw_depth - vr1
     tunnel_mid = sw_arc_pt(vom_mid_ang, vr1 + tunnel_len * 0.5)
     for side in (-1.0, 1.0):
         ox, oy = st_nx * side * (st_w * 0.52), st_ny * side * (st_w * 0.52)
@@ -3723,7 +4541,7 @@ def main():
         mat_concrete=mats["concrete"], mat_wall=mats["wall_black"], mat_rail=mats["steel_dark"], mat_parapet=mats["black"],
         origin=(-56.5, north_cy, 0.0), rot_z=math.pi / 2.0, vomitory_positions=north_vom_lxs,
         mat_yellow=mats["yellow_stair"], mat_red=mats["red_brasil"], mat_dark=mats["black"], mat_back_ext=mats["concrete_weathered"],
-        paint_red_tiers=False, parapet_height=2.2, side_wall_left=False, side_wall_right=False,
+        paint_red_tiers=False, open_back_frame=True, parapet_height=2.2, side_wall_left=False, side_wall_right=False,
         lower_door_positions=north_vom_lxs, lower_door_w=1.48, lower_door_h=2.08,
         lower_win_positions=north_win_lxs, lower_win_w=1.05, lower_win_z0=1.60, lower_win_z1=2.10,
         mat_win_glass=mats["pitch_win_glass"],
@@ -3743,7 +4561,8 @@ def main():
         add_box(f"North_DoorFrameL_{etag}", (-56.25, ey - 0.72, 1.04), (0.56, 0.08, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"North_DoorFrameR_{etag}", (-56.25, ey + 0.72, 1.04), (0.56, 0.08, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"North_DoorFrameT_{etag}", (-56.25, ey, 2.06), (0.56, 1.52, 0.08), mats["steel_dark"], parent=stadium_root, collection=col)
-        add_box(f"North_UnderLamp_{etag}", (-58.7, ey, 2.85), (0.24, 1.10, 0.06), mats["lamp"], parent=stadium_root, collection=col)
+        add_box(f"North_UnderLamp_{etag}", (-58.7, ey, 2.41), (0.24, 1.10, 0.06), mats["lamp"], parent=stadium_root, collection=col)
+        add_box(f"NoCollide_North_CeilingLamp_{etag}", (-64.0, ey, 2.41), (0.28, 1.30, 0.06), mats["lamp"], parent=stadium_root, collection=col)
 
     nw_r_inner, nw_ox, nw_oy = 12.0, -56.5 + 12.0, north_y_west
     nw_ang0 = math.pi
@@ -3796,10 +4615,9 @@ def main():
         # Escada amarela subindo na dobra da curva NW (200° -> 207°, fiel às fotos reais!)
         add_quad_prism(f"NW_Curve_Stair_{i:02d}", nw_ang_pt(nw_ang_stair0, i * bowl_step_d), nw_ang_pt(nw_ang_vom0, i * bowl_step_d), nw_ang_pt(nw_ang_vom0, (i + 1) * bowl_step_d), nw_ang_pt(nw_ang_stair0, (i + 1) * bowl_step_d), z_top - 0.02, z_top + 0.03, mats["yellow_stair"], parent=stadium_root, collection=col)
 
-    # Piso contínuo ao nível do chão (z=0.05m) para entrada de ambulância/veículos + viga horizontal sob o degrau 11
+    # Viga horizontal sob o degrau 11 (piso uniforme com o entorno, sem faixa cinza destacada)
     nw_vr1 = nw_vom_i1 * bowl_step_d
     nw_lintel_z = bowl_base_z + nw_vom_i1 * bowl_step_h
-    add_quad_prism("NW_Ambulance_Driveway", nw_ang_pt(nw_ang_vom0, -0.8), nw_ang_pt(nw_ang1, -0.8), nw_ang_pt(nw_ang1, 18.2), nw_ang_pt(nw_ang_vom0, 18.2), -0.10, 0.05, mats["concrete"], parent=stadium_root, collection=col)
     add_quad_prism("NW_MainVom_LintelBeam", nw_ang_pt(nw_ang_vom0, nw_vr1 - 0.32), nw_ang_pt(nw_ang1, nw_vr1 - 0.32), nw_ang_pt(nw_ang1, nw_vr1 + 0.35), nw_ang_pt(nw_ang_vom0, nw_vr1 + 0.35), nw_lintel_z - 0.95, nw_lintel_z, mats["concrete_weathered"], parent=stadium_root, collection=col)
     add_quad_prism("NW_MainVom_BannerStrip", nw_ang_pt(nw_ang_vom0, nw_vr1 - 0.38), nw_ang_pt(nw_ang1, nw_vr1 - 0.38), nw_ang_pt(nw_ang1, nw_vr1 - 0.30), nw_ang_pt(nw_ang_vom0, nw_vr1 - 0.30), nw_lintel_z - 0.88, nw_lintel_z - 0.06, mats["apt_dark"], parent=stadium_root, collection=col)
     # Guarda-corpo preto de metal 100% FECHADO para os torcedores na arquibancada (da grade frontal até a viga superior!)
@@ -3824,28 +4642,28 @@ def main():
         parent=stadium_root,
         collection=col,
     )
-    # Pilares estruturais verticais aparentes na borda oeste (frente, apoio da viga do vomitório e fundo)
+    # Pilares estruturais verticais aparentes na borda oeste e no fundo curvo (estrutura aberta exposta para a rua!)
     add_box("NW_Curve_FrontCol", (nw_p0[0], nw_p0[1], bowl_base_z * 0.5), (0.58, 0.58, bowl_base_z + 0.2), mats["concrete_weathered"], parent=stadium_root, collection=col)
     nw_pmid = nw_ang_pt(nw_ang1, nw_vr1)
     add_box("NW_Curve_MidCol", (nw_pmid[0], nw_pmid[1], nw_lintel_z * 0.5), (0.64, 0.64, nw_lintel_z + 0.1), mats["concrete_weathered"], parent=stadium_root, collection=col)
-    nw_pback = nw_ang_pt(nw_ang1, nw_depth * 0.97)
-    add_box("NW_Curve_BackCol", (nw_pback[0], nw_pback[1], nw_top_z * 0.5), (0.66, 0.66, nw_top_z), mats["concrete_weathered"], parent=stadium_root, collection=col)
-    # Muro lateral baixo de concreto atrás do pórtico (visto à esquerda na imagem 3!)
-    nw_wback0 = nw_ang_pt(nw_ang1, nw_vr1 + 0.2)
-    nw_wback1 = nw_ang_pt(nw_ang1, nw_depth)
-    add_quad_prism("NW_Curve_SideConcreteWall", nw_wback0, nw_wback1, nw_ang_pt(nw_ang1 + 0.025, nw_depth), nw_ang_pt(nw_ang1 + 0.025, nw_vr1 + 0.2), 0.0, nw_lintel_z - 0.15, mats["concrete_weathered"], parent=stadium_root, collection=col)
+    nw_pback = nw_ang_pt(nw_ang1, nw_depth + 0.35)
+    add_box("NW_Curve_BackCol", (nw_pback[0], nw_pback[1], (nw_top_z + nw_parapet_h) * 0.5), (0.66, 0.66, nw_top_z + nw_parapet_h), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    nw_pc0 = nw_ang_pt(nw_ang0, nw_depth + 0.43)
+    nw_pcmid = nw_ang_pt(nw_ang_mid, nw_depth + 0.43)
+    nw_pcseg0 = ((nw_pc0[0] + nw_pcmid[0]) * 0.5, (nw_pc0[1] + nw_pcmid[1]) * 0.5)
+    for cname, cpt in (("NW_Curve_BackCol_0", nw_pc0), ("NW_Curve_BackCol_Seg0Mid", nw_pcseg0), ("NW_Curve_BackCol_Mid", nw_pcmid)):
+        add_box(cname, (cpt[0], cpt[1], (nw_top_z + nw_parapet_h) * 0.5), (0.62, 0.62, nw_top_z + nw_parapet_h), mats["concrete_weathered"], parent=stadium_root, collection=col)
 
-    # Mureta superior preta acompanhando os 2 segmentos da Curva NW (pórtico livre no fundo do vomitório grande!)
+    # Mureta superior acompanhando os 2 segmentos da Curva NW (aberta/exposta abaixo de nw_top_z - 1.2 como a Norte/SW!)
     for seg_i, (a0, a1) in enumerate(((nw_ang0, nw_ang_mid), (nw_ang_mid, nw_ang1))):
         add_quad_prism(f"NW_Curve_ParapetIn_{seg_i}", nw_ang_pt(a0, nw_depth), nw_ang_pt(a1, nw_depth), nw_ang_pt(a1, nw_depth + 0.30), nw_ang_pt(a0, nw_depth + 0.30), nw_top_z - 1.2, nw_top_z + nw_parapet_h, mats["black"], parent=stadium_root, collection=col)
-        z_out_bot = 4.6 if seg_i == 1 else 0.0
-        add_quad_prism(f"NW_Curve_ParapetOut_{seg_i}", nw_ang_pt(a0, nw_depth + 0.28), nw_ang_pt(a1, nw_depth + 0.28), nw_ang_pt(a1, nw_depth + 0.58), nw_ang_pt(a0, nw_depth + 0.58), z_out_bot, nw_top_z + nw_parapet_h, mats["concrete_weathered"], parent=stadium_root, collection=col)
+        add_quad_prism(f"NW_Curve_ParapetOut_{seg_i}", nw_ang_pt(a0, nw_depth + 0.28), nw_ang_pt(a1, nw_depth + 0.28), nw_ang_pt(a1, nw_depth + 0.58), nw_ang_pt(a0, nw_depth + 0.58), nw_top_z - 1.2, nw_top_z + nw_parapet_h, mats["concrete_weathered"], parent=stadium_root, collection=col)
     add_sloped_railing("NW_Curve_EndRail", (*nw_ang_pt(nw_ang1, 0.0), bowl_base_z + 0.25), (*nw_ang_pt(nw_ang1, nw_depth), nw_top_z), mats["steel_dark"], height=1.15, parent=stadium_root, collection=col)
 
     # (Sem escadaria traseira: o vão Noroeste é entrada direta ao nível do chão para ambulância e veículos de serviço!)
 
     build_continuous_corner("Curva_Sudeste", (56.5, 39.0), (0.0, 1.0), (1.0, 0.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], mat_win_glass=mats["pitch_win_glass"], segments=3, r_inner=corner_r_se, red_vomitory=True, parent_root=stadium_root, collection=col)
-    build_continuous_corner("Curva_Nordeste", (-56.5, 39.0), (-1.0, 0.0), (0.0, 1.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], mat_win_glass=mats["pitch_win_glass"], segments=3, r_inner=corner_r_ne, tunnel_opening=True, parent_root=stadium_root, collection=col)
+    build_continuous_corner("Curva_Nordeste", (-56.5, 39.0), (-1.0, 0.0), (0.0, 1.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], mat_win_glass=mats["pitch_win_glass"], segments=3, r_inner=corner_r_ne, tunnel_opening=True, open_back=True, parent_root=stadium_root, collection=col)
 
     # 5. PAVILHÃO SOCIAL — RECUADO E ALINHADO EXATAMENTE ONDE TERMINA A CURVA DA ARQUIBANCADA SUL (y = -41.42)!
     # - Faixa de circulação ampla ao lado do campo (y = -38.8 .. -41.42) + corredor de circulação frontal antes

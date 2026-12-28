@@ -20,8 +20,8 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=151';
-const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=151';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=189';
+const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=189';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Limites oeste, leste, sul e norte do mapa recortado (atrás das 4 bordas construídas)
@@ -1382,6 +1382,300 @@ function createSouthEmergencyDoors() {
       isOpen: false,
     });
   }
+
+  // Portões do muro Leste (Av. Pres. Juscelino Kubitschek / Xavier Ferreira): Portão 10 (Ambulância) e Portão 11, ambos em folha dupla
+  {
+    const ewP0 = { x: 71.1, y: 88.0 };
+    const ewP1 = { x: 80.2, y: -76.0 };
+    const ewDx = ewP1.x - ewP0.x;
+    const ewDy = ewP1.y - ewP0.y;
+    const ewLen = Math.hypot(ewDx, ewDy);
+    const ewUx = ewDx / ewLen;
+    const ewUy = ewDy / ewLen;
+    const gBaseY = 0.04;
+    const gBaseYaw = Math.atan2(ewUy, ewUx); // (bx, by) -> Three (bx, z, -by) => local +X = (ewUx, 0, -ewUy)
+    const b2Three = (bx, by, bz) => new THREE.Vector3(bx, bz, -by);
+
+    const matGateGrille = new THREE.MeshStandardMaterial({ color: 0x161a20, roughness: 0.48, metalness: 0.48 });
+    const matSheet = new THREE.MeshStandardMaterial({ color: 0x1a1e24, roughness: 0.54, metalness: 0.40 });
+    const matRib = new THREE.MeshStandardMaterial({ color: 0x101318, roughness: 0.50, metalness: 0.46 });
+    registerLitMaterial(matGateGrille);
+    registerLitMaterial(matSheet);
+    registerLitMaterial(matRib);
+
+    // Textura circular com o número "8" para o portão da torcida visitante (fiel à foto real!)
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 256;
+    signCanvas.height = 256;
+    const sCtx = signCanvas.getContext('2d');
+    sCtx.fillStyle = '#181c22';
+    sCtx.fillRect(0, 0, 256, 256);
+    sCtx.beginPath();
+    sCtx.arc(128, 128, 114, 0, Math.PI * 2);
+    sCtx.fillStyle = '#ecebe6';
+    sCtx.fill();
+    sCtx.lineWidth = 18;
+    sCtx.strokeStyle = '#b91c1c';
+    sCtx.stroke();
+    sCtx.fillStyle = '#b91c1c';
+    sCtx.font = 'bold 148px sans-serif';
+    sCtx.textAlign = 'center';
+    sCtx.textBaseline = 'middle';
+    sCtx.fillText('8', 128, 134);
+    const gate8Tex = new THREE.CanvasTexture(signCanvas);
+    gate8Tex.colorSpace = THREE.SRGBColorSpace;
+    const matGate8Badge = new THREE.MeshStandardMaterial({ map: gate8Tex, roughness: 0.65, metalness: 0.15 });
+    registerLitMaterial(matGate8Badge);
+
+    const eastGateSpecs = [
+      {
+        id: 'EAST_GATE_8_VISITOR',
+        label: 'Portão 8 — Torcida Visitante (Arq. Norte)',
+        centerD: 26.0,
+        clearW: 3.12,
+        solidH: 2.85,
+        totalH: 2.85,
+        badgeMat: matGate8Badge,
+      },
+      {
+        id: 'EAST_GATE_10_AMBULANCE',
+        label: 'Portão 10 / Ambulância (Av. JK)',
+        centerD: 41.0,
+        clearW: 5.50,
+        solidH: 2.86,
+        totalH: 2.86,
+      },
+      {
+        id: 'EAST_GATE_11',
+        label: 'Portão 11 (Av. JK)',
+        centerD: 125.0,
+        clearW: 5.30,
+        solidH: 2.28,
+        totalH: 3.00,
+      },
+    ];
+
+    const buildDoubleLeafMetalGate = (gSpec, p0, p1) => {
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      const segLen = Math.hypot(dx, dy);
+      const ux = dx / segLen;
+      const uy = dy / segLen;
+      const gBaseYaw = Math.atan2(uy, ux);
+      const halfW = gSpec.clearW * 0.5 - 0.02;
+      const gThick = 0.075;
+      const gLeaves = [];
+
+      const openRad = THREE.MathUtils.degToRad(gSpec.openAngleDeg || 95);
+      const swingSign = gSpec.openOutward ? -1 : 1;
+      for (const sideInfo of [
+        { hingeSide: -1, dHinge: gSpec.centerD - gSpec.clearW * 0.5, openAngle: swingSign * (-openRad) },
+        { hingeSide: 1, dHinge: gSpec.centerD + gSpec.clearW * 0.5, openAngle: swingSign * (+openRad) },
+      ]) {
+        const hx = p0.x + ux * sideInfo.dHinge;
+        const hy = p0.y + uy * sideInfo.dHinge;
+        const hingeWorld = b2Three(hx, hy, gBaseY);
+        const pivot = new THREE.Group();
+        pivot.name = `InteractiveDoor_${gSpec.id}_${sideInfo.hingeSide < 0 ? 'N' : 'S'}`;
+        pivot.position.copy(hingeWorld);
+        pivot.rotation.y = gBaseYaw;
+
+        const leafCx = -sideInfo.hingeSide * (halfW * 0.5);
+        const sheetMesh = new THREE.Mesh(new THREE.BoxGeometry(halfW, gSpec.solidH, gThick), matSheet);
+        sheetMesh.position.set(leafCx, gSpec.solidH * 0.5, 0);
+        sheetMesh.castShadow = true;
+        sheetMesh.receiveShadow = true;
+        pivot.add(sheetMesh);
+
+        const nRibs = gSpec.nRibs || 12;
+        for (let ri = 0; ri <= nRibs; ri++) {
+          const rx = leafCx - halfW * 0.5 + (ri / nRibs) * halfW;
+          const rw = (ri === 0 || ri === nRibs) ? 0.048 : 0.024;
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(rw, gSpec.solidH, gThick + 0.014), matRib);
+          rib.position.set(rx, gSpec.solidH * 0.5, 0);
+          pivot.add(rib);
+        }
+
+        if (gSpec.badgeMat) {
+          const badgePlaneW = 0.44;
+          const badgePlaneH = 0.88;
+          const bGeo = new THREE.PlaneGeometry(badgePlaneW, badgePlaneH);
+          const uv = bGeo.attributes.uv;
+          const uStart = sideInfo.hingeSide < 0 ? 0.5 : 0.0;
+          const uEnd = sideInfo.hingeSide < 0 ? 1.0 : 0.5;
+          for (let ui = 0; ui < uv.count; ui++) {
+            const ox = uv.getX(ui);
+            uv.setX(ui, uStart + ox * (uEnd - uStart));
+          }
+          uv.needsUpdate = true;
+          const bMesh = new THREE.Mesh(bGeo, gSpec.badgeMat);
+          const bxOff = sideInfo.hingeSide < 0 ? (halfW - badgePlaneW * 0.5) : (-halfW + badgePlaneW * 0.5);
+          bMesh.position.set(bxOff, 1.65, -(gThick * 0.5 + 0.016));
+          bMesh.rotation.y = Math.PI;
+          pivot.add(bMesh);
+        }
+
+        const grilleH = gSpec.totalH - gSpec.solidH;
+        if (grilleH > 0.1) {
+          const grilleCy = gSpec.solidH + grilleH * 0.5;
+          for (const railY of [gSpec.solidH + 0.025, gSpec.totalH - 0.025]) {
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(halfW, 0.05, gThick), matGateGrille);
+            rail.position.set(leafCx, railY, 0);
+            pivot.add(rail);
+          }
+          const nBars = gSpec.nBars || 14;
+          for (let bi = 0; bi <= nBars; bi++) {
+            const bx = leafCx - halfW * 0.5 + (bi / nBars) * halfW;
+            const bw = (bi === 0 || bi === nBars) ? 0.048 : 0.026;
+            const bar = new THREE.Mesh(new THREE.BoxGeometry(bw, grilleH, gThick * 0.72), matGateGrille);
+            bar.position.set(bx, grilleCy, 0);
+            bar.castShadow = true;
+            pivot.add(bar);
+          }
+        }
+
+        for (const dh of [0.35, 1.45, 2.55]) {
+          const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.14, 8), matHinge);
+          hinge.position.set(0, dh, 0);
+          pivot.add(hinge);
+        }
+
+        scene.add(pivot);
+        gLeaves.push({
+          pivot,
+          hingeWorld,
+          baseYaw: gBaseYaw,
+          hingeSide: sideInfo.hingeSide,
+          width: halfW,
+          height: gSpec.totalH,
+          thick: gThick,
+          openAngle: sideInfo.openAngle,
+          angle: 0,
+        });
+      }
+
+      interactiveDoors.push({
+        id: gSpec.id,
+        label: gSpec.label,
+        isGate: true,
+        centerWorld: b2Three(p0.x + ux * gSpec.centerD, p0.y + uy * gSpec.centerD, gBaseY + gSpec.totalH * 0.5),
+        interactRadius: gSpec.interactRadius || 4.5,
+        leaves: gLeaves,
+        angle: 0,
+        isOpen: false,
+      });
+    };
+
+    for (const gSpec of eastGateSpecs) {
+      buildDoubleLeafMetalGate(gSpec, ewP0, ewP1);
+    }
+
+    // Portão veicular amplo em ângulo reto (90°) ocupando todo o vão da Rua João da Silva Silveira -> Terreno 694 (abrindo para fora!)
+    buildDoubleLeafMetalGate(
+      {
+        id: 'SOUTH_JSS_BUS_GATE',
+        label: 'Portão R. João da Silva Silveira (Acesso Ônibus / 694)',
+        centerD: 7.573,
+        clearW: 14.52,
+        solidH: 2.15,
+        totalH: 2.85,
+        openOutward: true,
+        openAngleDeg: 86,
+        nRibs: 26,
+        nBars: 28,
+        interactRadius: 8.5,
+      },
+      { x: 33.630, y: -67.480 },
+      { x: 32.382, y: -82.575 }
+    );
+  }
+  createSouthCadastreLabels();
+}
+
+let cadastreLabelsGroup = null;
+
+function createSouthCadastreLabels() {
+  if (cadastreLabelsGroup) return;
+  cadastreLabelsGroup = new THREE.Group();
+  cadastreLabelsGroup.name = 'SouthCadastreLabels';
+  cadastreLabelsGroup.visible = false;
+
+  // Coordenadas em Blender world (wx, wy) convertidas para Three.js (wx, y, -wy)
+  const lots = [
+    ['694', -7.34, -94.72, true],
+    ['662', -67.77, -63.48, false],
+    ['656', -67.49, -69.92, false],
+    ['654', -69.25, -74.87, false],
+    ['650', -71.93, -82.40, false],
+    ['646', -76.54, -95.36, false],
+    ['642', -89.60, -103.72, false],
+    ['640', -92.54, -111.92, false],
+    ['84', -81.37, -111.29, false],
+    ['80', -72.39, -114.39, false],
+    ['78', -56.19, -101.70, false],
+    ['72', -52.23, -122.16, false],
+    ['72A', -43.39, -105.62, false],
+    ['56', -33.58, -119.51, false],
+    ['76', -26.05, -106.59, false],
+    ['50', -17.54, -128.16, false],
+    ['38', -3.32, -137.23, false],
+    ['25', 28.95, -96.18, false],
+    ['21', 37.15, -97.00, false],
+    ['17', 44.94, -97.78, false],
+    ['13', 52.03, -99.86, false],
+    ['9', 60.52, -99.35, false],
+    ['5', 72.81, -102.72, false],
+    ['22', 13.57, -129.74, false],
+    ['20', 24.34, -131.92, false],
+    ['18', 34.81, -135.28, false],
+    ['16', 44.69, -136.42, false],
+    ['14', 53.85, -138.44, false],
+    ['10', 61.93, -139.96, false],
+    ['8', 69.62, -142.22, false],
+    ['6', 76.19, -149.31, false],
+    ['4', 81.46, -163.16, false],
+  ];
+
+  for (const [num, wx, wy, isClub] of lots) {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 144;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+
+    ctx.beginPath();
+    ctx.roundRect(14, 14, c.width - 28, c.height - 28, 28);
+    ctx.fillStyle = isClub ? 'rgba(165, 22, 26, 0.92)' : 'rgba(18, 22, 28, 0.86)';
+    ctx.fill();
+    ctx.lineWidth = isClub ? 8 : 6;
+    ctx.strokeStyle = isClub ? '#fef08a' : '#f8fafc';
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = isClub ? '900 72px system-ui, sans-serif' : '800 66px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(num, c.width * 0.5, c.height * 0.5 + 3);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const sp = new THREE.Sprite(mat);
+    sp.position.set(wx, isClub ? 10.5 : 8.5, -wy);
+    sp.renderOrder = 25;
+    sp.userData = {
+      aspect: c.width / c.height,
+      minS: isClub ? 3.2 : 1.7,
+      maxS: isClub ? 7.5 : 3.8,
+    };
+    cadastreLabelsGroup.add(sp);
+  }
+  scene.add(cadastreLabelsGroup);
 }
 
 function playDoorSound(opening) {
@@ -2106,7 +2400,6 @@ const NO_SHADOW_CASTER_MATERIALS = new Set([
   'Mat_Dirt_Lot',
   'Mat_Canal_Water',
   'Mat_Chainlink_Mesh',
-  'Mat_Goal_Net',
   'Mat_Balcony_Glass',
   'Mat_Pitch_Win_Glass',
   'Mat_CornerFlag',
@@ -3098,14 +3391,14 @@ function teleportTo(preset, notify = true) {
     lookAtPoint(new THREE.Vector3(60, 4.5, -104));
     if (notify) showToast('Teleporte: Posto do Brasil / Esquina NE');
   } else if (preset === 'canal') {
-    // Margem gramada do Canal do Pepino ao lado da passarela de madeira — 1 passo para entrar na água!
-    const cx = 98.2;
-    const cz = 8.0;
+    // Margem gramada do Canal do Pepino ao lado da passarela de madeira (antes do Portão 11) — 1 passo para entrar na água!
+    const cx = 101.8;
+    const cz = 59.9;
     const y = getSurfaceHeightAt(cx, cz, 8);
     player.position.set(cx, y + 0.15, cz);
     player.velocity.set(0, 0, 0);
     setFlyMode(false, false);
-    lookAtPoint(new THREE.Vector3(103.5, -0.5, -4.0));
+    lookAtPoint(new THREE.Vector3(107.7, -0.5, 59.9));
     if (notify) showToast('Teleporte: Canal do Pepino (pule na água para nadar!)');
   }
   if (typeof pavChairState !== 'undefined') {
@@ -3392,7 +3685,17 @@ loader.load(
             child.castShadow = false;
             chainlinkMeshMaterial = mat;
           }
-          if (mat.name === 'Mat_Goal_Net' || mat.name === 'Mat_Balcony_Glass') {
+          if (mat.name === 'Mat_Goal_Net') {
+            mat.transparent = true;
+            mat.alphaTest = 0.02;
+            mat.depthWrite = false;
+            mat.roughness = 0.85;
+            mat.metalness = 0.0;
+            if (mat.map) {
+              mat.map.anisotropy = Math.min(maxAnisotropy, QUALITY_PRESETS[currentQualityKey].anisotropy);
+            }
+          }
+          if (mat.name === 'Mat_Balcony_Glass') {
             mat.forceSinglePass = true;
           }
           if (NO_SHADOW_CASTER_MATERIALS.has(mat.name)) {
@@ -4799,6 +5102,18 @@ function animate() {
     } else {
       updatePlayer(dt);
       updateInteractiveDoors(dt);
+    }
+  }
+
+  if (cadastreLabelsGroup) {
+    const showCadastre = modelLoaded && isPlaying && (player.flyMode || camera.position.y > 10.5);
+    cadastreLabelsGroup.visible = showCadastre;
+    if (showCadastre) {
+      for (const sp of cadastreLabelsGroup.children) {
+        const dist = camera.position.distanceTo(sp.position);
+        const sFactor = THREE.MathUtils.clamp(dist * 0.085, sp.userData.minS, sp.userData.maxS);
+        sp.scale.set(sFactor * sp.userData.aspect, sFactor, 1);
+      }
     }
   }
 
