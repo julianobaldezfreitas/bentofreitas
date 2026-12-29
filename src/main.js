@@ -20,8 +20,8 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=202';
-const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=202';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=228';
+const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=210';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Limites oeste, leste, sul e norte do mapa recortado (atrás das 4 bordas construídas)
@@ -549,16 +549,7 @@ function createSouthEmergencyDoors() {
     });
   }
 
-  // Porta de tela com contorno amarelo no muro preto NW (x_stad in [-23.0, -21.4], y_stad = -41.27):
-  // acesso interativo entre o campo e a área da torcida/pátio noroeste (abre 95° para dentro!)
-  const nwGateW = 1.56;
-  const nwGateH = 1.88;
-  const nwGateThick = 0.075;
-  const nwFrameT = 0.075;
-  const nwBaseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
-  const nwHingeWorld = stadiumToWorld(-22.98, -41.27, 0.02);
-  const nwCenterWorld = stadiumToWorld(-22.20, -41.27, 0.96);
-
+  // Construtor compartilhado para portas de tela com contorno amarelo ao redor do campo (NW_Gate e WEST_YELLOW_GATE)
   const matYellowFrame = new THREE.MeshStandardMaterial({ color: 0xf5cc0f, roughness: 0.42, metalness: 0.25 });
   registerLitMaterial(matYellowFrame);
   const matGateMesh = chainlinkMeshMaterial
@@ -566,149 +557,201 @@ function createSouthEmergencyDoors() {
     : new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.45, metalness: 0.55, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
   if (chainlinkMeshMaterial) {
     matGateMesh.transparent = true;
-    matGateMesh.alphaTest = 0.15;
+    matGateMesh.alphaTest = 0.25;
     matGateMesh.depthWrite = true;
     matGateMesh.side = THREE.DoubleSide;
     matGateMesh.forceSinglePass = true;
   }
   registerLitMaterial(matGateMesh);
 
-  const nwPivot = new THREE.Group();
-  nwPivot.name = 'InteractiveDoor_NW_YellowGate';
-  nwPivot.position.copy(nwHingeWorld);
-  nwPivot.rotation.y = nwBaseYaw;
+  function buildYellowMeshGate({ id, label, x0, yStad, z0 = 0.02, w, h, openAngleDeg }) {
+    const thick = 0.075;
+    const frameThick = 0.075;
+    const baseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
+    const hingeWorld = stadiumToWorld(x0, yStad, z0);
+    const centerWorld = stadiumToWorld(x0 + w * 0.5, yStad, z0 + h * 0.5);
 
-  const nwLeafCx = nwGateW * 0.5;
-  // Contorno metálico AMARELO nos 4 lados + travessa horizontal central
-  const frameL = new THREE.Mesh(new THREE.BoxGeometry(nwFrameT, nwGateH, nwGateThick), matYellowFrame);
-  frameL.position.set(nwFrameT * 0.5, nwGateH * 0.5, 0);
-  nwPivot.add(frameL);
+    const pivot = new THREE.Group();
+    pivot.name = `InteractiveDoor_${id}`;
+    pivot.position.copy(hingeWorld);
+    pivot.rotation.y = baseYaw;
 
-  const frameR = new THREE.Mesh(new THREE.BoxGeometry(nwFrameT, nwGateH, nwGateThick), matYellowFrame);
-  frameR.position.set(nwGateW - nwFrameT * 0.5, nwGateH * 0.5, 0);
-  nwPivot.add(frameR);
+    const leafCx = w * 0.5;
+    const frameL = new THREE.Mesh(new THREE.BoxGeometry(frameThick, h, thick), matYellowFrame);
+    frameL.position.set(frameThick * 0.5, h * 0.5, 0);
+    pivot.add(frameL);
 
-  const frameT = new THREE.Mesh(new THREE.BoxGeometry(nwGateW, nwFrameT, nwGateThick), matYellowFrame);
-  frameT.position.set(nwLeafCx, nwGateH - nwFrameT * 0.5, 0);
-  nwPivot.add(frameT);
+    const frameR = new THREE.Mesh(new THREE.BoxGeometry(frameThick, h, thick), matYellowFrame);
+    frameR.position.set(w - frameThick * 0.5, h * 0.5, 0);
+    pivot.add(frameR);
 
-  const frameB = new THREE.Mesh(new THREE.BoxGeometry(nwGateW, nwFrameT, nwGateThick), matYellowFrame);
-  frameB.position.set(nwLeafCx, nwFrameT * 0.5, 0);
-  nwPivot.add(frameB);
+    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(w, frameThick, thick), matYellowFrame);
+    frameTop.position.set(leafCx, h - frameThick * 0.5, 0);
+    pivot.add(frameTop);
 
-  const midBar = new THREE.Mesh(new THREE.BoxGeometry(nwGateW - nwFrameT * 1.6, 0.05, 0.05), matYellowFrame);
-  midBar.position.set(nwLeafCx, nwGateH * 0.5, 0);
-  nwPivot.add(midBar);
+    const frameBot = new THREE.Mesh(new THREE.BoxGeometry(w, frameThick, thick), matYellowFrame);
+    frameBot.position.set(leafCx, frameThick * 0.5, 0);
+    pivot.add(frameBot);
 
-  // Painel interno em tela losangular metálica vazada (UVs métricos compatíveis com Pav_Alambrado_Mesh!)
-  const innerW = nwGateW - nwFrameT * 1.8;
-  const innerH = nwGateH - nwFrameT * 1.8;
-  const meshGeo = new THREE.PlaneGeometry(innerW, innerH);
-  const uvAttr = meshGeo.attributes.uv;
-  for (let ui = 0; ui < uvAttr.count; ui++) {
-    uvAttr.setXY(ui, uvAttr.getX(ui) * innerW * 1.9, uvAttr.getY(ui) * innerH * 1.9);
+    const midBar = new THREE.Mesh(new THREE.BoxGeometry(w - frameThick * 1.6, 0.05, 0.05), matYellowFrame);
+    midBar.position.set(leafCx, h * 0.5, 0);
+    pivot.add(midBar);
+
+    const innerW = w - frameThick * 1.8;
+    const innerH = h - frameThick * 1.8;
+    const meshGeo = new THREE.PlaneGeometry(innerW, innerH);
+    const uvAttr = meshGeo.attributes.uv;
+    for (let ui = 0; ui < uvAttr.count; ui++) {
+      uvAttr.setXY(ui, uvAttr.getX(ui) * innerW * 1.25, uvAttr.getY(ui) * innerH * 1.25);
+    }
+    uvAttr.needsUpdate = true;
+    const meshPanel = new THREE.Mesh(meshGeo, matGateMesh);
+    meshPanel.position.set(leafCx, h * 0.5, 0);
+    meshPanel.castShadow = false;
+    pivot.add(meshPanel);
+
+    for (const faceSign of [-1, 1]) {
+      const latch = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.04, 0.04), matHandle);
+      latch.position.set(w - 0.12, h * 0.5, faceSign * (thick * 0.5 + 0.02));
+      pivot.add(latch);
+    }
+    for (const hy of [0.35, h * 0.5, h - 0.35]) {
+      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.12, 8), matHinge);
+      hinge.position.set(0, hy, 0);
+      pivot.add(hinge);
+    }
+
+    scene.add(pivot);
+    interactiveDoors.push({
+      id,
+      label,
+      isGate: true,
+      hingeSide: -1,
+      pivot,
+      hingeWorld,
+      centerWorld,
+      baseYaw,
+      width: w,
+      height: h,
+      thick,
+      openAngle: THREE.MathUtils.degToRad(openAngleDeg),
+      angle: 0,
+      isOpen: false,
+    });
   }
-  uvAttr.needsUpdate = true;
-  const meshPanel = new THREE.Mesh(meshGeo, matGateMesh);
-  meshPanel.position.set(nwLeafCx, nwGateH * 0.5, 0);
-  meshPanel.castShadow = false;
-  nwPivot.add(meshPanel);
 
-  // Maçaneta / trinco dos dois lados + 3 dobradiças metálicas
-  for (const faceSign of [-1, 1]) {
-    const latch = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.04, 0.04), matHandle);
-    latch.position.set(nwGateW - 0.12, nwGateH * 0.5, faceSign * (nwGateThick * 0.5 + 0.02));
-    nwPivot.add(latch);
-  }
-  for (const hy of [0.28, 0.94, 1.60]) {
-    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.12, 8), matHinge);
-    hinge.position.set(0, hy, 0);
-    nwPivot.add(hinge);
-  }
-
-  scene.add(nwPivot);
-  interactiveDoors.push({
+  buildYellowMeshGate({
     id: 'NW_Gate',
     label: 'Portão Noroeste (Campo / Torcida)',
-    isGate: true,
-    hingeSide: -1,
-    pivot: nwPivot,
-    hingeWorld: nwHingeWorld,
-    centerWorld: nwCenterWorld,
-    baseYaw: nwBaseYaw,
-    width: nwGateW,
-    height: nwGateH,
-    thick: nwGateThick,
-    openAngle: -THREE.MathUtils.degToRad(95),
-    angle: 0,
-    isOpen: false,
+    x0: -22.98,
+    yStad: -41.27,
+    z0: 0.02,
+    w: 1.56,
+    h: 2.43,
+    openAngleDeg: -95,
   });
 
-  // Portão metálico gradeado no patamar superior da rampa do Pavilhão Social (x_stad in [25.375, 27.425], y_stad = -59.85, z = 4.05..6.37):
-  // abre 95° para dentro dando acesso direto ao saguão e às escadas do Pavilhão Social!
-  const pavGateW = 2.05;
-  const pavGateH = 2.32;
-  const pavGateThick = 0.08;
-  const pavGateFrameT = 0.08;
-  const pavBaseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
-  const pavHingeWorld = stadiumToWorld(25.375, -59.85, 4.05);
-  const pavCenterWorld = stadiumToWorld(26.40, -59.85, 4.05 + pavGateH * 0.5);
+  // Porta amarela entre o Pavilhão Social (+24.70) e as Cabines de Rádio (+23.60), acesso campo <-> arquibancadas
+  buildYellowMeshGate({
+    id: 'WEST_YELLOW_GATE',
+    label: 'Portão Amarelo (Campo / Arquibancada)',
+    x0: 23.63,
+    yStad: -41.24,
+    z0: 0.02,
+    w: 1.04,
+    h: 2.83,
+    openAngleDeg: 95,
+  });
 
-  const pavPivot = new THREE.Group();
-  pavPivot.name = 'InteractiveDoor_Pav_RampGate';
-  pavPivot.position.copy(pavHingeWorld);
-  pavPivot.rotation.y = pavBaseYaw;
+  // Construtor compartilhado para portões gradeados simples de uma folha no Pavilhão Social
+  function buildSingleBarredMetalGate(spec) {
+    const { id, label, x0, yStad, z0, w, h, openAngleDeg, nBars = 9 } = spec;
+    const thick = 0.08;
+    const frameT = 0.08;
+    const baseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
+    const hingeWorld = stadiumToWorld(x0, yStad, z0);
+    const centerWorld = stadiumToWorld(x0 + w * 0.5, yStad, z0 + h * 0.5);
 
-  const pavLeafCx = pavGateW * 0.5;
-  const pFrameL = new THREE.Mesh(new THREE.BoxGeometry(pavGateFrameT, pavGateH, pavGateThick), matMetal);
-  pFrameL.position.set(pavGateFrameT * 0.5, pavGateH * 0.5, 0);
-  pavPivot.add(pFrameL);
+    const pivot = new THREE.Group();
+    pivot.name = `InteractiveDoor_${id}`;
+    pivot.position.copy(hingeWorld);
+    pivot.rotation.y = baseYaw;
 
-  const pFrameR = new THREE.Mesh(new THREE.BoxGeometry(pavGateFrameT, pavGateH, pavGateThick), matMetal);
-  pFrameR.position.set(pavGateW - pavGateFrameT * 0.5, pavGateH * 0.5, 0);
-  pavPivot.add(pFrameR);
+    const leafCx = w * 0.5;
+    const fL = new THREE.Mesh(new THREE.BoxGeometry(frameT, h, thick), matMetal);
+    fL.position.set(frameT * 0.5, h * 0.5, 0);
+    pivot.add(fL);
 
-  const pFrameT = new THREE.Mesh(new THREE.BoxGeometry(pavGateW, pavGateFrameT, pavGateThick), matMetal);
-  pFrameT.position.set(pavLeafCx, pavGateH - pavGateFrameT * 0.5, 0);
-  pavPivot.add(pFrameT);
+    const fR = new THREE.Mesh(new THREE.BoxGeometry(frameT, h, thick), matMetal);
+    fR.position.set(w - frameT * 0.5, h * 0.5, 0);
+    pivot.add(fR);
 
-  const pFrameB = new THREE.Mesh(new THREE.BoxGeometry(pavGateW, pavGateFrameT, pavGateThick), matMetal);
-  pFrameB.position.set(pavLeafCx, pavGateFrameT * 0.5, 0);
-  pavPivot.add(pFrameB);
+    const fT = new THREE.Mesh(new THREE.BoxGeometry(w, frameT, thick), matMetal);
+    fT.position.set(leafCx, h - frameT * 0.5, 0);
+    pivot.add(fT);
 
-  const pMidBar = new THREE.Mesh(new THREE.BoxGeometry(pavGateW - pavGateFrameT, 0.065, 0.065), matMetal);
-  pMidBar.position.set(pavLeafCx, pavGateH * 0.48, 0);
-  pavPivot.add(pMidBar);
+    const fB = new THREE.Mesh(new THREE.BoxGeometry(w, frameT, thick), matMetal);
+    fB.position.set(leafCx, frameT * 0.5, 0);
+    pivot.add(fB);
 
-  for (let gi = 0; gi < 9; gi++) {
-    const gx = 0.22 + (gi / 8) * (pavGateW - 0.44);
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.038, pavGateH - pavGateFrameT * 1.6, 0.045), matMetal);
-    bar.position.set(gx, pavGateH * 0.5, 0);
-    pavPivot.add(bar);
+    const midBar = new THREE.Mesh(new THREE.BoxGeometry(w - frameT, 0.065, 0.065), matMetal);
+    midBar.position.set(leafCx, h * 0.48, 0);
+    pivot.add(midBar);
+
+    for (let gi = 0; gi < nBars; gi++) {
+      const gx = 0.22 + (gi / Math.max(1, nBars - 1)) * (w - 0.44);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.038, h - frameT * 1.6, 0.045), matMetal);
+      bar.position.set(gx, h * 0.5, 0);
+      pivot.add(bar);
+    }
+
+    for (const hy of [0.35, h * 0.5, h - 0.34]) {
+      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.13, 8), matHinge);
+      hinge.position.set(0, hy, 0);
+      pivot.add(hinge);
+    }
+
+    scene.add(pivot);
+    interactiveDoors.push({
+      id,
+      label,
+      isGate: true,
+      hingeSide: -1,
+      pivot,
+      hingeWorld,
+      centerWorld,
+      baseYaw,
+      width: w,
+      height: h,
+      thick,
+      openAngle: THREE.MathUtils.degToRad(openAngleDeg),
+      angle: 0,
+      isOpen: false,
+    });
   }
 
-  for (const hy of [0.35, 1.16, 1.98]) {
-    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.13, 8), matHinge);
-    hinge.position.set(0, hy, 0);
-    pavPivot.add(hinge);
-  }
-
-  scene.add(pavPivot);
-  interactiveDoors.push({
+  // Portão metálico gradeado no patamar superior da rampa do Pavilhão Social (abre 95° para dentro do saguão)
+  buildSingleBarredMetalGate({
     id: 'PAV_RAMP_GATE',
     label: 'Portão do Pavilhão Social (Rampa)',
-    isGate: true,
-    hingeSide: -1,
-    pivot: pavPivot,
-    hingeWorld: pavHingeWorld,
-    centerWorld: pavCenterWorld,
-    baseYaw: pavBaseYaw,
-    width: pavGateW,
-    height: pavGateH,
-    thick: pavGateThick,
-    openAngle: THREE.MathUtils.degToRad(95),
-    angle: 0,
-    isOpen: false,
+    x0: 25.375,
+    yStad: -59.85,
+    z0: 4.05,
+    w: 2.05,
+    h: 2.32,
+    openAngleDeg: 95,
+  });
+
+  // Portão metálico gradeado dando acesso do saguão interno para a arquibancada externa inferior (abre 95° para dentro do saguão)
+  buildSingleBarredMetalGate({
+    id: 'PAV_EXT_STAND_GATE',
+    label: 'Portão Arquibancada Externa (Pavilhão)',
+    x0: 25.375,
+    yStad: -48.50,
+    z0: 4.05,
+    w: 2.05,
+    h: 1.86,
+    openAngleDeg: -95,
   });
 
   // Porta dupla de vidro temperado (Blindex) da Central de Sócios na galeria térrea do Pavilhão Social
@@ -740,169 +783,213 @@ function createSouthEmergencyDoors() {
   registerLitMaterial(matSocGlass);
   registerLitMaterial(matStainless);
 
-  // Adesivo real da Central de Sócios (fundo vermelho->gramado verde-dourado, escudo GEB ampliado à esquerda, "CENTRAL / DE SÓCIOS" à direita)
-  const decalCanvas = document.createElement('canvas');
-  decalCanvas.width = 760;
-  decalCanvas.height = 470;
-  const decalTex = new THREE.CanvasTexture(decalCanvas);
-  decalTex.colorSpace = THREE.SRGBColorSpace;
-  decalTex.anisotropy = 8;
-
-  const drawSociosDecal = (shieldImg) => {
-    const ctx = decalCanvas.getContext('2d');
-    const cw = decalCanvas.width;
-    const ch = decalCanvas.height;
-    ctx.clearRect(0, 0, cw, ch);
-
-    // Fundo gradiente vermelho Xavante (esquerda) para verde-oliva/gramado iluminado (direita)
-    const bgGrad = ctx.createLinearGradient(0, 0, cw, ch * 0.4);
-    bgGrad.addColorStop(0.0, '#9e1513');
-    bgGrad.addColorStop(0.36, '#b81d18');
-    bgGrad.addColorStop(0.54, '#8d7524');
-    bgGrad.addColorStop(0.76, '#939d36');
-    bgGrad.addColorStop(1.0, '#858f2b');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, cw, ch);
-
-    // Brilho dourado suave no canto superior direito e vinheta sutil inferior
-    const topGlow = ctx.createRadialGradient(cw * 0.78, ch * 0.22, 10, cw * 0.78, ch * 0.22, cw * 0.42);
-    topGlow.addColorStop(0.0, 'rgba(210, 214, 110, 0.42)');
-    topGlow.addColorStop(1.0, 'rgba(130, 140, 40, 0.0)');
-    ctx.fillStyle = topGlow;
-    ctx.fillRect(0, 0, cw, ch);
-
-    // Fios de grama na faixa inferior direita (como no adesivo da foto real)
-    for (let gi = 0; gi < 210; gi++) {
-      const gx = cw * (0.36 + ((gi * 37) % 640) / 1000);
-      const gh = 48 + ((gi * 53) % 105);
-      const lean = (((gi * 29) % 24) - 12);
-      ctx.strokeStyle = gi % 3 === 0 ? 'rgba(182, 192, 74, 0.55)' : (gi % 2 === 0 ? 'rgba(62, 72, 18, 0.65)' : 'rgba(92, 104, 28, 0.55)');
-      ctx.lineWidth = 1.6 + (gi % 3) * 0.7;
-      ctx.beginPath();
-      ctx.moveTo(gx, ch);
-      ctx.quadraticCurveTo(gx + lean * 0.5, ch - gh * 0.55, gx + lean, ch - gh);
-      ctx.stroke();
-    }
-
-    // Escudo oficial do GEB ampliado e inclinado na metade esquerda
-    if (shieldImg && shieldImg.complete && shieldImg.naturalWidth > 0) {
-      ctx.save();
-      const targetH = 540;
-      const targetW = targetH * (shieldImg.naturalWidth / shieldImg.naturalHeight);
-      ctx.translate(cw * 0.23, ch * 0.56);
-      ctx.rotate(-0.22);
-      ctx.drawImage(shieldImg, -targetW * 0.5, -targetH * 0.5, targetW, targetH);
-      ctx.restore();
-    }
-
-    // Tipografia empilhada "CENTRAL" / "DE SÓCIOS" em creme claro condensado no lado direito
-    ctx.save();
-    ctx.fillStyle = '#eee8ba';
-    ctx.shadowColor = 'rgba(20, 18, 6, 0.48)';
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetX = 2;
-    ctx.shadowOffsetY = 2;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    ctx.font = '900 88px "Arial Narrow", "Segoe UI", Arial, sans-serif';
-    ctx.fillText('CENTRAL', cw - 30, ch * 0.30);
-    ctx.font = '900 90px "Arial Narrow", "Segoe UI", Arial, sans-serif';
-    ctx.fillText('DE SÓCIOS', cw - 28, ch * 0.52);
-    ctx.restore();
-
-    decalTex.needsUpdate = true;
-  };
-  drawSociosDecal(null);
+  // Adesivo oficial em padrão Blindex (fundo vermelho->gramado verde-dourado, escudo GEB à esquerda, 2 linhas de texto à direita)
+  const shieldState = { img: null, callbacks: [] };
   const shieldLoader = new Image();
-  shieldLoader.onload = () => drawSociosDecal(shieldLoader);
+  shieldLoader.onload = () => {
+    shieldState.img = shieldLoader;
+    for (const cb of shieldState.callbacks) cb(shieldLoader);
+  };
   shieldLoader.src = '/geb_crest_shield.png?v=1';
 
-  const matDecal = new THREE.MeshStandardMaterial({
-    map: decalTex,
-    roughness: 0.32,
-    metalness: 0.04,
-  });
-  registerLitMaterial(matDecal);
+  const createGebGlassDoorDecalMaterial = (line1, line2) => {
+    const decalCanvas = document.createElement('canvas');
+    decalCanvas.width = 760;
+    decalCanvas.height = 470;
+    const decalTex = new THREE.CanvasTexture(decalCanvas);
+    decalTex.colorSpace = THREE.SRGBColorSpace;
+    decalTex.anisotropy = 8;
 
-  const socLeaves = [];
-  for (const sideInfo of [
-    { tag: 'L', hingeSide: -1, xHinge: socDoorCx - socTotalW * 0.5, openAngle: THREE.MathUtils.degToRad(95), hasDecal: true },
-    { tag: 'R', hingeSide: 1, xHinge: socDoorCx + socTotalW * 0.5, openAngle: -THREE.MathUtils.degToRad(95), hasDecal: false },
-  ]) {
-    const hingeWorld = stadiumToWorld(sideInfo.xHinge, socDoorY, socStepZ);
-    const pivot = new THREE.Group();
-    pivot.name = `InteractiveDoor_Pav_CentralSocios_${sideInfo.tag}`;
-    pivot.position.copy(hingeWorld);
-    pivot.rotation.y = socBaseYaw;
+    const redraw = (shieldImg) => {
+      const ctx = decalCanvas.getContext('2d');
+      const cw = decalCanvas.width;
+      const ch = decalCanvas.height;
+      ctx.clearRect(0, 0, cw, ch);
 
-    const leafCx = -sideInfo.hingeSide * (socHalfW * 0.5);
-    const innerEdgeX = -sideInfo.hingeSide * (socHalfW - 0.10);
+      const bgGrad = ctx.createLinearGradient(0, 0, cw, ch * 0.4);
+      bgGrad.addColorStop(0.0, '#9e1513');
+      bgGrad.addColorStop(0.36, '#b81d18');
+      bgGrad.addColorStop(0.54, '#8d7524');
+      bgGrad.addColorStop(0.76, '#939d36');
+      bgGrad.addColorStop(1.0, '#858f2b');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, cw, ch);
 
-    // Folha pura em vidro temperado translúcido + filete escuro discreto nas bordas superior/inferior dos pivôs
-    const glassPane = new THREE.Mesh(new THREE.BoxGeometry(socHalfW, socDoorH, 0.016), matSocGlass);
-    glassPane.position.set(leafCx, socDoorH * 0.5, 0);
-    pivot.add(glassPane);
+      const topGlow = ctx.createRadialGradient(cw * 0.78, ch * 0.22, 10, cw * 0.78, ch * 0.22, cw * 0.42);
+      topGlow.addColorStop(0.0, 'rgba(210, 214, 110, 0.42)');
+      topGlow.addColorStop(1.0, 'rgba(130, 140, 40, 0.0)');
+      ctx.fillStyle = topGlow;
+      ctx.fillRect(0, 0, cw, ch);
 
-    // Ferragens de pivô inferior e superior (estilo Blindex) + fechadura inferior junto ao encontro das folhas
-    const patchX = -sideInfo.hingeSide * 0.085;
-    for (const py of [0.032, socDoorH - 0.032]) {
-      const patch = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.064, 0.032), matSocFitting);
-      patch.position.set(patchX, py, 0);
-      pivot.add(patch);
-    }
-    const lockPatch = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.14, 0.034), matSocFitting);
-    lockPatch.position.set(-sideInfo.hingeSide * (socHalfW - 0.04), 0.90, 0);
-    pivot.add(lockPatch);
-
-    // Puxadores tubulares verticais altos em aço inox nos dois lados (próximos à junta central)
-    for (const faceSign of [-1, 1]) {
-      const pullBar = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.72, 10), matStainless);
-      pullBar.position.set(innerEdgeX, 0.96, faceSign * 0.056);
-      pivot.add(pullBar);
-      for (const sy of [0.68, 1.24]) {
-        const standoff = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.052, 8), matStainless);
-        standoff.rotation.x = Math.PI / 2;
-        standoff.position.set(innerEdgeX, sy, faceSign * 0.032);
-        pivot.add(standoff);
+      for (let gi = 0; gi < 210; gi++) {
+        const gx = cw * (0.36 + ((gi * 37) % 640) / 1000);
+        const gh = 48 + ((gi * 53) % 105);
+        const lean = (((gi * 29) % 24) - 12);
+        ctx.strokeStyle = gi % 3 === 0 ? 'rgba(182, 192, 74, 0.55)' : (gi % 2 === 0 ? 'rgba(62, 72, 18, 0.65)' : 'rgba(92, 104, 28, 0.55)');
+        ctx.lineWidth = 1.6 + (gi % 3) * 0.7;
+        ctx.beginPath();
+        ctx.moveTo(gx, ch);
+        ctx.quadraticCurveTo(gx + lean * 0.5, ch - gh * 0.55, gx + lean, ch - gh);
+        ctx.stroke();
       }
-    }
 
-    // Adesivo retangular "CENTRAL DE SÓCIOS" com escudo na folha esquerda (como na foto real!)
-    if (sideInfo.hasDecal) {
-      const decalGeo = new THREE.PlaneGeometry(0.70, 0.43);
-      const decalFront = new THREE.Mesh(decalGeo, matDecal);
-      decalFront.position.set(leafCx, 1.54, 0.011);
-      pivot.add(decalFront);
+      if (shieldImg && shieldImg.complete && shieldImg.naturalWidth > 0) {
+        ctx.save();
+        const targetH = 540;
+        const targetW = targetH * (shieldImg.naturalWidth / shieldImg.naturalHeight);
+        ctx.translate(cw * 0.23, ch * 0.56);
+        ctx.rotate(-0.22);
+        ctx.drawImage(shieldImg, -targetW * 0.5, -targetH * 0.5, targetW, targetH);
+        ctx.restore();
+      }
 
-      const decalBack = new THREE.Mesh(decalGeo, matDecal);
-      decalBack.position.set(leafCx, 1.54, -0.011);
-      decalBack.rotation.y = Math.PI;
-      pivot.add(decalBack);
-    }
+      ctx.save();
+      ctx.fillStyle = '#eee8ba';
+      ctx.shadowColor = 'rgba(20, 18, 6, 0.48)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetX = 2;
+      ctx.shadowOffsetY = 2;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 88px "Arial Narrow", "Segoe UI", Arial, sans-serif';
+      ctx.fillText(line1, cw - 30, ch * 0.30);
+      ctx.font = '900 90px "Arial Narrow", "Segoe UI", Arial, sans-serif';
+      ctx.fillText(line2, cw - 28, ch * 0.52);
+      ctx.restore();
 
-    scene.add(pivot);
-    socLeaves.push({
-      pivot,
-      hingeWorld,
-      baseYaw: socBaseYaw,
-      hingeSide: sideInfo.hingeSide,
-      width: socHalfW,
-      height: socDoorH,
-      thick: socDoorThick,
-      openAngle: sideInfo.openAngle,
-      angle: 0,
+      decalTex.needsUpdate = true;
+    };
+    redraw(shieldState.img);
+    shieldState.callbacks.push(redraw);
+
+    const matDecal = new THREE.MeshStandardMaterial({
+      map: decalTex,
+      roughness: 0.32,
+      metalness: 0.04,
     });
-  }
+    registerLitMaterial(matDecal);
+    return matDecal;
+  };
 
-  interactiveDoors.push({
+  const buildBlindexDoubleDoor = ({ id, label, baseYaw, centerWorld, halfW, doorH, doorThick, matGlass, matDecal, leafSpecs, interactRadius = 3.4 }) => {
+    const leaves = [];
+    for (const sideInfo of leafSpecs) {
+      const pivot = new THREE.Group();
+      pivot.name = `InteractiveDoor_${id}_${sideInfo.tag}`;
+      pivot.position.copy(sideInfo.hingeWorld);
+      pivot.rotation.y = baseYaw;
+
+      const leafCx = -sideInfo.hingeSide * (halfW * 0.5);
+      const innerEdgeX = -sideInfo.hingeSide * (halfW - 0.10);
+
+      const glassPane = new THREE.Mesh(new THREE.BoxGeometry(halfW, doorH, 0.016), matGlass);
+      glassPane.position.set(leafCx, doorH * 0.5, 0);
+      pivot.add(glassPane);
+
+      const patchX = -sideInfo.hingeSide * 0.085;
+      for (const py of [0.032, doorH - 0.032]) {
+        const patch = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.064, 0.032), matSocFitting);
+        patch.position.set(patchX, py, 0);
+        pivot.add(patch);
+      }
+      const lockPatch = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.14, 0.034), matSocFitting);
+      lockPatch.position.set(-sideInfo.hingeSide * (halfW - 0.04), 0.90, 0);
+      pivot.add(lockPatch);
+
+      for (const faceSign of [-1, 1]) {
+        const pullBar = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.72, 10), matStainless);
+        pullBar.position.set(innerEdgeX, 0.96, faceSign * 0.056);
+        pivot.add(pullBar);
+        for (const sy of [0.68, 1.24]) {
+          const standoff = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.052, 8), matStainless);
+          standoff.rotation.x = Math.PI / 2;
+          standoff.position.set(innerEdgeX, sy, faceSign * 0.032);
+          pivot.add(standoff);
+        }
+      }
+
+      if (sideInfo.hasDecal && matDecal) {
+        const decalGeo = new THREE.PlaneGeometry(0.70, 0.43);
+        const decalFront = new THREE.Mesh(decalGeo, matDecal);
+        decalFront.position.set(leafCx, 1.54, 0.011);
+        pivot.add(decalFront);
+
+        const decalBack = new THREE.Mesh(decalGeo, matDecal);
+        decalBack.position.set(leafCx, 1.54, -0.011);
+        decalBack.rotation.y = Math.PI;
+        pivot.add(decalBack);
+      }
+
+      scene.add(pivot);
+      leaves.push({
+        pivot,
+        hingeWorld: sideInfo.hingeWorld,
+        baseYaw,
+        hingeSide: sideInfo.hingeSide,
+        width: halfW,
+        height: doorH,
+        thick: doorThick,
+        openAngle: sideInfo.openAngle,
+        angle: 0,
+      });
+    }
+
+    interactiveDoors.push({
+      id,
+      label,
+      isGate: false,
+      centerWorld,
+      interactRadius,
+      leaves,
+      angle: 0,
+      isOpen: false,
+    });
+  };
+
+  buildBlindexDoubleDoor({
     id: 'PAV_CENTRAL_SOCIOS',
     label: 'Central de Sócios (Pavilhão)',
-    isGate: false,
+    baseYaw: socBaseYaw,
     centerWorld: socCenterWorld,
-    interactRadius: 3.4,
-    leaves: socLeaves,
-    angle: 0,
-    isOpen: false,
+    halfW: socHalfW,
+    doorH: socDoorH,
+    doorThick: socDoorThick,
+    matGlass: matSocGlass,
+    matDecal: createGebGlassDoorDecalMaterial('CENTRAL', 'DE SÓCIOS'),
+    leafSpecs: [
+      { tag: 'L', hingeSide: -1, hingeWorld: stadiumToWorld(socDoorCx - socTotalW * 0.5, socDoorY, socStepZ), openAngle: THREE.MathUtils.degToRad(95), hasDecal: true },
+      { tag: 'R', hingeSide: 1, hingeWorld: stadiumToWorld(socDoorCx + socTotalW * 0.5, socDoorY, socStepZ), openAngle: -THREE.MathUtils.degToRad(95), hasDecal: false },
+    ],
+  });
+
+  // Porta dupla de vidro fumê do Salão de Honra no 2º pavimento do Pavilhão Social (x = 40.04, y = -59.15 .. -57.15, z = 4.05)
+  const matHonraGlass = new THREE.MeshStandardMaterial({
+    color: 0x20262e,
+    roughness: 0.08,
+    metalness: 0.18,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  registerLitMaterial(matHonraGlass);
+  const honraDoorW = 2.00;
+  const honraHalfW = honraDoorW * 0.5 - 0.01; // 0.99m por folha (fresta central de 2cm)
+  const honraDoorH = 2.25;
+  buildBlindexDoubleDoor({
+    id: 'PAV_SALAO_HONRA',
+    label: 'Salão de Honra (Pavilhão)',
+    baseYaw: -PITCH_AZIMUTH_RAD,
+    centerWorld: stadiumToWorld(40.04, -58.15, 4.05 + honraDoorH * 0.5),
+    halfW: honraHalfW,
+    doorH: honraDoorH,
+    doorThick: socDoorThick,
+    matGlass: matHonraGlass,
+    matDecal: createGebGlassDoorDecalMaterial('SALÃO', 'DE HONRA'),
+    leafSpecs: [
+      { tag: 'L', hingeSide: 1, hingeWorld: stadiumToWorld(40.04, -57.15, 4.05), openAngle: THREE.MathUtils.degToRad(95), hasDecal: true },
+      { tag: 'R', hingeSide: -1, hingeWorld: stadiumToWorld(40.04, -59.15, 4.05), openAngle: -THREE.MathUtils.degToRad(95), hasDecal: false },
+    ],
   });
 
   // Portas internas de passagem do térreo do Pavilhão Social:
@@ -1000,6 +1087,71 @@ function createSouthEmergencyDoors() {
     doorW: 1.18,
     openDeg: 95,
   });
+
+  // Porta branca da escada de acesso ao 2º andar do Pavilhão Social (x = 27.80, y = -59.14 .. -58.18, z = 4.05)
+  {
+    const stairDoorW = 0.96;
+    const stairDoorH = 2.16;
+    const stairDoorThick = 0.05;
+    const stairDoorYaw = -PITCH_AZIMUTH_RAD;
+    const stairDoorHinge = stadiumToWorld(27.80, -59.14, 4.05);
+    const stairDoorCenter = stadiumToWorld(27.80, -59.14 + stairDoorW * 0.5, 4.05 + stairDoorH * 0.5);
+
+    const matWhiteDoorLeaf = new THREE.MeshStandardMaterial({ color: 0xf4f5f7, roughness: 0.44, metalness: 0.08 });
+    const matWhiteDoorMold = new THREE.MeshStandardMaterial({ color: 0xdce0e6, roughness: 0.52, metalness: 0.08 });
+    registerLitMaterial(matWhiteDoorLeaf);
+    registerLitMaterial(matWhiteDoorMold);
+
+    const stPivot = new THREE.Group();
+    stPivot.name = 'InteractiveDoor_PAV_UPPER_STAIR_DOOR';
+    stPivot.position.copy(stairDoorHinge);
+    stPivot.rotation.y = stairDoorYaw;
+
+    const leafCx = stairDoorW * 0.5;
+    const leafMesh = new THREE.Mesh(new THREE.BoxGeometry(stairDoorW, stairDoorH, stairDoorThick), matWhiteDoorLeaf);
+    leafMesh.position.set(leafCx, stairDoorH * 0.5, 0);
+    leafMesh.castShadow = true;
+    leafMesh.receiveShadow = true;
+    stPivot.add(leafMesh);
+
+    for (const faceSign of [-1, 1]) {
+      const zFace = faceSign * (stairDoorThick * 0.5 + 0.004);
+      const topInset = new THREE.Mesh(new THREE.BoxGeometry(stairDoorW - 0.22, 0.84, 0.010), matWhiteDoorMold);
+      topInset.position.set(leafCx, 1.56, zFace);
+      stPivot.add(topInset);
+
+      const botInset = new THREE.Mesh(new THREE.BoxGeometry(stairDoorW - 0.22, 0.72, 0.010), matWhiteDoorMold);
+      botInset.position.set(leafCx, 0.54, zFace);
+      stPivot.add(botInset);
+
+      const lever = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.028, 0.03), matHandle);
+      lever.position.set(stairDoorW - 0.12, 1.02, faceSign * (stairDoorThick * 0.5 + 0.025));
+      stPivot.add(lever);
+    }
+    for (const hy of [0.32, 1.08, 1.84]) {
+      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.020, 0.11, 8), matHinge);
+      hinge.position.set(0, hy, 0);
+      stPivot.add(hinge);
+    }
+
+    scene.add(stPivot);
+    interactiveDoors.push({
+      id: 'PAV_UPPER_STAIR_DOOR',
+      label: 'Porta da Escada — 2º Andar (Pavilhão)',
+      isGate: false,
+      hingeSide: -1,
+      pivot: stPivot,
+      hingeWorld: stairDoorHinge,
+      centerWorld: stairDoorCenter,
+      baseYaw: stairDoorYaw,
+      width: stairDoorW,
+      height: stairDoorH,
+      thick: stairDoorThick,
+      openAngle: THREE.MathUtils.degToRad(95),
+      angle: 0,
+      isOpen: false,
+    });
+  }
 
   // 2 Portas de rua do setor das Cabines de Rádio (Rua Dr. João Pessoa -> parte interna abaixo das arquibancadas):
   // - Porta Vermelha (Vão 8: x_stad = 7.16 ± 0.56, y_stad = -55.35)
@@ -1667,7 +1819,6 @@ function createSouthCadastreLabels() {
     ['44', 146.72, -96.55, false, 'small'],
     ['47', 143.94, -140.00, false, 'big'],
     ['1240', 147.45, -204.95, false, 'std'],
-    ['1230', 142.48, -213.97, false, 'std'],
   ];
 
   const texCache = new Map();
@@ -1787,23 +1938,68 @@ function toggleDoor(door) {
 
 function updateDoorPrompt() {
   if (!interactPrompt) return;
-  if (!isPlaying || !activeDoor) {
+  if (!isPlaying) {
     interactPrompt.classList.add('hidden');
     return;
   }
-  const noun = activeDoor.isGate ? 'portão' : 'porta';
-  const verb = activeDoor.isOpen ? `Fechar ${noun}` : `Abrir ${noun}`;
-  const hint = isTouchViewport() ? 'Toque' : 'O / Clique';
-  interactPrompt.textContent = `${verb} — ${activeDoor.label} [${hint}]`;
-  interactPrompt.classList.remove('hidden');
+  if (player.activeLadder) {
+    interactPrompt.textContent = 'Escada do Refletor — [W/↑] Subir • [S/↓] Descer (Shift: rápido)';
+    interactPrompt.classList.remove('hidden');
+    return;
+  }
+  if (activeDoor) {
+    const noun = activeDoor.isGate ? 'portão' : 'porta';
+    const verb = activeDoor.isOpen ? `Fechar ${noun}` : `Abrir ${noun}`;
+    const hint = isTouchViewport() ? 'Toque' : 'O / Clique';
+    interactPrompt.textContent = `${verb} — ${activeDoor.label} [${hint}]`;
+    interactPrompt.classList.remove('hidden');
+    return;
+  }
+  if (nearLadder) {
+    const hint = isTouchViewport() ? 'Toque' : 'O / Clique';
+    const action = nearLadder.fromTop ? 'Descer pela escada' : 'Subir pela escada';
+    interactPrompt.textContent = `${action} — ${nearLadder.ladder.label} [${hint}]`;
+    interactPrompt.classList.remove('hidden');
+    return;
+  }
+  interactPrompt.classList.add('hidden');
+}
+
+function isPlayerInFrontOfDoor(d) {
+  const yaw = d.leaves ? d.leaves[0].baseYaw : d.baseYaw;
+  const totalW = d.leaves ? d.leaves.reduce((sum, lf) => sum + lf.width, 0) : d.width;
+  const doorH = d.leaves ? d.leaves[0].height : d.height;
+  if (!Number.isFinite(yaw) || !Number.isFinite(totalW) || !Number.isFinite(doorH)) {
+    return null;
+  }
+
+  const doorMinY = d.centerWorld.y - doorH * 0.5;
+  const doorMaxY = d.centerWorld.y + doorH * 0.5;
+  if (player.position.y < doorMinY - 0.85 || player.position.y > doorMaxY - 0.25) {
+    return null;
+  }
+
+  const dx = player.position.x - d.centerWorld.x;
+  const dz = player.position.z - d.centerWorld.z;
+  const tx = Math.cos(yaw);
+  const tz = -Math.sin(yaw);
+  const nx = Math.sin(yaw);
+  const nz = Math.cos(yaw);
+
+  const absAlong = Math.abs(dx * tx + dz * tz);
+  const absPerp = Math.abs(dx * nx + dz * nz);
+  const maxAlong = totalW * 0.5 + 0.15;
+  const maxPerp = (d.isGate && totalW >= 3.0) ? 2.15 : 1.65;
+
+  if (absAlong <= maxAlong && absPerp <= maxPerp) {
+    return absPerp + absAlong * 0.35;
+  }
+  return null;
 }
 
 function updateInteractiveDoors(dt) {
   let nearest = null;
   let nearestScore = Infinity;
-  const eyeX = player.position.x;
-  const eyeY = player.position.y + player.eyeHeight;
-  const eyeZ = player.position.z;
   const lerpK = 1 - Math.exp(-8.5 * dt);
 
   for (let i = 0; i < interactiveDoors.length; i++) {
@@ -1827,10 +2023,9 @@ function updateInteractiveDoors(dt) {
       }
     }
 
-    const maxR = d.interactRadius ?? 4.2;
-    const dist = Math.hypot(eyeX - d.centerWorld.x, eyeY - d.centerWorld.y, eyeZ - d.centerWorld.z);
-    if (dist < maxR && dist < nearestScore) {
-      nearestScore = dist;
+    const score = isPlayerInFrontOfDoor(d);
+    if (score !== null && score < nearestScore) {
+      nearestScore = score;
       nearest = d;
     }
   }
@@ -2085,6 +2280,7 @@ let csm = null;
 const allCsmMaterials = new Set();
 const windUniforms = { uWindTime: { value: 0 } };
 let scoreboardBulbMat = null;
+let lampGlowMat = null;
 let floodlightBeams = null;
 
 function applyCSMAndWindToMaterial(mat) {
@@ -2132,61 +2328,30 @@ function registerLitMaterial(mat) {
 }
 
 function createFloodlightBeams(corners) {
+  // Apenas halo sutil na cabeça de cada torre/fileira de refletores (sem cones volumétricos fortes cruzando o campo)
   const group = new THREE.Group();
   group.name = 'NoCollide_FloodlightBeams';
-  const beamMat = new THREE.ShaderMaterial({
+  const fixtureGlowTex = createRadialGlowTexture(
+    'rgba(255, 248, 224, 0.72)',
+    'rgba(255, 232, 180, 0.20)',
+    'rgba(255, 220, 155, 0.0)'
+  );
+  const spriteMat = new THREE.SpriteMaterial({
+    map: fixtureGlowTex,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    uniforms: {
-      uColor: { value: new THREE.Color(0xfff1d0) },
-    },
-    vertexShader: `
-      varying vec2 vUv;
-      varying vec3 vNormalView;
-      varying vec3 vViewPos;
-      void main() {
-        vUv = uv;
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vViewPos = -mvPos.xyz;
-        vNormalView = normalize(normalMatrix * normal);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 uColor;
-      varying vec2 vUv;
-      varying vec3 vNormalView;
-      varying vec3 vViewPos;
-      void main() {
-        vec3 N = normalize(vNormalView);
-        vec3 V = normalize(vViewPos);
-        float edgeFade = pow(abs(dot(N, V)), 0.75);
-        float distFade = pow(clamp(vUv.y, 0.0, 1.0), 1.35) * smoothstep(1.0, 0.96, vUv.y);
-        float alpha = edgeFade * distFade * 0.28;
-        gl_FragColor = vec4(uColor * 1.15, alpha);
-      }
-    `,
   });
-
-  const up = new THREE.Vector3(0, 1, 0);
-  const target = new THREE.Vector3(0, 0, 0);
   for (const [fx, fy, fz] of corners) {
-    const start = new THREE.Vector3(fx, fy - 0.5, fz);
-    const dir = new THREE.Vector3().subVectors(target, start);
-    const len = Math.min(76, dir.length() * 0.85);
-    dir.normalize();
-    const geom = new THREE.CylinderGeometry(2.8, 21.0, len, 24, 1, true);
-    const mesh = new THREE.Mesh(geom, beamMat);
-    mesh.position.copy(start).addScaledVector(dir, len * 0.5);
-    mesh.quaternion.setFromUnitVectors(up, dir.clone().negate());
-    group.add(mesh);
+    const halo = new THREE.Sprite(spriteMat);
+    halo.position.set(fx, fy - 0.3, fz);
+    halo.scale.set(7.5, 7.5, 1);
+    group.add(halo);
   }
   return group;
 }
 
-// Refletores noturnos do estádio
+// Refletores noturnos do estádio (4 cantos + luz suave uniforme sobre o gramado)
 const floodLights = [];
 const floodPositions = [
   [75, 48, 65],
@@ -2195,38 +2360,270 @@ const floodPositions = [
   [-75, 48, -65],
 ];
 for (const [fx, fy, fz] of floodPositions) {
-  const light = new THREE.PointLight(0xfff4e0, 0, 260, 1.2);
+  const light = new THREE.PointLight(0xfff4e0, 0, 210, 1.32);
   light.position.set(fx, fy, fz);
   scene.add(light);
   floodLights.push(light);
 }
+const pitchNightLight = new THREE.PointLight(0xfff7e6, 0, 165, 1.18);
+pitchNightLight.position.set(0, 36, 0);
+scene.add(pitchNightLight);
 
-// Presets de iluminação / horário
+// Iluminação real dos postes da quadra e ruas ao redor do estádio (PointLights distribuídos pelo quarteirão)
+const streetLights = [];
+const streetLightPositions = [
+  [-98, 10.5, 65],
+  [-76, 10.5, 0],
+  [-54, 10.5, -55],
+  [-32, 10.5, -118],
+  [18, 10.5, -150],
+  [76, 10.5, -125],
+  [118, 10.5, -72],
+  [122, 10.5, -12],
+  [126, 10.5, 48],
+  [132, 10.5, 118],
+  [136, 10.5, 185],
+  [-72, 10.5, 132],
+  [6, 10.5, 160],
+  [60, 10.5, 175],
+];
+for (const [sx, sy, sz] of streetLightPositions) {
+  const sLight = new THREE.PointLight(0xffe1a8, 0, 58, 1.28);
+  sLight.position.set(sx, sy, sz);
+  scene.add(sLight);
+  streetLights.push(sLight);
+}
+
+// Focos visuais e poças de luz no chão para todos os 73 postes mapeados ao redor da quadra
+const STREET_LAMP_BULBS = [
+  [117.83, 7.55, -108.12, 12.5], [119.03, 7.55, -65.14, 12.5], [120.5, 7.55, -37.29, 12.5],
+  [123.63, 7.55, 15.61, 12.5], [125.41, 7.55, 43.52, 12.5], [128.52, 7.55, 91.48, 12.5],
+  [130.08, 7.55, 119.4, 12.5], [131.86, 7.55, 147.34, 12.5], [133.63, 7.55, 175.28, 12.5],
+  [135.93, 7.55, 203.0, 12.5], [129.54, 7.55, -71.04, 12.0], [-104.48, 7.55, 123.47, 12.5],
+  [-77.94, 7.55, 132.39, 12.5], [-51.4, 7.55, 141.31, 12.5], [-20.06, 7.55, 151.74, 12.5],
+  [6.56, 7.55, 160.42, 12.5], [33.18, 7.55, 169.1, 12.5], [59.8, 7.55, 177.77, 12.5],
+  [141.06, 7.55, 196.21, 12.5], [-15.08, 7.55, -164.0, 12.5], [124.96, 7.55, 3.82, 12.5],
+  [129.61, 7.55, 77.29, 12.5], [-117.7, 7.55, 121.04, 12.5], [73.86, 7.55, -131.26, 12.5],
+  [95.15, 7.55, 190.93, 12.5], [-51.0, 7.55, -67.38, 12.5], [-90.86, 7.55, 41.01, 12.5],
+  [87.23, 7.55, 83.82, 12.5], [-32.99, 7.55, 149.52, 12.5], [119.29, 7.55, -120.0, 12.5],
+  [119.27, 7.55, -79.51, 12.5], [0.37, 7.55, -156.58, 12.5], [26.86, 7.55, -147.5, 12.5],
+  [53.35, 7.55, -138.43, 12.5], [103.78, 7.55, -122.93, 12.5], [-112.63, 7.55, 107.02, 12.5],
+  [-103.82, 7.55, 82.55, 12.5], [-95.02, 7.55, 58.09, 12.5], [-82.69, 7.55, 24.24, 12.5],
+  [-73.71, 7.55, -0.16, 12.5], [-64.74, 7.55, -24.56, 12.5], [-55.77, 7.55, -48.97, 12.5],
+  [-43.59, 7.55, -82.8, 12.5], [-34.92, 7.55, -107.31, 12.5], [-26.26, 7.55, -131.82, 12.5],
+  [39.65, 7.55, 79.89, 11.5], [63.56, 7.55, 81.86, 11.5],
+  [73.77, 7.03, -118.88, 9.5], [78.28, 9.34, -119.15, 13.5],
+  [75.13, 7.03, -94.94, 9.5], [79.64, 9.34, -95.19, 13.5],
+  [76.47, 7.03, -70.98, 9.5], [80.98, 9.34, -71.23, 13.5],
+  [77.8, 7.03, -47.02, 9.5], [82.32, 9.34, -47.27, 13.5],
+  [79.14, 7.03, -23.05, 9.5], [83.65, 9.34, -23.3, 13.5],
+  [80.48, 7.03, 0.91, 9.5], [84.99, 9.34, 0.66, 13.5],
+  [81.82, 7.03, 24.87, 9.5], [86.33, 9.34, 24.62, 13.5],
+  [83.15, 7.03, 48.84, 9.5], [87.67, 9.34, 48.58, 13.5],
+  [84.49, 7.03, 72.8, 9.5], [89.0, 9.34, 72.55, 13.5],
+  [86.12, 7.03, 101.77, 9.5], [90.64, 9.34, 101.51, 13.5],
+  [87.54, 7.03, 125.73, 9.5], [92.05, 9.34, 125.47, 13.5],
+  [88.95, 7.03, 149.69, 9.5], [93.46, 9.34, 149.42, 13.5],
+  [90.37, 7.03, 173.65, 9.5], [94.88, 9.34, 173.38, 13.5],
+];
+
+function createRadialGlowTexture(innerRgba, midRgba, outerRgba) {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+  g.addColorStop(0.0, innerRgba);
+  g.addColorStop(0.38, midRgba);
+  g.addColorStop(1.0, outerRgba);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const streetLampGlowGroup = new THREE.Group();
+streetLampGlowGroup.name = 'NoCollide_StreetLampGlows';
+streetLampGlowGroup.visible = false;
+{
+  const poolTex = createRadialGlowTexture(
+    'rgba(255, 232, 180, 0.34)',
+    'rgba(255, 206, 130, 0.14)',
+    'rgba(255, 190, 110, 0.0)'
+  );
+  const haloTex = createRadialGlowTexture(
+    'rgba(255, 248, 224, 0.88)',
+    'rgba(255, 222, 155, 0.28)',
+    'rgba(255, 200, 120, 0.0)'
+  );
+  const poolGeo = new THREE.PlaneGeometry(1, 1);
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: poolTex,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const haloGeo = new THREE.PlaneGeometry(1, 1);
+  const haloMat = new THREE.MeshBasicMaterial({
+    map: haloTex,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  const poolInst = new THREE.InstancedMesh(poolGeo, poolMat, STREET_LAMP_BULBS.length);
+  const haloInst = new THREE.InstancedMesh(haloGeo, haloMat, STREET_LAMP_BULBS.length);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < STREET_LAMP_BULBS.length; i++) {
+    const [lx, ly, lz, radius] = STREET_LAMP_BULBS[i];
+    dummy.position.set(lx, 0.22, lz);
+    dummy.rotation.set(-Math.PI / 2, 0, 0);
+    dummy.scale.set(radius * 2, radius * 2, 1);
+    dummy.updateMatrix();
+    poolInst.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(lx, ly - 0.12, lz);
+    dummy.rotation.set(-Math.PI / 2, 0, 0);
+    dummy.scale.set(3.4, 3.4, 1);
+    dummy.updateMatrix();
+    haloInst.setMatrixAt(i, dummy.matrix);
+  }
+  poolInst.instanceMatrix.needsUpdate = true;
+  haloInst.instanceMatrix.needsUpdate = true;
+  streetLampGlowGroup.add(poolInst);
+  streetLampGlowGroup.add(haloInst);
+  scene.add(streetLampGlowGroup);
+}
+
+// Sistema de chuva 3D ao redor da câmera (modo Chuva)
+const RAIN_COUNT = 1600;
+const RAIN_AREA = 54;
+const RAIN_HEIGHT = 28;
+const rainOffsets = new Float32Array(RAIN_COUNT * 3);
+for (let i = 0; i < RAIN_COUNT; i++) {
+  rainOffsets[i * 3] = (Math.random() - 0.5) * RAIN_AREA;
+  rainOffsets[i * 3 + 1] = Math.random() * RAIN_HEIGHT;
+  rainOffsets[i * 3 + 2] = (Math.random() - 0.5) * RAIN_AREA;
+}
+const rainPositions = new Float32Array(RAIN_COUNT * 6);
+const rainGeo = new THREE.BufferGeometry();
+rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+const rainMat = new THREE.LineBasicMaterial({
+  color: 0xdbeafe,
+  transparent: true,
+  opacity: 0.40,
+  depthWrite: false,
+});
+const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+rainLines.name = 'NoCollide_RainSystem';
+rainLines.frustumCulled = false;
+rainLines.visible = false;
+scene.add(rainLines);
+
+const rainRoofCache = new Map();
+const rainRaycaster = new THREE.Raycaster();
+rainRaycaster.firstHitOnly = true;
+const rainRayOrigin = new THREE.Vector3();
+const RAIN_NON_ROOF_MATERIALS = new Set([
+  'Mat_Tree_Foliage',
+  'Mat_Tree_FoliageDark',
+  'Mat_Chainlink_Mesh',
+  'Mat_Goal_Net',
+]);
+
+function getRainStopY(wx, wz, rayBudgetRef) {
+  if (!modelLoaded || colliderMeshes.length === 0) return -999;
+  const gx = Math.round(wx);
+  const gz = Math.round(wz);
+  const key = (gx + 1024) * 2048 + (gz + 1024);
+  const cached = rainRoofCache.get(key);
+  if (cached !== undefined) return cached;
+  if (rayBudgetRef.remaining <= 0) return 999; // Aguarda próximo frame antes de desenhar fora do cache
+  rayBudgetRef.remaining--;
+
+  const startY = Math.max(46, (stadiumBounds.max.y || 38) + 6);
+  rainRayOrigin.set(gx, startY, gz);
+  rainRaycaster.set(rainRayOrigin, downDir);
+  rainRaycaster.near = 0;
+  rainRaycaster.far = startY + 12;
+
+  let highestY = -5;
+  for (let i = 0; i < colliderMeshes.length; i++) {
+    const mesh = colliderMeshes[i];
+    const box = mesh.userData.worldBox;
+    if (box && (gx < box.min.x || gx > box.max.x || gz < box.min.z || gz > box.max.z)) {
+      continue;
+    }
+    const matName = Array.isArray(mesh.material) ? mesh.material[0]?.name : mesh.material?.name;
+    if (RAIN_NON_ROOF_MATERIALS.has(matName)) continue;
+    const hits = rainRaycaster.intersectObject(mesh, false);
+    if (hits.length > 0 && hits[0].point.y > highestY) {
+      highestY = hits[0].point.y;
+    }
+  }
+  rainRoofCache.set(key, highestY);
+  return highestY;
+}
+
+function updateRainSystem(dt) {
+  if (!rainLines.visible) return;
+  const cx = camera.position.x;
+  const cy = camera.position.y;
+  const cz = camera.position.z;
+  const fallY = dt * 24.0;
+  const windX = dt * -2.8;
+  const windZ = dt * -1.4;
+  const halfArea = RAIN_AREA * 0.5;
+  const posAttr = rainGeo.getAttribute('position');
+  const arr = posAttr.array;
+  const rayBudgetRef = { remaining: rainRoofCache.size === 0 ? 520 : 140 };
+
+  for (let i = 0; i < RAIN_COUNT; i++) {
+    const i3 = i * 3;
+    let ox = rainOffsets[i3] + windX;
+    if (ox < -halfArea) ox += RAIN_AREA;
+    else if (ox > halfArea) ox -= RAIN_AREA;
+    let oy = rainOffsets[i3 + 1] - fallY;
+    if (oy < 0) oy += RAIN_HEIGHT;
+    let oz = rainOffsets[i3 + 2] + windZ;
+    if (oz < -halfArea) oz += RAIN_AREA;
+    else if (oz > halfArea) oz -= RAIN_AREA;
+
+    rainOffsets[i3] = ox;
+    rainOffsets[i3 + 1] = oy;
+    rainOffsets[i3 + 2] = oz;
+
+    const wx = cx + ox;
+    const wy = cy - 6.0 + oy;
+    const wz = cz + oz;
+    const i6 = i * 6;
+    const stopY = getRainStopY(wx, wz, rayBudgetRef);
+    if (wy < stopY + 0.14) {
+      // Oculta gota sob tetos, arquibancadas cobertas, marquises ou interiores fechados
+      arr[i6] = 0;
+      arr[i6 + 1] = -999;
+      arr[i6 + 2] = 0;
+      arr[i6 + 3] = 0;
+      arr[i6 + 4] = -999;
+      arr[i6 + 5] = 0;
+    } else {
+      arr[i6] = wx;
+      arr[i6 + 1] = wy;
+      arr[i6 + 2] = wz;
+      arr[i6 + 3] = wx - 0.11;
+      arr[i6 + 4] = wy + 0.88;
+      arr[i6 + 5] = wz - 0.05;
+    }
+  }
+  posAttr.needsUpdate = true;
+}
+
+// Presets de clima / tempo (apenas 3 modos configuráveis)
 const TIME_PRESETS = [
-  {
-    name: 'Pôr do Sol',
-    topColor: 0x1b264f,
-    horizonColor: 0xe86b3a,
-    bottomColor: 0x1e1620,
-    sunDir: new THREE.Vector3(0.62, 0.22, -0.75).normalize(),
-    sunColor: 0xffd09b,
-    sunLightColor: 0xffae78,
-    sunIntensity: 2.35,
-    hemiSky: 0xffcfa8,
-    hemiGround: 0x2a312c,
-    hemiIntensity: 1.05,
-    fillIntensity: 0.55,
-    floodIntensity: 0,
-    fogColor: 0x5c3a3a,
-    fogDensity: 0.0011,
-    waterDeep: 0x0a343d,
-    waterShallow: 0x18616b,
-    exposure: 1.04,
-    envIntensity: 0.58,
-    cloudColor: 0xffcba4,
-    cloudDensity: 0.42,
-    starIntensity: 0.25,
-  },
   {
     name: 'Dia Ensolarado',
     topColor: 0x1d4ed8,
@@ -2241,6 +2638,9 @@ const TIME_PRESETS = [
     hemiIntensity: 1.15,
     fillIntensity: 0.60,
     floodIntensity: 0,
+    streetIntensity: 0,
+    lampEmissive: 0.25,
+    rainIntensity: 0,
     fogColor: 0xcbdcf5,
     fogDensity: 0.00065,
     waterDeep: 0x0a4959,
@@ -2252,75 +2652,58 @@ const TIME_PRESETS = [
     starIntensity: 0.0,
   },
   {
-    name: 'Amanhecer',
-    topColor: 0x335c81,
-    horizonColor: 0xf7b28a,
-    bottomColor: 0x242838,
-    sunDir: new THREE.Vector3(-0.68, 0.24, -0.69).normalize(),
-    sunColor: 0xffe4be,
-    sunLightColor: 0xffcda0,
-    sunIntensity: 2.05,
-    hemiSky: 0xfde2c8,
-    hemiGround: 0x2e3b34,
-    hemiIntensity: 1.0,
-    fillIntensity: 0.50,
+    name: 'Chuva',
+    topColor: 0x3f4c5e,
+    horizonColor: 0x8a99a8,
+    bottomColor: 0x334155,
+    sunDir: new THREE.Vector3(0.26, 0.65, -0.40).normalize(),
+    sunColor: 0xcbd5e1,
+    sunLightColor: 0xd8e2ed,
+    sunIntensity: 0.72,
+    hemiSky: 0xcbd5e1,
+    hemiGround: 0x38424a,
+    hemiIntensity: 1.32,
+    fillIntensity: 0.68,
     floodIntensity: 0,
-    fogColor: 0x998482,
-    fogDensity: 0.0012,
-    waterDeep: 0x0c3e4a,
-    waterShallow: 0x1b717f,
-    exposure: 1.02,
-    envIntensity: 0.58,
-    cloudColor: 0xffebd6,
-    cloudDensity: 0.45,
-    starIntensity: 0.15,
-  },
-  {
-    name: 'Dia Nublado',
-    topColor: 0x64748b,
-    horizonColor: 0xcbd5e1,
-    bottomColor: 0x475569,
-    sunDir: new THREE.Vector3(0.30, 0.72, -0.42).normalize(),
-    sunColor: 0xe2e8f0,
-    sunLightColor: 0xe2e8f0,
-    sunIntensity: 1.15,
-    hemiSky: 0xe2e8f0,
-    hemiGround: 0x475569,
-    hemiIntensity: 1.45,
-    fillIntensity: 0.75,
-    floodIntensity: 0,
-    fogColor: 0xb8c4d1,
-    fogDensity: 0.00135,
-    waterDeep: 0x0e3a45,
-    waterShallow: 0x1f5f6d,
-    exposure: 1.02,
-    envIntensity: 0.75,
-    cloudColor: 0xdbe2ea,
-    cloudDensity: 0.78,
+    streetIntensity: 0,
+    lampEmissive: 0.95,
+    rainIntensity: 1.0,
+    fogColor: 0x8594a3,
+    fogDensity: 0.0021,
+    waterDeep: 0x0b2e38,
+    waterShallow: 0x174d5a,
+    exposure: 0.98,
+    envIntensity: 0.82,
+    cloudColor: 0x9aa6b2,
+    cloudDensity: 0.95,
     starIntensity: 0.0,
   },
   {
-    name: 'Noite de Jogo',
-    topColor: 0x02040a,
-    horizonColor: 0x081020,
-    bottomColor: 0x03050a,
+    name: 'Noite',
+    topColor: 0x030712,
+    horizonColor: 0x0c182e,
+    bottomColor: 0x050912,
     sunDir: new THREE.Vector3(-0.5, 0.55, 0.66).normalize(),
-    sunColor: 0x94a3b8,
-    sunLightColor: 0x6282b8,
-    sunIntensity: 0.28,
-    hemiSky: 0x263859,
-    hemiGround: 0x0d1512,
-    hemiIntensity: 0.30,
-    fillIntensity: 0.14,
-    floodIntensity: 155,
-    fogColor: 0x050a14,
-    fogDensity: 0.00048,
-    waterDeep: 0x030f16,
-    waterShallow: 0x082633,
-    exposure: 0.96,
-    envIntensity: 0.22,
-    cloudColor: 0x162238,
-    cloudDensity: 0.20,
+    sunColor: 0x9fb4d1,
+    sunLightColor: 0x6f8ec4,
+    sunIntensity: 0.36,
+    hemiSky: 0x31466b,
+    hemiGround: 0x181f26,
+    hemiIntensity: 0.52,
+    fillIntensity: 0.28,
+    floodIntensity: 55,
+    pitchNightIntensity: 68,
+    streetIntensity: 44,
+    lampEmissive: 2.6,
+    rainIntensity: 0,
+    fogColor: 0x070d1a,
+    fogDensity: 0.00045,
+    waterDeep: 0x04121b,
+    waterShallow: 0x0a2b3a,
+    exposure: 1.02,
+    envIntensity: 0.34,
+    cloudColor: 0x18243b,
+    cloudDensity: 0.22,
     starIntensity: 1.0,
   },
 ];
@@ -2379,12 +2762,21 @@ function applyTimePreset(index, notify = false) {
   for (const fl of floodLights) {
     fl.intensity = p.floodIntensity;
   }
+  pitchNightLight.intensity = p.pitchNightIntensity ?? 0;
+  for (const sl of streetLights) {
+    sl.intensity = p.streetIntensity ?? 0;
+  }
+  streetLampGlowGroup.visible = isNight;
+  rainLines.visible = (p.rainIntensity ?? 0) > 0;
   if (floodlightBeams) {
     floodlightBeams.visible = isNight;
   }
   if (scoreboardBulbMat) {
     scoreboardBulbMat.emissive.setHex(isNight ? 0xffd27d : 0x000000);
     scoreboardBulbMat.emissiveIntensity = isNight ? 0.95 : 0.0;
+  }
+  if (lampGlowMat) {
+    lampGlowMat.emissiveIntensity = p.lampEmissive ?? 0.5;
   }
 
   applySceneFog(isPlayerSubmerged);
@@ -2398,7 +2790,10 @@ function applyTimePreset(index, notify = false) {
   markShadowsDirty();
 
   timeIndicator.textContent = `Clima: ${p.name}`;
-  if (notify) showToast(`Horário alterado: ${p.name}`);
+  document.querySelectorAll('.weather-btn').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.getAttribute('data-weather')) === currentPresetIndex);
+  });
+  if (notify) showToast(`Clima alterado: ${p.name}`);
 }
 
 // Estado do cenário, colisores e culling espacial/distância
@@ -2436,6 +2831,7 @@ const DOUBLE_SIDE_MATERIALS = new Set([
   'Mat_Goal_Net',
   'Mat_Balcony_Glass',
   'Mat_Pitch_Win_Glass',
+  'Mat_SalaoHonra_Glass',
   'Mat_CornerFlag',
   'Mat_Tree_Foliage',
   'Mat_Tree_FoliageDark',
@@ -2455,6 +2851,7 @@ const NO_SHADOW_CASTER_MATERIALS = new Set([
   'Mat_Road_White',
   'Mat_Road_Yellow',
   'Mat_Sidewalk',
+  'Mat_Pitch_Apron_Green',
   'Mat_Checker_Paver',
   'Mat_Cobblestone',
   'Mat_Ciclovia_Red',
@@ -2464,6 +2861,7 @@ const NO_SHADOW_CASTER_MATERIALS = new Set([
   'Mat_Chainlink_Mesh',
   'Mat_Balcony_Glass',
   'Mat_Pitch_Win_Glass',
+  'Mat_SalaoHonra_Glass',
   'Mat_CornerFlag',
   'Mat_Scoreboard_Socket',
   'Mat_Scoreboard_Bulb',
@@ -2828,6 +3226,62 @@ document.querySelectorAll('.quality-btn, .hud-quality-btn').forEach((btn) => {
 applyQualityPreset(currentQualityKey, false);
 
 // Estado do jogador
+const FLOODLIGHT_LADDERS = [
+  { id: 'Floodlight_NE', label: 'Torre de Refletores NE', xStad: -24.0, yStad: 57.5, height: 30.0 },
+  { id: 'Floodlight_SE', label: 'Torre de Refletores SE', xStad: 30.0, yStad: 57.5, height: 30.0 },
+].map((spec) => {
+  const deckTopY = spec.height - 0.45 + 0.04;
+  return {
+    ...spec,
+    deckTopY,
+    ladderWorld: stadiumToWorld(spec.xStad, spec.yStad + 0.54, 0),
+    climbPosXZ: stadiumToWorld(spec.xStad, spec.yStad + 1.06, 0),
+    topStandPos: stadiumToWorld(spec.xStad, spec.yStad + 1.75, deckTopY),
+    baseExitPos: stadiumToWorld(spec.xStad, spec.yStad + 1.45, 0),
+    poleFacingDir: stadiumToWorld(0, -1, 0).normalize(),
+  };
+});
+let nearLadder = null;
+
+function startClimbingLadder(ladder, fromTop) {
+  player.flyMode = false;
+  player.activeLadder = ladder;
+  player.velocity.set(0, 0, 0);
+  player.onGround = false;
+  player.stepClimbTimer = 0;
+  player.visualStepOffset = 0;
+  player.position.x = ladder.climbPosXZ.x;
+  player.position.z = ladder.climbPosXZ.z;
+  player.position.y = fromTop ? ladder.deckTopY - 0.16 : Math.max(0.14, player.position.y);
+  updateModeUI();
+  updateDoorPrompt();
+  showToast('Escada do refletor: W/↑ sobe • S/↓ desce (Shift: rápido)');
+}
+
+function updateLadderProximity() {
+  let found = null;
+  if (isPlaying && !player.flyMode && !player.activeLadder && !player.inWater) {
+    let bestD = Infinity;
+    for (let i = 0; i < FLOODLIGHT_LADDERS.length; i++) {
+      const lad = FLOODLIGHT_LADDERS[i];
+      const dXZ = Math.hypot(player.position.x - lad.climbPosXZ.x, player.position.z - lad.climbPosXZ.z);
+      const nearBase = player.position.y < 2.2 && dXZ < 1.95;
+      const nearTop = Math.abs(player.position.y - lad.deckTopY) < 1.25 && dXZ < 1.65;
+      if ((nearBase || nearTop) && dXZ < bestD) {
+        bestD = dXZ;
+        found = { ladder: lad, fromTop: nearTop };
+      }
+    }
+  }
+  const changed =
+    Boolean(found) !== Boolean(nearLadder) ||
+    (found && nearLadder && (found.ladder !== nearLadder.ladder || found.fromTop !== nearLadder.fromTop));
+  nearLadder = found;
+  if (changed && !activeDoor && !player.activeLadder) {
+    updateDoorPrompt();
+  }
+}
+
 const player = {
   // Base da cápsula (pés)
   position: new THREE.Vector3(0, 5, 0),
@@ -2838,6 +3292,7 @@ const player = {
   targetPitch: 0,
   onGround: false,
   flyMode: false,
+  activeLadder: null,
   thirdPerson: localStorage.getItem('estadio_camera_view') === 'third',
   avatarYaw: 0,
   avatarAnimTime: 0,
@@ -3464,6 +3919,7 @@ function updateModeUI() {
 function teleportTo(preset, notify = true) {
   if (!modelLoaded) return;
   updateWaterImmersion(false, false);
+  player.activeLadder = null;
   player.eyeHeight = EYE_HEIGHT;
   player.visualStepOffset = 0;
   player.stepClimbY = 0;
@@ -3543,6 +3999,7 @@ function teleportTo(preset, notify = true) {
 
 function setFlyMode(enabled, notify = true) {
   player.flyMode = enabled;
+  if (enabled) player.activeLadder = null;
   player.velocity.set(0, 0, 0);
   if (enabled && (player.inWater || player.submerged)) {
     updateWaterImmersion(false, false);
@@ -3808,9 +4265,12 @@ loader.load(
           mat.side = DOUBLE_SIDE_MATERIALS.has(mat.name) ? THREE.DoubleSide : THREE.FrontSide;
           if (mat.name === 'Mat_Chainlink_Mesh') {
             mat.transparent = true;
-            mat.alphaTest = 0.15;
+            mat.alphaTest = 0.25;
             mat.depthWrite = true;
             mat.forceSinglePass = true;
+            if (mat.map) {
+              mat.map.anisotropy = Math.min(maxAnisotropy, QUALITY_PRESETS[currentQualityKey].anisotropy);
+            }
             child.castShadow = false;
             chainlinkMeshMaterial = mat;
           }
@@ -3827,11 +4287,23 @@ loader.load(
           if (mat.name === 'Mat_Balcony_Glass') {
             mat.forceSinglePass = true;
           }
+          if (mat.name === 'Mat_SalaoHonra_Glass') {
+            mat.transparent = true;
+            mat.opacity = 0.40;
+            mat.roughness = 0.08;
+            mat.metalness = 0.18;
+            mat.depthWrite = false;
+            mat.forceSinglePass = true;
+          }
           if (NO_SHADOW_CASTER_MATERIALS.has(mat.name)) {
             child.castShadow = false;
           }
           if (mat.name === 'Mat_Scoreboard_Bulb') {
             scoreboardBulbMat = mat;
+          }
+          if (mat.name === 'Mat_Lamp_Glow') {
+            lampGlowMat = mat;
+            lampGlowMat.emissiveIntensity = TIME_PRESETS[currentPresetIndex].lampEmissive ?? 0.5;
           }
           if (mat.name === 'Mat_Pitch_Win_Glass') {
             mat.transparent = true;
@@ -4179,7 +4651,11 @@ if (hudMenuBtn) hudMenuBtn.addEventListener('click', exitToMenu);
 if (interactPrompt) {
   interactPrompt.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (activeDoor) toggleDoor(activeDoor);
+    if (activeDoor) {
+      toggleDoor(activeDoor);
+    } else if (nearLadder && !player.activeLadder) {
+      startClimbingLadder(nearLadder.ladder, nearLadder.fromTop);
+    }
   });
 }
 
@@ -4310,6 +4786,13 @@ if (touchTimeBtn) {
   });
 }
 
+document.querySelectorAll('.weather-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const idx = Number(btn.getAttribute('data-weather'));
+    if (!Number.isNaN(idx)) applyTimePreset(idx, true);
+  });
+});
+
 document.querySelectorAll('.chip-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     const target = btn.getAttribute('data-teleport');
@@ -4340,6 +4823,8 @@ canvas.addEventListener('pointerdown', (e) => {
   if (isPointerLocked) {
     if (e.button === 0 && activeDoor) {
       toggleDoor(activeDoor);
+    } else if (e.button === 0 && nearLadder && !player.activeLadder) {
+      startClimbingLadder(nearLadder.ladder, nearLadder.fromTop);
     }
     return;
   }
@@ -4372,6 +4857,8 @@ const endLookPointer = (e) => {
   const moved = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
   if (e.type === 'pointerup' && moved < 6 && activeDoor) {
     toggleDoor(activeDoor);
+  } else if (e.type === 'pointerup' && moved < 6 && nearLadder && !player.activeLadder) {
+    startClimbingLadder(nearLadder.ladder, nearLadder.fromTop);
   }
   isDraggingLook = false;
   lookPointerId = null;
@@ -4418,6 +4905,8 @@ window.addEventListener('keydown', (e) => {
     setThirdPerson(!player.thirdPerson, true);
   } else if ((e.code === 'KeyO' || e.code === 'Enter') && !e.repeat && isPlaying && activeDoor) {
     toggleDoor(activeDoor);
+  } else if ((e.code === 'KeyO' || e.code === 'Enter') && !e.repeat && isPlaying && nearLadder && !player.activeLadder) {
+    startClimbingLadder(nearLadder.ladder, nearLadder.fromTop);
   } else if (e.code === 'KeyT' && !e.repeat) {
     applyTimePreset(currentPresetIndex + 1, true);
   } else if (e.code === 'KeyG' && !e.repeat) {
@@ -4555,6 +5044,48 @@ function updatePlayer(dt) {
     }
     player.onGround = false;
     updateWaterImmersion(false, false);
+  } else if (player.activeLadder) {
+    const ladder = player.activeLadder;
+    const joyClimb = Math.abs(touchInput.joyY) > 0.2 ? touchInput.joyY : 0;
+    const climbInput = THREE.MathUtils.clamp((isForward ? 1 : 0) - (isBackward ? 1 : 0) + joyClimb, -1, 1);
+    const climbSpeed = isSprint ? 7.5 : 4.8;
+    player.position.x = ladder.climbPosXZ.x;
+    player.position.z = ladder.climbPosXZ.z;
+    player.position.y += climbInput * climbSpeed * dt;
+    player.velocity.set(0, 0, 0);
+    player.onGround = false;
+    updateWaterImmersion(false, false);
+
+    if (Math.abs(climbInput) > 0.1) {
+      player.stepAccum += dt * (isSprint ? 3.4 : 2.2);
+      if (player.stepAccum >= 1) {
+        player.stepAccum = 0;
+        playFootstep(isSprint);
+      }
+    }
+
+    if (climbInput > 0 && player.position.y >= ladder.deckTopY) {
+      player.position.set(ladder.topStandPos.x, ladder.deckTopY + 0.02, ladder.topStandPos.z);
+      resolveCollisions();
+      player.onGround = true;
+      player.activeLadder = null;
+      updateDoorPrompt();
+      showToast('Plataforma dos refletores — pressione [O] perto da escada para descer');
+    } else if (climbInput < 0 && player.position.y <= 0.12) {
+      const exitY = Math.max(0, getGroundFloorY(ladder.baseExitPos.x, ladder.baseExitPos.z, 0.2, true));
+      player.position.set(ladder.baseExitPos.x, exitY + 0.02, ladder.baseExitPos.z);
+      resolveCollisions();
+      player.onGround = true;
+      player.activeLadder = null;
+      updateDoorPrompt();
+    } else if (isJump && player.position.y < 1.8) {
+      const exitY = Math.max(0, getGroundFloorY(ladder.baseExitPos.x, ladder.baseExitPos.z, 0.2, true));
+      player.position.set(ladder.baseExitPos.x, exitY + 0.02, ladder.baseExitPos.z);
+      resolveCollisions();
+      player.onGround = true;
+      player.activeLadder = null;
+      updateDoorPrompt();
+    }
   } else {
     const canalInfo = getCanalDistanceAndFlow(player.position.x, player.position.z);
     const inCanalXZ =
@@ -4776,6 +5307,24 @@ function updatePlayer(dt) {
 
       player.onGround = groundedThisFrame;
 
+      // Engata automaticamente na escada do refletor ao caminhar de frente contra ela na base
+      if (!player.activeLadder && player.position.y < 1.8 && hasHorizontalInput) {
+        for (let li = 0; li < FLOODLIGHT_LADDERS.length; li++) {
+          const lad = FLOODLIGHT_LADDERS[li];
+          const dxC = player.position.x - lad.climbPosXZ.x;
+          const dzC = player.position.z - lad.climbPosXZ.z;
+          if (dxC * dxC + dzC * dzC < 1.15 * 1.15) {
+            const toLadX = lad.ladderWorld.x - player.position.x;
+            const toLadZ = lad.ladderWorld.z - player.position.z;
+            const toLen = Math.hypot(toLadX, toLadZ) || 1;
+            if ((moveVec.x * toLadX + moveVec.z * toLadZ) / toLen > 0.35) {
+              startClimbingLadder(lad, false);
+              break;
+            }
+          }
+        }
+      }
+
       // Rede de segurança caso saia muito fora dos limites do estádio
       if (player.position.y < stadiumBounds.min.y - 35) {
         teleportTo('center', false);
@@ -4894,8 +5443,13 @@ function updatePlayerAvatar(dt, moveDir, hasMoveInput, isSprint, elapsedSec) {
 
   av.root.position.set(player.position.x, player.position.y + player.visualStepOffset, player.position.z);
 
-  // Gira o personagem suavemente na direção do deslocamento horizontal
-  if (hasMoveInput) {
+  // Gira o personagem suavemente na direção do deslocamento horizontal (ou voltado para a escada)
+  if (player.activeLadder) {
+    const fDir = player.activeLadder.poleFacingDir;
+    const desiredYaw = Math.atan2(-fDir.x, -fDir.z);
+    const diff = wrapAngleRad(desiredYaw - player.avatarYaw);
+    player.avatarYaw += diff * (1 - Math.exp(-16 * dt));
+  } else if (hasMoveInput) {
     const desiredYaw = Math.atan2(-moveDir.x, -moveDir.z);
     const diff = wrapAngleRad(desiredYaw - player.avatarYaw);
     player.avatarYaw += diff * (1 - Math.exp(-13 * dt));
@@ -4941,6 +5495,20 @@ function updatePlayerAvatar(dt, moveDir, hasMoveInput, isSprint, elapsedSec) {
     rightArmPivot.rotation.z = 0.18 + 0.14 * moveFactor;
     leftLegPivot.rotation.x = -0.15 * moveFactor + 0.12;
     rightLegPivot.rotation.x = -0.28 * moveFactor - 0.05;
+  } else if (player.activeLadder) {
+    // Subida/descida animada sincronizada com a altura na escada do refletor
+    const phase = player.position.y * 4.2;
+    const armWave = Math.sin(phase);
+    const legWave = Math.cos(phase);
+    hipGroup.position.y = 0.84;
+    hipGroup.rotation.x += (0.04 - hipGroup.rotation.x) * (1 - Math.exp(-12 * dt));
+    headGroup.rotation.x = -0.22;
+    leftArmPivot.rotation.x = -1.65 + armWave * 0.45;
+    rightArmPivot.rotation.x = -1.65 - armWave * 0.45;
+    leftArmPivot.rotation.z = -0.10;
+    rightArmPivot.rotation.z = 0.10;
+    leftLegPivot.rotation.x = -0.25 + legWave * 0.42;
+    rightLegPivot.rotation.x = -0.25 - legWave * 0.42;
   } else if (!player.onGround) {
     // No ar (pulo / descida)
     hipGroup.rotation.x += (-0.08 - hipGroup.rotation.x) * (1 - Math.exp(-10 * dt));
@@ -5293,6 +5861,7 @@ function animate() {
   waterUniforms.uTime.value = nowSec;
   waterUniforms.uPlayerPos.value.copy(player.position);
   waterUniforms.uPlayerRipple.value = player.waterRipple;
+  updateRainSystem(dt);
 
   if (underwaterBubbles && underwaterBubbles.visible && bubbleBaseOffsets) {
     const attr = underwaterBubbles.geometry.getAttribute('position');
@@ -5321,6 +5890,7 @@ function animate() {
     } else {
       updatePlayer(dt);
       updateInteractiveDoors(dt);
+      updateLadderProximity();
     }
   }
 

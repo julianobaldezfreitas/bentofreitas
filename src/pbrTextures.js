@@ -178,6 +178,7 @@ const MATERIAL_PROFILES = {
   Mat_Checker_Paver: { category: 'masonry', normalStrength: 2.2, normalScale: 0.44, roughMin: 0.78, roughMax: 0.94, createDetail: false, envIntensity: 0.92 },
   Mat_Shutter_White: { category: 'corrugated', normalStrength: 2.2, normalScale: 0.42, roughMin: 0.36, roughMax: 0.58, createDetail: false, envIntensity: 1.30 },
   Mat_GEB_Crest: { roughness: 0.42, metalness: 0.18, envIntensity: 1.25 },
+  Mat_Pav_Memorial: { roughness: 0.22, metalness: 0.08, envIntensity: 1.15 },
   Mat_Pavilhao_WinGlass: { roughness: 0.12, metalness: 0.28, envIntensity: 1.55 },
   Mat_Frosted_Glass: { roughness: 0.44, metalness: 0.08, envIntensity: 1.15 },
   Mat_Aluminum: { category: 'steel', normalStrength: 1.2, normalScale: 0.22, roughMin: 0.28, roughMax: 0.44, createDetail: true, detailContrast: 0.04, envIntensity: 1.45 },

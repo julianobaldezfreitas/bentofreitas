@@ -81,6 +81,15 @@
             </div>
           </div>
 
+          <div class="setting-row quality-row">
+            <label>Clima / Tempo</label>
+            <div class="quality-group" role="group" aria-label="Clima e Tempo">
+              <button class="quality-btn weather-btn active" data-weather="0" type="button">Dia Ensolarado</button>
+              <button class="quality-btn weather-btn" data-weather="1" type="button">Chuva</button>
+              <button class="quality-btn weather-btn" data-weather="2" type="button">Noite</button>
+            </div>
+          </div>
+
           <div class="mobile-controls-hint">
             <span><strong>Joystick esquerdo:</strong> caminhar e correr</span>
             <span><strong>Arraste na tela:</strong> olhar ao redor</span>
@@ -97,7 +106,7 @@
             <div class="control-item"><kbd>V</kbd><span>Alternar 1ª / 3ª Pessoa</span></div>
             <div class="control-item"><kbd>Scroll</kbd><span>Zoom da câmera (3ª pessoa)</span></div>
             <div class="control-item"><kbd>O</kbd> / <kbd>Clique</kbd><span>Abrir / Fechar portas</span></div>
-            <div class="control-item"><kbd>T</kbd><span>Mudar horário (Dia / Pôr do Sol / Noite)</span></div>
+            <div class="control-item"><kbd>T</kbd><span>Mudar clima (Dia Ensolarado / Chuva / Noite)</span></div>
             <div class="control-item"><kbd>G</kbd><span>Alternar qualidade (Baixa / Média / Alta)</span></div>
             <div class="control-item"><kbd>1</kbd>-<kbd>7</kbd><span>Pontos de teleporte</span></div>
             <div class="control-item"><kbd>-</kbd> / <kbd>+</kbd><span>Ajustar sensibilidade</span></div>
@@ -124,7 +133,7 @@
         <div class="hud-top-left">
           <div class="hud-pill" id="mode-indicator">Modo: Caminhando</div>
           <button class="hud-pill hud-view-btn" id="view-toggle-btn" type="button" title="Atalho: V">1ª Pessoa (V)</button>
-          <div class="hud-pill" id="time-indicator">Clima: Pôr do Sol</div>
+          <div class="hud-pill" id="time-indicator">Clima: Dia Ensolarado</div>
           <div class="hud-quality-switch" role="group" aria-label="Qualidade Gráfica">
             <button class="hud-pill hud-quality-btn" data-quality="low" type="button" title="Atalho: G">Baixa</button>
             <button class="hud-pill hud-quality-btn" data-quality="medium" type="button" title="Atalho: G">Média</button>
