@@ -20,7 +20,7 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=228';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=257';
 const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=210';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
@@ -1741,6 +1741,230 @@ function createSouthEmergencyDoors() {
       { x: 33.630, y: -67.480 },
       { x: 32.382, y: -82.575 }
     );
+
+    // Porta automática dupla de vidro deslizante da Loja de Conveniência do Posto RodOil (u = 20.70, v = 112.82 -> rel rx = +1.70, ry = -5.68)
+    {
+      const shopDoorYaw = -PITCH_AZIMUTH_RAD;
+      const localUVToThree = (u, v, z = 0) => new THREE.Vector3(u * COS_AZ + v * SIN_AZ, z, u * SIN_AZ - v * COS_AZ);
+      const shopCenterU = 20.70;
+      const shopV = 112.82;
+      const doorBaseY = 0.152;
+      const clearW = 2.40;
+      const leafW = 1.21;
+      const doorH = 2.38;
+      const doorThick = 0.055;
+      const frameT = 0.06;
+      const maxSlide = 1.15;
+
+      const matShopFrame = new THREE.MeshStandardMaterial({ color: 0x11151b, roughness: 0.40, metalness: 0.55 });
+      const matShopGlass = new THREE.MeshStandardMaterial({
+        color: 0x1f2c38,
+        roughness: 0.08,
+        metalness: 0.18,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+      });
+      const matShopBar = new THREE.MeshStandardMaterial({ color: 0xdbe2ea, roughness: 0.24, metalness: 0.84 });
+      const matShopSafety = new THREE.MeshStandardMaterial({ color: 0xc81e1e, roughness: 0.55, metalness: 0.05 });
+      for (const sm of [matShopFrame, matShopGlass, matShopBar, matShopSafety]) {
+        registerLitMaterial(sm);
+      }
+
+      const shopLeaves = [];
+      for (const sideInfo of [
+        { name: 'L', hingeSide: -1, slideSign: -1, uStart: shopCenterU - clearW * 0.5 },
+        { name: 'R', hingeSide: 1, slideSign: 1, uStart: shopCenterU + clearW * 0.5 },
+      ]) {
+        const closedWorld = localUVToThree(sideInfo.uStart, shopV, doorBaseY);
+        const hingeWorld = closedWorld.clone();
+        const pivot = new THREE.Group();
+        pivot.name = `InteractiveDoor_POSTO_SHOP_AUTO_${sideInfo.name}`;
+        pivot.position.copy(closedWorld);
+        pivot.rotation.y = shopDoorYaw;
+
+        const leafCx = -sideInfo.hingeSide * (leafW * 0.5);
+        // Moldura preta de alumínio (superior, inferior e montantes laterais)
+        const fBot = new THREE.Mesh(new THREE.BoxGeometry(leafW, frameT * 1.35, doorThick), matShopFrame);
+        fBot.position.set(leafCx, frameT * 0.675, 0);
+        pivot.add(fBot);
+
+        const fTop = new THREE.Mesh(new THREE.BoxGeometry(leafW, frameT, doorThick), matShopFrame);
+        fTop.position.set(leafCx, doorH - frameT * 0.5, 0);
+        pivot.add(fTop);
+
+        const fSideL = new THREE.Mesh(new THREE.BoxGeometry(frameT, doorH, doorThick), matShopFrame);
+        fSideL.position.set(leafCx - leafW * 0.5 + frameT * 0.5, doorH * 0.5, 0);
+        pivot.add(fSideL);
+
+        const fSideR = new THREE.Mesh(new THREE.BoxGeometry(frameT, doorH, doorThick), matShopFrame);
+        fSideR.position.set(leafCx + leafW * 0.5 - frameT * 0.5, doorH * 0.5, 0);
+        pivot.add(fSideR);
+
+        // Travessa central horizontal + puxador metálico frente/verso + faixa de segurança vermelha RodOil
+        const midRail = new THREE.Mesh(new THREE.BoxGeometry(leafW - frameT * 1.6, 0.055, doorThick * 0.92), matShopFrame);
+        midRail.position.set(leafCx, 1.05, 0);
+        pivot.add(midRail);
+
+        const safetyStrip = new THREE.Mesh(new THREE.BoxGeometry(leafW - frameT * 2.2, 0.045, doorThick * 0.45), matShopSafety);
+        safetyStrip.position.set(leafCx, 1.34, 0);
+        pivot.add(safetyStrip);
+
+        for (const faceZ of [-1, 1]) {
+          const handle = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.028, 0.024), matShopBar);
+          handle.position.set(leafCx, 1.05, faceZ * (doorThick * 0.5 + 0.015));
+          pivot.add(handle);
+        }
+
+        const glassPane = new THREE.Mesh(
+          new THREE.BoxGeometry(leafW - frameT * 1.8, doorH - frameT * 2.2, doorThick * 0.36),
+          matShopGlass
+        );
+        glassPane.position.set(leafCx, doorH * 0.5 + frameT * 0.15, 0);
+        pivot.add(glassPane);
+
+        scene.add(pivot);
+        shopLeaves.push({
+          pivot,
+          closedWorld,
+          hingeWorld,
+          baseYaw: shopDoorYaw,
+          hingeSide: sideInfo.hingeSide,
+          slideSign: sideInfo.slideSign,
+          width: leafW,
+          height: doorH,
+          thick: doorThick,
+          openAngle: 0,
+          angle: 0,
+        });
+      }
+
+      interactiveDoors.push({
+        id: 'POSTO_SHOP_AUTO',
+        label: 'Loja de Conveniência (Posto RodOil)',
+        isSliding: true,
+        autoOpen: true,
+        maxSlide,
+        slideOffset: 0,
+        centerWorld: localUVToThree(shopCenterU, shopV, doorBaseY + doorH * 0.5),
+        leaves: shopLeaves,
+        angle: 0,
+        isOpen: false,
+      });
+    }
+
+    // Porta automática dupla de vidro deslizante da entrada principal do Studio Xavante (R. Gen. Neto, 40/55 -> dá acesso ao Saguão!)
+    {
+      const gnYawLocal = 0.011797;
+      const lobbyDoorYaw = gnYawLocal - PITCH_AZIMUTH_RAD;
+      const localUVToThree = (u, v, z = 0) => new THREE.Vector3(u * COS_AZ + v * SIN_AZ, z, u * SIN_AZ - v * COS_AZ);
+      const lobCenterU = -27.1605;
+      const lobCenterV = 133.5087;
+      const doorBaseY = 0.152;
+      const clearW = 2.04;
+      const leafW = 1.03;
+      const doorH = 2.40;
+      const doorThick = 0.05;
+      const frameT = 0.05;
+      const maxSlide = 0.96;
+      const gCos = Math.cos(gnYawLocal);
+      const gSin = Math.sin(gnYawLocal);
+
+      const matLobFrame = new THREE.MeshStandardMaterial({ color: 0x11151b, roughness: 0.38, metalness: 0.55 });
+      const matLobGlass = new THREE.MeshStandardMaterial({
+        color: 0x263542,
+        roughness: 0.06,
+        metalness: 0.18,
+        transparent: true,
+        opacity: 0.30,
+        side: THREE.DoubleSide,
+      });
+      const matLobHandle = new THREE.MeshStandardMaterial({ color: 0xdbe2ea, roughness: 0.22, metalness: 0.85 });
+      for (const lm of [matLobFrame, matLobGlass, matLobHandle]) {
+        registerLitMaterial(lm);
+      }
+
+      const lobLeaves = [];
+      for (const sideInfo of [
+        { name: 'L', hingeSide: -1, slideSign: -1, offAlong: -clearW * 0.5 },
+        { name: 'R', hingeSide: 1, slideSign: 1, offAlong: clearW * 0.5 },
+      ]) {
+        const closedWorld = localUVToThree(
+          lobCenterU + sideInfo.offAlong * gCos,
+          lobCenterV + sideInfo.offAlong * gSin,
+          doorBaseY
+        );
+        const hingeWorld = closedWorld.clone();
+        const pivot = new THREE.Group();
+        pivot.name = `InteractiveDoor_STUDIOX_LOBBY_AUTO_${sideInfo.name}`;
+        pivot.position.copy(closedWorld);
+        pivot.rotation.y = lobbyDoorYaw;
+
+        const leafCx = -sideInfo.hingeSide * (leafW * 0.5);
+        const fBot = new THREE.Mesh(new THREE.BoxGeometry(leafW, frameT * 1.25, doorThick), matLobFrame);
+        fBot.position.set(leafCx, frameT * 0.625, 0);
+        pivot.add(fBot);
+
+        const fTop = new THREE.Mesh(new THREE.BoxGeometry(leafW, frameT, doorThick), matLobFrame);
+        fTop.position.set(leafCx, doorH - frameT * 0.5, 0);
+        pivot.add(fTop);
+
+        const fSideL = new THREE.Mesh(new THREE.BoxGeometry(frameT, doorH, doorThick), matLobFrame);
+        fSideL.position.set(leafCx - leafW * 0.5 + frameT * 0.5, doorH * 0.5, 0);
+        pivot.add(fSideL);
+
+        const fSideR = new THREE.Mesh(new THREE.BoxGeometry(frameT, doorH, doorThick), matLobFrame);
+        fSideR.position.set(leafCx + leafW * 0.5 - frameT * 0.5, doorH * 0.5, 0);
+        pivot.add(fSideR);
+
+        // Barra horizontal de segurança e puxadores verticais em aço inox (conforme vidro da foto real)
+        const midBar = new THREE.Mesh(new THREE.BoxGeometry(leafW - frameT * 1.8, 0.04, doorThick * 0.9), matLobHandle);
+        midBar.position.set(leafCx, 1.05, 0);
+        pivot.add(midBar);
+
+        const pullOffset = sideInfo.hingeSide * (leafW * 0.32);
+        for (const faceZ of [-1, 1]) {
+          const handle = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.52, 0.024), matLobHandle);
+          handle.position.set(leafCx + pullOffset, 1.12, faceZ * (doorThick * 0.5 + 0.014));
+          pivot.add(handle);
+        }
+
+        const glassPane = new THREE.Mesh(
+          new THREE.BoxGeometry(leafW - frameT * 1.8, doorH - frameT * 2.1, doorThick * 0.34),
+          matLobGlass
+        );
+        glassPane.position.set(leafCx, doorH * 0.5 + frameT * 0.12, 0);
+        pivot.add(glassPane);
+
+        scene.add(pivot);
+        lobLeaves.push({
+          pivot,
+          closedWorld,
+          hingeWorld,
+          baseYaw: lobbyDoorYaw,
+          hingeSide: sideInfo.hingeSide,
+          slideSign: sideInfo.slideSign,
+          width: leafW,
+          height: doorH,
+          thick: doorThick,
+          openAngle: 0,
+          angle: 0,
+        });
+      }
+
+      interactiveDoors.push({
+        id: 'STUDIOX_LOBBY_AUTO',
+        label: 'Saguão Studio Xavante (R. Gen. Neto, 40)',
+        isSliding: true,
+        autoOpen: true,
+        maxSlide,
+        slideOffset: 0,
+        centerWorld: localUVToThree(lobCenterU, lobCenterV, doorBaseY + doorH * 0.5),
+        leaves: lobLeaves,
+        angle: 0,
+        isOpen: false,
+      });
+    }
   }
 }
 
@@ -2001,9 +2225,48 @@ function updateInteractiveDoors(dt) {
   let nearest = null;
   let nearestScore = Infinity;
   const lerpK = 1 - Math.exp(-8.5 * dt);
+  const slideLerpK = 1 - Math.exp(-7.5 * dt);
 
   for (let i = 0; i < interactiveDoors.length; i++) {
     const d = interactiveDoors[i];
+    if (d.autoOpen && d.isSliding && d.leaves) {
+      const yaw = d.leaves[0].baseYaw;
+      const doorH = d.leaves[0].height;
+      const doorMinY = d.centerWorld.y - doorH * 0.5;
+      const doorMaxY = d.centerWorld.y + doorH * 0.5;
+      const dx = player.position.x - d.centerWorld.x;
+      const dz = player.position.z - d.centerWorld.z;
+      const tx = Math.cos(yaw);
+      const tz = -Math.sin(yaw);
+      const nx = Math.sin(yaw);
+      const nz = Math.cos(yaw);
+      const absAlong = Math.abs(dx * tx + dz * tz);
+      const absPerp = Math.abs(dx * nx + dz * nz);
+      const inYRange = player.position.y >= doorMinY - 0.85 && player.position.y <= doorMaxY;
+      const shouldOpen = inYRange && absAlong <= 2.35 && absPerp <= 3.60;
+
+      if (shouldOpen !== d.isOpen) {
+        d.isOpen = shouldOpen;
+        playDoorSound(d.isOpen);
+      }
+
+      const targetSlide = d.isOpen ? d.maxSlide : 0;
+      if (Math.abs(targetSlide - d.slideOffset) > 0.0008) {
+        d.slideOffset += (targetSlide - d.slideOffset) * slideLerpK;
+        for (let li = 0; li < d.leaves.length; li++) {
+          const leaf = d.leaves[li];
+          leaf.pivot.position.set(
+            leaf.closedWorld.x + tx * leaf.slideSign * d.slideOffset,
+            leaf.closedWorld.y,
+            leaf.closedWorld.z + tz * leaf.slideSign * d.slideOffset
+          );
+          leaf.hingeWorld.copy(leaf.pivot.position);
+        }
+        markShadowsDirty();
+      }
+      continue;
+    }
+
     if (d.leaves) {
       for (let li = 0; li < d.leaves.length; li++) {
         const leaf = d.leaves[li];

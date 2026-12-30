@@ -484,6 +484,77 @@ def make_geb_crest_material():
     return _make_packed_tex_material("Mat_GEB_Crest", "GEB_Crest_Tex", arr, roughness=0.45, metallic=0.12)
 
 
+def make_corner_flag_material():
+    """Bandeira oficial do Grêmio Esportivo Brasil em atlas frente/verso (escudo legível e não espelhado nos dois lados)."""
+    w, h_half = 768, 512
+    h = h_half * 2
+
+    def _render_flag_face(flip_crest_x=False):
+        yy, xx = np.mgrid[0:h_half, 0:w].astype(np.float32)
+        u = xx / float(w - 1)
+        v = yy / float(h_half - 1)
+        band = np.clip((v * 5.0).astype(np.int32), 0, 4)
+        is_red = (band == 1) | (band == 3)
+        weave = 0.012 * np.sin(xx * 0.9) * np.cos(yy * 0.9)
+
+        face = np.ones((h_half, w, 4), dtype=np.float32)
+        face[:, :, 0] = np.clip(np.where(is_red, 0.78, 0.035) + weave, 0.01, 0.98)
+        face[:, :, 1] = np.clip(np.where(is_red, 0.055, 0.035) + weave * 0.5, 0.01, 0.98)
+        face[:, :, 2] = np.clip(np.where(is_red, 0.065, 0.040) + weave * 0.5, 0.01, 0.98)
+
+        # Bainha branca junto ao mastro (u <= 0.035 em ambos os lados!)
+        hoist = u <= 0.035
+        face[hoist, 0:3] = 0.91
+
+        # Estrela branca de 5 pontas acima do escudo
+        scx, scy = 0.515 * (w - 1), 0.805 * (h_half - 1)
+        dx_s, dy_s = xx - scx, yy - scy
+        rho = np.hypot(dx_s, dy_s)
+        theta_top = (np.pi * 0.5 - np.arctan2(dy_s, dx_s)) % (2.0 * np.pi)
+        ang = np.abs((theta_top % (2.0 * np.pi / 5.0)) - (np.pi / 5.0))
+        r_out, r_in = 0.062 * h_half, 0.025 * h_half
+        k_s = np.pi / 5.0
+        denom = r_out * np.sin(k_s) * np.cos(ang) - (r_out * np.cos(k_s) - r_in) * np.sin(ang)
+        r_max = (r_in * r_out * np.sin(k_s)) / np.maximum(denom, 1e-4)
+        star_a = np.clip(1.0 - (rho - r_max) / 1.4, 0.0, 1.0)
+        face[:, :, 0:3] = face[:, :, 0:3] * (1.0 - star_a[:, :, None]) + 0.96 * star_a[:, :, None]
+
+        # Escudo oficial GEB centralizado (espelhado apenas no atlas do verso para ler GEB correto dos dois lados!)
+        shield_path = os.path.join(ROOT_DIR, "public", "geb_crest_shield.png")
+        if os.path.isfile(shield_path):
+            sh_img = bpy.data.images.load(shield_path, check_existing=False)
+            sw, sh = sh_img.size[0], sh_img.size[1]
+            sh_arr = np.array(sh_img.pixels[:], dtype=np.float32).reshape((sh, sw, 4))
+            bpy.data.images.remove(sh_img)
+            crest_h = 0.54 * h_half
+            crest_w = crest_h * (sw / float(max(1, sh)))
+            ccx, ccy = 0.515 * (w - 1), 0.44 * (h_half - 1)
+            if flip_crest_x:
+                su = ((ccx + crest_w * 0.5) - xx) / crest_w * (sw - 1)
+            else:
+                su = (xx - (ccx - crest_w * 0.5)) / crest_w * (sw - 1)
+            sv = (yy - (ccy - crest_h * 0.5)) / crest_h * (sh - 1)
+            inside = (su >= 0.0) & (su <= sw - 1.001) & (sv >= 0.0) & (sv <= sh - 1.001)
+            su_c = np.clip(su, 0.0, sw - 1.001)
+            sv_c = np.clip(sv, 0.0, sh - 1.001)
+            ix, iy = su_c.astype(np.int32), sv_c.astype(np.int32)
+            fx, fy = (su_c - ix)[:, :, None], (sv_c - iy)[:, :, None]
+            s_rgb_a = (
+                sh_arr[iy, ix] * (1.0 - fx) * (1.0 - fy)
+                + sh_arr[iy, ix + 1] * fx * (1.0 - fy)
+                + sh_arr[iy + 1, ix] * (1.0 - fx) * fy
+                + sh_arr[iy + 1, ix + 1] * fx * fy
+            )
+            ca = np.where(inside, s_rgb_a[:, :, 3], 0.0)[:, :, None]
+            face[:, :, 0:3] = face[:, :, 0:3] * (1.0 - ca) + s_rgb_a[:, :, 0:3] * ca
+        return face
+
+    atlas = np.vstack([_render_flag_face(flip_crest_x=True), _render_flag_face(flip_crest_x=False)])
+    mat = _make_packed_tex_material("Mat_CornerFlag", "GEB_CornerFlag_Tex", atlas, roughness=0.82, metallic=0.0)
+    mat.use_backface_culling = True
+    return mat
+
+
 def make_chainlink_mesh_material():
     """Crisp dark galvanized diamond chain-link wire mesh (modelo tela/alambrado fino com abertura losangular)."""
     w, h = 512, 512
@@ -645,6 +716,72 @@ def make_bus_stop_sign_material():
     return _make_packed_tex_material("Mat_BusStop_Sign", "BusStop_Sign_Tex", arr, roughness=0.45, metallic=0.05)
 
 
+def make_hazard_plank_material():
+    """High-contrast 45-deg yellow and black chevron warning stripe material for road sawhorses."""
+    w, h = 256, 64
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    phase = ((xx + yy) / 32.0) % 2.0
+    arr = np.ones((h, w, 4), dtype=np.float32)
+    yellow = (0.95, 0.72, 0.06)
+    black = (0.07, 0.07, 0.08)
+    arr[:, :, 0:3] = black
+    arr[phase < 1.0, 0:3] = yellow
+    return _make_packed_tex_material("Mat_Hazard_Plank", "Hazard_Plank_Tex", arr, roughness=0.68, metallic=0.04)
+
+
+def make_proibido_tape_material():
+    """High-visibility yellow/black warning tape and signboard texture reading 'PROIBIDO PASSAR'."""
+    w, h = 1024, 128
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    arr = np.ones((h, w, 4), dtype=np.float32)
+    yellow = (0.96, 0.75, 0.06)
+    black = (0.06, 0.06, 0.07)
+    red = (0.78, 0.09, 0.10)
+    arr[:, :, 0:3] = yellow
+
+    # Diagonal yellow/black hazard borders along top & bottom edges of the tape
+    border_band = (yy < 20) | (yy >= h - 20)
+    stripe = (((xx + yy) / 22.0) % 2.0) < 1.0
+    arr[border_band & (~stripe), 0:3] = black
+
+    # Bold red separator circle / prohibition badge on left edge of repeating tile
+    cy, cx_icon, r_out, r_in = h * 0.5, 68.0, 31.0, 21.0
+    dist_ic = np.sqrt((xx - cx_icon) ** 2 + (yy - cy) ** 2)
+    ring = (dist_ic <= r_out) & (dist_ic >= r_in)
+    slash = (dist_ic <= r_out - 2.0) & (np.abs((xx - cx_icon) + (yy - cy)) <= 4.5)
+    arr[ring | slash, 0:3] = red
+
+    font_5x7 = {
+        "P": ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+        "R": ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+        "O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+        "I": ["11111", "00100", "00100", "00100", "00100", "00100", "11111"],
+        "B": ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+        "D": ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+        "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+        "S": ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+        " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
+    }
+    text = "PROIBIDO PASSAR"
+    px_scale, py_scale = 8, 9
+    char_step = 6 * px_scale + 6  # 54 px per character -> 15 chars = 810 px
+    x0_start = 132
+    y_bot = int((h - 7 * py_scale) * 0.5)
+    for ci, ch in enumerate(text):
+        glyph = font_5x7[ch]
+        cx0 = x0_start + ci * char_step
+        for r_i, row_str in enumerate(glyph):
+            # Bitmap row 0 is top of glyph -> higher image row index in Blender packed image
+            y_hi = y_bot + (7 - r_i) * py_scale
+            y_lo = y_hi - py_scale
+            for c_i, bit in enumerate(row_str):
+                if bit == "1":
+                    x_lo = cx0 + c_i * px_scale
+                    arr[y_lo:y_hi, x_lo:x_lo + px_scale, 0:3] = black
+
+    return _make_packed_tex_material("Mat_Proibido_Tape", "Proibido_Tape_Tex", arr, roughness=0.55, metallic=0.04)
+
+
 def add_mesh_panel(name, center, width_x, height_z, mat, uv_scale=2.2, parent=None, collection=None, uv_fit=False, segs_x=1):
     """Creates a clean double-sided vertical X-Z quad (optionally segmented for flags) with metric or 0..1 UVs."""
     mesh = bpy.data.meshes.new(name)
@@ -666,6 +803,43 @@ def add_mesh_panel(name, center, width_x, height_z, mat, uv_scale=2.2, parent=No
         v3 = bm.verts.new((x0, 0.0, +hh))
         f = bm.faces.new((v0, v1, v2, v3))
         for loop, uv in zip(f.loops, [(u0, 0.0), (u1, 0.0), (u1, v_max), (u0, v_max)]):
+            loop[uv_layer].uv = uv
+    bm.to_mesh(mesh)
+    bm.free()
+    obj.location = Vector(center)
+    obj.data.materials.append(mat)
+    if parent is not None:
+        obj.parent = parent
+    return obj
+
+
+def add_double_flag_panel(name, center, width_x, height_z, mat, segs_x=8, parent=None, collection=None):
+    """Bandeira dupla face (-Y e +Y) com UV u=0 no mastro nos dois lados e atlas frente/verso sem espelhar o escudo."""
+    mesh = bpy.data.meshes.new(name)
+    obj = bpy.data.objects.new(name, mesh)
+    (collection or bpy.context.scene.collection).objects.link(obj)
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    hw, hh = width_x * 0.5, height_z * 0.5
+    cols = max(1, int(segs_x))
+    for i in range(cols):
+        t0, t1 = i / float(cols), (i + 1) / float(cols)
+        x0, x1 = -hw + width_x * t0, -hw + width_x * t1
+        # Face frontal (-Y): metade superior do atlas (v = 0.502 .. 0.998)
+        f0 = bm.verts.new((x0, -0.002, -hh))
+        f1 = bm.verts.new((x1, -0.002, -hh))
+        f2 = bm.verts.new((x1, -0.002, +hh))
+        f3 = bm.verts.new((x0, -0.002, +hh))
+        ff = bm.faces.new((f0, f1, f2, f3))
+        for loop, uv in zip(ff.loops, [(t0, 0.502), (t1, 0.502), (t1, 0.998), (t0, 0.998)]):
+            loop[uv_layer].uv = uv
+        # Face traseira (+Y): metade inferior do atlas (v = 0.002 .. 0.498), u=0 mantido no mastro para onda sincronizada
+        b0 = bm.verts.new((x0, +0.002, -hh))
+        b1 = bm.verts.new((x1, +0.002, -hh))
+        b2 = bm.verts.new((x1, +0.002, +hh))
+        b3 = bm.verts.new((x0, +0.002, +hh))
+        bf = bm.faces.new((b1, b0, b3, b2))
+        for loop, uv in zip(bf.loops, [(t1, 0.002), (t0, 0.002), (t0, 0.498), (t1, 0.498)]):
             loop[uv_layer].uv = uv
     bm.to_mesh(mesh)
     bm.free()
@@ -716,8 +890,45 @@ def add_plaque_box(name, center, width_x, depth_y, height_z, mat, parent=None, c
     return obj
 
 
-def add_double_plaque_box(name, center, width_x, depth_y, height_z, mat, rot_z=0.0, parent=None, collection=None):
-    """Creates a solid 3D double-sided sign box with full 0..1 UVs on both -Y and +Y faces."""
+def add_double_flag_panel(name, center, width_x, height_z, mat, segs_x=8, parent=None, collection=None):
+    """Bandeira dupla face (-Y e +Y) com UV u=0 no mastro nos dois lados e atlas frente/verso sem espelhar o escudo."""
+    mesh = bpy.data.meshes.new(name)
+    obj = bpy.data.objects.new(name, mesh)
+    (collection or bpy.context.scene.collection).objects.link(obj)
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    hw, hh = width_x * 0.5, height_z * 0.5
+    cols = max(1, int(segs_x))
+    for i in range(cols):
+        t0, t1 = i / float(cols), (i + 1) / float(cols)
+        x0, x1 = -hw + width_x * t0, -hw + width_x * t1
+        # Face frontal (-Y): metade superior do atlas (v = 0.502 .. 0.998)
+        f0 = bm.verts.new((x0, -0.002, -hh))
+        f1 = bm.verts.new((x1, -0.002, -hh))
+        f2 = bm.verts.new((x1, -0.002, +hh))
+        f3 = bm.verts.new((x0, -0.002, +hh))
+        ff = bm.faces.new((f0, f1, f2, f3))
+        for loop, uv in zip(ff.loops, [(t0, 0.502), (t1, 0.502), (t1, 0.998), (t0, 0.998)]):
+            loop[uv_layer].uv = uv
+        # Face traseira (+Y): metade inferior do atlas (v = 0.002 .. 0.498), u=0 mantido no mastro para onda sincronizada
+        b0 = bm.verts.new((x0, +0.002, -hh))
+        b1 = bm.verts.new((x1, +0.002, -hh))
+        b2 = bm.verts.new((x1, +0.002, +hh))
+        b3 = bm.verts.new((x0, +0.002, +hh))
+        bf = bm.faces.new((b1, b0, b3, b2))
+        for loop, uv in zip(bf.loops, [(t1, 0.002), (t0, 0.002), (t0, 0.498), (t1, 0.498)]):
+            loop[uv_layer].uv = uv
+    bm.to_mesh(mesh)
+    bm.free()
+    obj.location = Vector(center)
+    obj.data.materials.append(mat)
+    if parent is not None:
+        obj.parent = parent
+    return obj
+
+
+def add_double_plaque_box(name, center, width_x, depth_y, height_z, mat, rot_z=0.0, parent=None, collection=None, u_repeat=1.0):
+    """Creates a solid 3D double-sided sign box with full 0..u_repeat UVs on both -Y and +Y faces."""
     mesh = bpy.data.meshes.new(name)
     obj = bpy.data.objects.new(name, mesh)
     (collection or bpy.context.scene.collection).objects.link(obj)
@@ -735,7 +946,7 @@ def add_double_plaque_box(name, center, width_x, depth_y, height_z, mat, rot_z=0
     f_front = bm.faces.new((v0, v1, v2, v3))
     f_back = bm.faces.new((v5, v4, v7, v6))
     for face in (f_front, f_back):
-        for loop, uv in zip(face.loops, [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]):
+        for loop, uv in zip(face.loops, [(0.0, 0.0), (u_repeat, 0.0), (u_repeat, 1.0), (0.0, 1.0)]):
             loop[uv_layer].uv = uv
     for sf in (
         bm.faces.new((v4, v0, v3, v7)),
@@ -907,6 +1118,43 @@ def add_icosphere(name, center, radius, mat, subdivisions=1, scale=(1.0, 1.0, 1.
     if smooth:
         for f in bm.faces:
             f.smooth = True
+    bm.to_mesh(mesh)
+    bm.free()
+    obj.location = Vector(center)
+    obj.data.materials.append(mat)
+    if parent is not None:
+        obj.parent = parent
+    return obj
+
+
+def add_double_flag_panel(name, center, width_x, height_z, mat, segs_x=8, parent=None, collection=None):
+    """Bandeira dupla face (-Y e +Y) com UV u=0 no mastro nos dois lados e atlas frente/verso sem espelhar o escudo."""
+    mesh = bpy.data.meshes.new(name)
+    obj = bpy.data.objects.new(name, mesh)
+    (collection or bpy.context.scene.collection).objects.link(obj)
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    hw, hh = width_x * 0.5, height_z * 0.5
+    cols = max(1, int(segs_x))
+    for i in range(cols):
+        t0, t1 = i / float(cols), (i + 1) / float(cols)
+        x0, x1 = -hw + width_x * t0, -hw + width_x * t1
+        # Face frontal (-Y): metade superior do atlas (v = 0.502 .. 0.998)
+        f0 = bm.verts.new((x0, -0.002, -hh))
+        f1 = bm.verts.new((x1, -0.002, -hh))
+        f2 = bm.verts.new((x1, -0.002, +hh))
+        f3 = bm.verts.new((x0, -0.002, +hh))
+        ff = bm.faces.new((f0, f1, f2, f3))
+        for loop, uv in zip(ff.loops, [(t0, 0.502), (t1, 0.502), (t1, 0.998), (t0, 0.998)]):
+            loop[uv_layer].uv = uv
+        # Face traseira (+Y): metade inferior do atlas (v = 0.002 .. 0.498), u=0 mantido no mastro para onda sincronizada
+        b0 = bm.verts.new((x0, +0.002, -hh))
+        b1 = bm.verts.new((x1, +0.002, -hh))
+        b2 = bm.verts.new((x1, +0.002, +hh))
+        b3 = bm.verts.new((x0, +0.002, +hh))
+        bf = bm.faces.new((b1, b0, b3, b2))
+        for loop, uv in zip(bf.loops, [(t1, 0.002), (t0, 0.002), (t0, 0.498), (t1, 0.498)]):
+            loop[uv_layer].uv = uv
     bm.to_mesh(mesh)
     bm.free()
     obj.location = Vector(center)
@@ -1254,6 +1502,25 @@ def add_sloped_railing(name, p_start, p_end, mat_rail, height=1.1, post_spacing=
 # Stadium Architecture Builders
 # ---------------------------------------------------------------------------
 
+def add_open_iron_grille(name, p_start, p_end, z_base, height, mat_grille, bar_spacing=0.18, parent=None, collection=None):
+    """Vazado vertical-bar iron security grille parapet (grade vazada com barras verticais) matching Bento Freitas North Stand & NW Curve."""
+    x0, y0 = p_start[0], p_start[1]
+    x1, y1 = p_end[0], p_end[1]
+    dx, dy = x1 - x0, y1 - y0
+    seg_len = math.hypot(dx, dy)
+    if seg_len < 0.15:
+        return
+    yaw = math.atan2(dy, dx)
+    mx, my = (x0 + x1) * 0.5, (y0 + y1) * 0.5
+    for tag, z_off, sz in (("TopRail", height - 0.03, 0.055), ("MidRail", height * 0.50, 0.042), ("BotRail", 0.05, 0.045)):
+        add_box(f"{name}_{tag}", (mx, my, z_base + z_off), (seg_len, sz, sz), mat_grille, rot_z=yaw, parent=parent, collection=collection)
+    n_bars = max(2, int(round(seg_len / bar_spacing)) + 1)
+    for k in range(n_bars):
+        t = k / (n_bars - 1)
+        bx, by = x0 + dx * t, y0 + dy * t
+        add_box(f"{name}_Bar_{k:03d}", (bx, by, z_base + height * 0.5), (0.028, 0.028, height), mat_grille, rot_z=yaw, parent=parent, collection=collection)
+
+
 def add_curved_lower_wall_with_window(
     prefix, pt_fn, a0, a1, base_z, mat_wall, mat_frame, mat_glass,
     has_window=True, win_w=1.02, win_z0=1.60, win_z1=2.10, parent=None, collection=None,
@@ -1299,6 +1566,7 @@ def build_stepped_stand(
     lower_door_positions=None, lower_door_w=1.48, lower_door_h=2.08,
     lower_win_positions=None, lower_win_w=1.05, lower_win_z0=1.60, lower_win_z1=2.10,
     mat_win_glass=None,
+    parapet_grille_max_lx=None,
     parent_root=None, collection=None,
 ):
     parent = bpy.data.objects.new(name, None)
@@ -1419,13 +1687,33 @@ def build_stepped_stand(
             link_child(add_box(f"{name}_Pillar", (float(px), py, pz / 2.0), (0.65, 0.65, pz), ext_mat, collection=collection))
         if open_back_frame or open_back_parapet_z is not None:
             # Exposed horizontal tie-beam along back structural frame (Street View verified on East stand!)
-            link_child(add_box(f"{name}_BackColExt", (float(px), total_depth + 0.45, (top_z + parapet_height) * 0.5), (0.65, 0.72, top_z + parapet_height), ext_mat, collection=collection))
+            col_top_z = (top_z + 0.42) if (parapet_grille_max_lx is not None and float(px) <= parapet_grille_max_lx + 0.2) else (top_z + parapet_height)
+            link_child(add_box(f"{name}_BackColExt", (float(px), total_depth + 0.45, col_top_z * 0.5), (0.65, 0.72, col_top_z), ext_mat, collection=collection))
 
     # 4. Back parapet wall (Street View: East stand exposes open 2-tier pillar-beam frame beneath upper parapet!)
     if open_back_frame:
-        # Upper black parapet inside + concrete backing only along top section, plus horizontal concrete tie-beams below!
-        link_child(add_box(f"{name}_BackParapet_TopIn", (0.0, total_depth + 0.14, top_z + parapet_height * 0.5), (length + 0.2, 0.28, parapet_height + 1.2), mat_parapet, collection=collection))
-        link_child(add_box(f"{name}_BackParapet_TopOut", (0.0, total_depth + 0.42, top_z + parapet_height * 0.5), (length + 0.2, 0.28, parapet_height + 1.2), ext_mat, collection=collection))
+        if parapet_grille_max_lx is not None:
+            # Trecho Oeste em frente ao Studio Xavante (grade vazada com mureta baixa 0.42m + pilaretes pretos) + trecho Leste sólido!
+            gx_min = -length * 0.5
+            gx_split = float(parapet_grille_max_lx)
+            gx_max = length * 0.5
+            grille_span = gx_split - gx_min
+            solid_span = gx_max - gx_split
+            add_box(f"{name}_BackParapet_BaseIn", ((gx_min + gx_split) * 0.5, total_depth + 0.14, (top_z - 1.2 + top_z + 0.42) * 0.5), (grille_span + 0.2, 0.28, 1.62), mat_parapet, parent=parent, collection=collection)
+            add_box(f"{name}_BackParapet_BaseOut", ((gx_min + gx_split) * 0.5, total_depth + 0.42, (top_z - 1.2 + top_z + 0.42) * 0.5), (grille_span + 0.2, 0.28, 1.62), ext_mat, parent=parent, collection=collection)
+            p_locs = list(np.linspace(gx_min + 0.3, gx_split, 6))
+            for pi_g, px_p in enumerate(p_locs):
+                add_box(f"{name}_ParapetPillar_{pi_g}", (float(px_p), total_depth + 0.18, top_z + parapet_height * 0.5), (0.52, 0.54, parapet_height), mat_parapet, parent=parent, collection=collection)
+            for pi_g in range(len(p_locs) - 1):
+                pa, pb = float(p_locs[pi_g]) + 0.26, float(p_locs[pi_g + 1]) - 0.26
+                if pb > pa + 0.2:
+                    add_open_iron_grille(f"{name}_ParapetGrille_{pi_g}", (pa, total_depth + 0.16), (pb, total_depth + 0.16), top_z + 0.42, parapet_height - 0.46, mat_rail, bar_spacing=0.18, parent=parent, collection=collection)
+            add_box(f"{name}_BackParapet_SolidIn", ((gx_split + gx_max) * 0.5, total_depth + 0.14, top_z + parapet_height * 0.5), (solid_span + 0.2, 0.28, parapet_height + 1.2), mat_parapet, parent=parent, collection=collection)
+            add_box(f"{name}_BackParapet_SolidOut", ((gx_split + gx_max) * 0.5, total_depth + 0.42, top_z + parapet_height * 0.5), (solid_span + 0.2, 0.28, parapet_height + 1.2), ext_mat, parent=parent, collection=collection)
+        else:
+            # Upper black parapet inside + concrete backing only along top section, plus horizontal concrete tie-beams below!
+            link_child(add_box(f"{name}_BackParapet_TopIn", (0.0, total_depth + 0.14, top_z + parapet_height * 0.5), (length + 0.2, 0.28, parapet_height + 1.2), mat_parapet, collection=collection))
+            link_child(add_box(f"{name}_BackParapet_TopOut", (0.0, total_depth + 0.42, top_z + parapet_height * 0.5), (length + 0.2, 0.28, parapet_height + 1.2), ext_mat, collection=collection))
         for beam_z in (3.8, 7.4):
             link_child(add_box(f"{name}_TieBeam_{beam_z:.1f}", (0.0, total_depth + 0.40, beam_z), (length, 0.55, 0.65), ext_mat, collection=collection))
         if vomitory_positions:
@@ -1657,11 +1945,8 @@ def build_continuous_corner(
             z_step_top = base_z + (i + 1) * step_height + 0.32
             add_quad_prism(f"{name}_RedVomCheekL_{i:02d}", arc_pt(t0 - 0.015, r0_s), arc_pt(t0 + 0.022, r0_s), arc_pt(t0 + 0.022, r1_s), arc_pt(t0 - 0.015, r1_s), z_floor_se, z_step_top, mat_red, parent=parent_root, collection=collection)
             add_quad_prism(f"{name}_RedVomCheekR_{i:02d}", arc_pt(t1 - 0.022, r0_s), arc_pt(t1 + 0.015, r0_s), arc_pt(t1 + 0.015, r1_s), arc_pt(t1 - 0.022, r1_s), z_floor_se, z_step_top, mat_red, parent=parent_root, collection=collection)
-        # Viga vermelha horizontal (verga) sob o 11º degrau + boca profunda escura do túnel sob os 6 degraus superiores
+        # Viga vermelha horizontal (verga) sob o 11º degrau + passagem aberta sob os 6 degraus superiores
         add_quad_prism(f"{name}_RedVomLintel", arc_pt(t0 - 0.015, r_vom - 0.30), arc_pt(t1 + 0.015, r_vom - 0.30), arc_pt(t1 + 0.015, r_vom + 0.45), arc_pt(t0 - 0.015, r_vom + 0.45), z_vom_top - 0.92, z_vom_top + 0.12, mat_red, parent=parent_root, collection=collection)
-        # Paredes internas do túnel de acesso sob os degraus superiores (r_vom .. r_vom + 3.4) — cimento igual à arquibancada e fundo aberto!
-        add_quad_prism(f"{name}_RedVomTunL", arc_pt(t0, r_vom + 0.2), arc_pt(t0 + 0.03, r_vom + 0.2), arc_pt(t0 + 0.03, r_vom + 3.4), arc_pt(t0, r_vom + 3.4), z_floor_se, z_vom_top - 0.85, mat_back_ext or mat_concrete, parent=parent_root, collection=collection)
-        add_quad_prism(f"{name}_RedVomTunR", arc_pt(t1 - 0.03, r_vom + 0.2), arc_pt(t1, r_vom + 0.2), arc_pt(t1, r_vom + 3.4), arc_pt(t1 - 0.03, r_vom + 3.4), z_floor_se, z_vom_top - 0.85, mat_back_ext or mat_concrete, parent=parent_root, collection=collection)
         add_quad_prism(f"{name}_RedVomBackStep", arc_pt(t0, r_vom + 3.2), arc_pt(t1, r_vom + 3.2), arc_pt(t1, r_vom + 3.8), arc_pt(t0, r_vom + 3.8), z_c_top - 0.05, (z_c_top + z_floor_se) * 0.5, mat_concrete, parent=parent_root, collection=collection)
         # Guarda-corpo preto de metal SOMENTE sobre a parte vermelha do vomitório (em U: laterais i=1..9 + topo da verga!)
         rail_h_vom = 0.82
@@ -1732,21 +2017,36 @@ def build_goal(name, x_pos, facing_dir, mat_white, mat_net, mat_pole, parent_roo
         net_obj.parent = parent_root
 
 
-def add_hooded_reflector_lamp(tag, cx, cy, cz, parent, mats, collection=None):
+def add_hooded_reflector_lamp(tag, cx, cy, cz, parent, mats, collection=None, body_depth=0.14):
     """Builds a single hooded floodlight projector unit (ballast body + 4-sided aluminum hood + recessed lamp)."""
     mat_dark = mats["steel_dark"]
     mat_hood = mats["aluminum"]
     mat_lamp = mats["lamp"]
-    add_box(f"{tag}_Body", (cx, cy + 0.09, cz), (0.58, 0.14, 0.46), mat_dark, parent=parent, collection=collection)
-    add_box(f"{tag}_HoodT", (cx, cy - 0.04, cz + 0.322), (0.88, 0.26, 0.036), mat_hood, parent=parent, collection=collection)
-    add_box(f"{tag}_HoodB", (cx, cy - 0.04, cz - 0.322), (0.88, 0.26, 0.036), mat_hood, parent=parent, collection=collection)
-    add_box(f"{tag}_HoodL", (cx - 0.422, cy - 0.04, cz), (0.036, 0.26, 0.61), mat_hood, parent=parent, collection=collection)
-    add_box(f"{tag}_HoodR", (cx + 0.422, cy - 0.04, cz), (0.036, 0.26, 0.61), mat_hood, parent=parent, collection=collection)
+    add_box(f"{tag}_Body", (cx, cy + body_depth * 0.5 + 0.02, cz), (0.58, body_depth, 0.46), mat_dark, parent=parent, collection=collection)
+    add_box(f"{tag}_HoodT", (cx, cy - 0.06, cz + 0.322), (0.88, 0.28, 0.036), mat_hood, parent=parent, collection=collection)
+    add_box(f"{tag}_HoodB", (cx, cy - 0.06, cz - 0.322), (0.88, 0.28, 0.036), mat_hood, parent=parent, collection=collection)
+    add_box(f"{tag}_HoodL", (cx - 0.422, cy - 0.06, cz), (0.036, 0.28, 0.61), mat_hood, parent=parent, collection=collection)
+    add_box(f"{tag}_HoodR", (cx + 0.422, cy - 0.06, cz), (0.036, 0.28, 0.61), mat_hood, parent=parent, collection=collection)
     add_box(f"{tag}_Lamp", (cx, cy, cz), (0.80, 0.04, 0.60), mat_lamp, parent=parent, collection=collection)
 
 
+def add_open_reflector_rack_4x4(name, head, mats, mat_frame, mat_crossbar_alt=None, collection=None):
+    """Builds the 4x4 open crossbar reflector array (identical lamp assembly across tubular and lattice towers)."""
+    for ux in (-1.35, 1.35):
+        add_box(f"{name}_RackUpright_{ux:+.2f}", (ux, 0.22, 0.0), (0.11, 0.11, 4.00), mat_frame, parent=head, collection=collection)
+    add_box(f"{name}_RackMountCore", (0.0, 0.24, -1.75), (2.80, 0.24, 0.18), mat_frame, parent=head, collection=collection)
+
+    row_zs = (-1.50, -0.50, 0.50, 1.50)
+    col_xs = (-1.71, -0.57, 0.57, 1.71)
+    alt_mat = mat_crossbar_alt if mat_crossbar_alt is not None else mat_frame
+    for ri, rz in enumerate(row_zs):
+        add_box(f"{name}_Crossbar_{ri}", (0.0, 0.15, rz), (4.60, 0.08, 0.08), mat_frame if ri % 2 == 1 else alt_mat, parent=head, collection=collection)
+        for ci, cx in enumerate(col_xs):
+            add_hooded_reflector_lamp(f"{name}_R{ri}C{ci}", cx, -0.01, rz, head, mats, collection=collection)
+
+
 def build_floodlight_mast(name, x, y, height, yaw, mat_metal, mats, parent_root=None, collection=None):
-    """Tall rust-brown steel lattice floodlight tower with individual hooded floodlight projectors matching tubular towers."""
+    """Tall rust-brown steel lattice floodlight tower with open 4x4 hooded floodlight array matching Image 2."""
     parent = bpy.data.objects.new(name, None)
     (collection or bpy.context.scene.collection).objects.link(parent)
     parent.location = Vector((x, y, 0.0))
@@ -1768,17 +2068,14 @@ def build_floodlight_mast(name, x, y, height, yaw, mat_metal, mats, parent_root=
         add_box(f"{name}_BY1_{z:.0f}", (sp * 0.5, 0.0, float(z)), (0.10, sp, 0.10), mat_metal, parent=parent, collection=collection)
         add_box(f"{name}_BY2_{z:.0f}", (-sp * 0.5, 0.0, float(z)), (0.10, sp, 0.10), mat_metal, parent=parent, collection=collection)
 
+    add_box(f"{name}_TopPlate", (0.0, 0.0, height - 0.04), (1.45, 1.45, 0.14), mat_metal, parent=parent, collection=collection)
     head = bpy.data.objects.new(f"{name}_HeadPivot", None)
     (collection or bpy.context.scene.collection).objects.link(head)
-    head.location = Vector((0.0, -0.5, height + 1.8))
+    head.location = Vector((0.0, -0.50, height + 1.65))
     head.rotation_euler = Euler((math.radians(16.0), 0.0, 0.0), "XYZ")
     head.parent = parent
 
-    add_box(f"{name}_HeadFrame", (0.0, 0.0, 0.0), (6.4, 0.65, 3.8), mat_metal, parent=head, collection=collection)
-    for row_i, lz_rel in enumerate((-1.15, 0.0, 1.15)):
-        for col_i in range(6):
-            lx = -2.4 + col_i * 0.96
-            add_hooded_reflector_lamp(f"{name}_R{row_i}C{col_i}", lx, -0.42, lz_rel, head, mats, collection=collection)
+    add_open_reflector_rack_4x4(name, head, mats, mat_metal, collection=collection)
     return parent
 
 
@@ -1867,17 +2164,7 @@ def build_juscelino_floodlight_mast(name, x, y, height, yaw, mats, parent_root=N
     head.rotation_euler = Euler((math.radians(22.0), 0.0, 0.0), "XYZ")
     head.parent = parent
 
-    for ux in (-1.35, 1.35):
-        add_box(f"{name}_RackUpright_{ux:+.2f}", (ux, 0.22, 0.0), (0.11, 0.11, 4.00), mat_red, parent=head, collection=collection)
-    # Suporte principal ligando o topo do poste maciço ao quadro dos refletores
-    add_box(f"{name}_RackMountCore", (0.0, 0.24, -1.75), (2.80, 0.24, 0.18), mat_red, parent=head, collection=collection)
-
-    row_zs = (-1.50, -0.50, 0.50, 1.50)
-    col_xs = (-1.71, -0.57, 0.57, 1.71)
-    for ri, rz in enumerate(row_zs):
-        add_box(f"{name}_Crossbar_{ri}", (0.0, 0.15, rz), (4.60, 0.08, 0.08), mat_black if ri % 2 == 0 else mat_red, parent=head, collection=collection)
-        for ci, cx in enumerate(col_xs):
-            add_hooded_reflector_lamp(f"{name}_R{ri}C{ci}", cx, -0.01, rz, head, mats, collection=collection)
+    add_open_reflector_rack_4x4(name, head, mats, mat_red, mat_crossbar_alt=mat_black, collection=collection)
     return parent
 
 
@@ -1968,7 +2255,7 @@ def build_terrain_and_canal(mats, col):
     add_polygon_prism("East_Unpaved_WedgeLot", wedge_pts, -0.18, -0.04, mats["dirt_lot"], collection=col)
     add_polygon_prism(
         "North_Visitor_DirtLot",
-        [local_to_world(7.4, 71.5), local_to_world(39.0, 56.5), local_to_world(54.0, 56.0), (71.1, 88.0)],
+        [local_to_world(-1.0, 71.8), local_to_world(39.0, 56.5), local_to_world(54.0, 56.0), (71.1, 88.0)],
         -0.18,
         -0.04,
         mats["dirt_lot"],
@@ -1976,7 +2263,7 @@ def build_terrain_and_canal(mats, col):
     )
     add_polygon_prism(
         "Xavabanda_Yard_DirtLot",
-        [local_to_world(7.4, 106.5), local_to_world(7.4, 71.5), (71.1, 88.0)],
+        [local_to_world(-1.0, 106.5), local_to_world(-1.0, 71.8), (71.1, 88.0)],
         -0.18,
         -0.04,
         mats["dirt_lot"],
@@ -2081,9 +2368,9 @@ def build_terrain_and_canal(mats, col):
     # Fechamento sul até o muro limite do estádio (d=13.2..18.7)
     add_precast_wall_segment(xav_se, (p_ew0[0] + ew_ux * 18.7, p_ew0[1] + ew_uy * 18.7), 2.85, mats["metal_roof"], mats["concrete_weathered"], col, "Xavabanda_YardFence")
 
-    # Muro interno marcando o limite norte do estádio (do lado direito do Portão 8, d=18.7 -> u=7.4 no Pódio Norte)
+    # Muro interno marcando o limite norte do estádio (do lado direito do Portão 8, d=18.7 -> u=-1.0 no Pódio Norte)
     p_lim_e = (p_ew0[0] + ew_ux * 18.7, p_ew0[1] + ew_uy * 18.7)
-    p_lim_w = local_to_world(7.4, 89.50)
+    p_lim_w = local_to_world(-1.0, 89.50)
     add_precast_wall_segment(p_lim_w, p_lim_e, 2.85, mats["precast_wall"], mats["concrete_weathered"], col, "North_Visitor_BoundaryWall")
 
     # Trecho escuro do muro à direita do Portão 8 (d=18.7..24.3)
@@ -2701,6 +2988,54 @@ def add_bus_stop_on_road(name, pts, y_target, side, hw, sw, mats, col):
     return []
 
 
+def add_road_barricade(name, center_x, center_y, ux, uy, lat_min, lat_max, road_lat_min, road_lat_max, mats, col):
+    """
+    Places realistic Brazilian wooden/striped road sawhorses (cavaletes) + corner stanchions
+    + two taut double-sided 'PROIBIDO PASSAR' barrier tapes completely across dead-end scenario exits.
+    """
+    px, py = -uy, ux  # cross-street unit vector (left = +perp, right = -perp)
+    bar_yaw = math.atan2(py, px)
+    parent = bpy.data.objects.new(name, None)
+    col.objects.link(parent)
+    parent.location = Vector((center_x, center_y, 0.0))
+    parent.rotation_euler = Euler((0.0, 0.0, bar_yaw), "XYZ")
+
+    # Cavaletes (2 em ruas estreitas, 3 em avenidas largas) posicionados sobre o asfalto/leito da rua
+    road_w = road_lat_max - road_lat_min
+    n_cav = 3 if road_w >= 8.5 else 2
+    cav_w = 2.15
+    margin_c = max(1.25, cav_w * 0.55)
+    cav_lats = np.linspace(road_lat_min + margin_c, road_lat_max - margin_c, n_cav)
+    z_road = 0.020
+    for ci, c_lat in enumerate(cav_lats):
+        cx = float(c_lat)
+        # Pernas em "A" pintadas de laranja/amarelo apoiadas firmemente no asfalto
+        for sx in (-0.86, 0.86):
+            for sy, tilt in ((-0.20, math.radians(-14.0)), (0.20, math.radians(14.0))):
+                add_box(f"{name}_CavLeg_{ci}_{sx:+.1f}_{sy:+.1f}", (cx + sx, sy, z_road + 0.53), (0.07, 0.06, 1.10), mats["wood_timber"], rot_x=tilt, parent=parent, collection=col)
+            add_box(f"{name}_CavBrace_{ci}_{sx:+.1f}", (cx + sx, 0.0, z_road + 0.36), (0.05, 0.42, 0.06), mats["steel_dark"], parent=parent, collection=col)
+        # Travessa inferior listrada amarelo/preto
+        add_box(f"{name}_CavLow_{ci}", (cx, 0.0, 0.54), (cav_w, 0.06, 0.15), mats["hazard_plank"], parent=parent, collection=col)
+        # Prancha superior frente/verso com placa dupla "PROIBIDO PASSAR"
+        add_double_plaque_box(f"{name}_CavSign_{ci}", (cx, 0.0, 0.94), cav_w, 0.08, 0.22, mats["proibido_tape"], parent=parent, collection=col, u_repeat=1.0)
+
+    # Pontaletes listrados nas extremidades externas (calçadas / ciclovia) para esticar as fitas de ponta a ponta
+    end_lats = (lat_min + 0.22, lat_max - 0.22)
+    span_w = end_lats[1] - end_lats[0]
+    mid_lat = 0.5 * (end_lats[0] + end_lats[1])
+    for si, s_lat in enumerate(end_lats):
+        on_sw = (s_lat < road_lat_min - 0.05) or (s_lat > road_lat_max + 0.05)
+        zb = 0.150 if on_sw else z_road
+        add_box(f"{name}_PostBase_{si}", (float(s_lat), 0.0, zb + 0.035), (0.34, 0.34, 0.07), mats["black"], parent=parent, collection=col)
+        add_cylinder(f"{name}_Post_{si}", (float(s_lat), 0.0, zb + 0.58), 0.048, 1.12, mats["hazard_plank"], 8, parent=parent, collection=col)
+        add_cylinder(f"{name}_PostCap_{si}", (float(s_lat), 0.0, zb + 1.16), 0.056, 0.06, mats["red_brasil"], 8, parent=parent, collection=col)
+
+    # Duas fitas contínuas frente/verso "PROIBIDO PASSAR" fechando toda a rua + calçadas de meio-fio a extremidade
+    u_rep = max(2.0, round(span_w / 2.2))
+    for ti, tz in enumerate((0.74, 1.12)):
+        add_double_plaque_box(f"{name}_Tape_{ti}", (mid_lat, 0.0, tz), span_w, 0.025, 0.10, mats["proibido_tape"], parent=parent, collection=col, u_repeat=u_rep)
+
+
 def build_bordering_streets(mats, col):
     """
     Exact OSM bordering streets with intersection-clipped sidewalks, ZERO guardrails inside streets,
@@ -2742,14 +3077,22 @@ def build_bordering_streets(mats, col):
         _, lv = world_to_local(wx, wy)
         return (-52.0 <= lv <= -23.5)
 
+    def _gn_skip_posto_curb(wx, wy):
+        lu, lv = world_to_local(wx, wy)
+        return (lv < 144.8) and (3.3 <= lu <= 22.4)
+
+    def _xf_skip_posto_curb(wx, wy):
+        lu, lv = world_to_local(wx, wy)
+        return (lu < 41.5) and (114.6 <= lv <= 124.2)
+
     # 1. WEST: Rua Doutor João Pessoa (sem calçada externa cinza sobre o lado do estádio; meio-fio branco contínuo na borda do asfalto!)
     add_road_polyline("Road_JoaoPessoa", joao_pessoa, 9.6, mats["asphalt"], mats["sidewalk"], mats["yellow_road"], col, all_roads, sidewalk_w=2.8, sidewalk_left_w=2.8, sidewalk_right_w=0.0, hw_right_override=6.3, solid_center=True, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], z_top_override=0.020, skip_curb_fn=_jp_skip_ramp_curb)
 
     # 2. NORTH: Rua General Neto (bridges over Canal do Pepino cleanly, NO guardrails inside streets!)
-    add_road_polyline("Road_GeneralNeto", general_neto, 10.0, mats["asphalt"], mats["sidewalk"], mats["white_road"], col, all_roads, sidewalk_w=2.6, is_canal_crossing=True, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], z_top_override=0.020)
+    add_road_polyline("Road_GeneralNeto", general_neto, 10.0, mats["asphalt"], mats["sidewalk"], mats["white_road"], col, all_roads, sidewalk_w=2.6, is_canal_crossing=True, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], z_top_override=0.020, skip_curb_fn=_gn_skip_posto_curb)
 
     # 3. EAST (West of Canal): Rua Xavier Ferreira — 0.90m apoio + 2.20m ciclovia vermelha + 3.30m faixa de pedestres larga em toda extensão!
-    add_road_polyline("Road_XavierFerreira", xavier_ferreira, 9.2, mats["asphalt"], mats["sidewalk"], mats["white_road"], col, all_roads, sidewalk_w=6.40, sidewalk_left_w=0.0, sidewalk_right_w=6.40, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], z_top_override=0.020)
+    add_road_polyline("Road_XavierFerreira", xavier_ferreira, 9.2, mats["asphalt"], mats["sidewalk"], mats["white_road"], col, all_roads, sidewalk_w=6.40, sidewalk_left_w=0.0, sidewalk_right_w=6.40, mat_curb_left=mats["white_road"], mat_curb_right=mats["white_road"], z_top_override=0.020, skip_curb_fn=_xf_skip_posto_curb)
     xf_miters = _polyline_miter_normals(xavier_ferreira)
     ciclovia_pts = [(p[0] - mx * 6.60, p[1] - my * 6.60) for p, (mx, my) in zip(xavier_ferreira, xf_miters)]
     add_road_polyline("Ciclovia_East", ciclovia_pts, 2.20, mats["ciclovia_red"], mats["sidewalk"], mats["white_road"], col, all_roads, sidewalk_w=0.0, dashed=True, z_top_override=0.153, clip_surface_to_roads=True, surface_z_bot=0.140)
@@ -2778,6 +3121,43 @@ def build_bordering_streets(mats, col):
         ("BusStop_SE", xavier_ferreira, -165.0, -1.0, 4.6, 6.40),
     ):
         bus_stop_pts.extend(add_bus_stop_on_road(bs_name, bs_pts, bs_y, bs_side, bs_hw, bs_sw, mats, col))
+
+    # Cavaletes e fitas "PROIBIDO PASSAR" em todas as 16 saídas de rua que levam ao fim do cenário (evitando os recortes externos do mapa!)
+    scenario_exit_barricades = [
+        ("Bar_JoaoPessoa_S",      (-112.8, -117.4), (-120.42, -138.22), 6.3, 4.8, 10.8, 0.0, 2.2),
+        ("Bar_JoaoPessoa_N",      (-13.7,   157.7), (  -5.42,  178.82), 4.8, 6.3, 11.2, 2.2, 0.0),
+        ("Bar_GeneralNeto_W",     (-13.7,   157.7), ( -35.60,  165.72), 5.0, 5.0, 12.2, 2.2, 2.2),
+        ("Bar_XavierFerreira_N",  ( 80.3,   125.5), (  78.75,  151.23), 4.6, 4.6, 11.5, 5.8, 0.0),
+        ("Bar_XavierFerreira_S",  ( 98.1,  -187.4), ( 100.20, -210.00), 4.6, 4.6, 11.2, 0.0, 5.8),
+        ("Bar_AvJK_N",            (113.9,   116.5), ( 113.04,  139.99), 5.0, 5.0, 10.8, 0.0, 2.0),
+        ("Bar_AvJK_S",            (131.0,  -192.3), ( 133.00, -210.00), 5.0, 5.0, 10.5, 2.0, 0.0),
+        ("Bar_BaraoButui_W",      (-112.8, -117.4), (-133.78, -110.20), 4.6, 4.6, 12.2, 2.2, 2.2),
+        ("Bar_BaraoButui_E",      (131.0,  -192.3), ( 154.30, -194.15), 4.6, 4.6, 11.0, 2.2, 2.2),
+        ("Bar_Stub_SeteSet",      (-47.0,    63.1), ( -69.30,   71.01), 4.1, 4.1, 12.0, 2.0, 2.0),
+        ("Bar_Stub_PrincIsabelW", (-86.9,   -45.4), (-108.03,  -37.84), 4.2, 4.2, 12.0, 2.0, 2.0),
+        ("Bar_Stub_JosePatroc",   (-28.9,  -145.6), ( -35.58, -166.38), 4.1, 4.1, 11.0, 2.0, 2.0),
+        ("Bar_Stub_OlavoAfonso",  (113.9,   116.5), ( 138.80,  118.30), 4.5, 4.5, 11.2, 2.0, 2.0),
+        ("Bar_Stub_Baldomero",    (114.9,    80.0), ( 144.00,   56.00), 3.8, 3.8, 11.2, 1.8, 1.8),
+        ("Bar_Stub_Ernestina",    (119.4,    -7.0), ( 134.00,   -5.00), 3.8, 3.8, 10.2, 1.8, 1.8),
+        ("Bar_Stub_JKSouth1330",  (124.2,   -80.0), ( 150.50,  -78.50), 3.8, 3.8, 11.2, 1.8, 1.8),
+    ]
+    for b_name, p_in, p_out, r_hwl, r_hwr, dist_out, ex_l, ex_r in scenario_exit_barricades:
+        bdx, bdy = p_out[0] - p_in[0], p_out[1] - p_in[1]
+        blen = math.hypot(bdx, bdy)
+        bux, buy = bdx / blen, bdy / blen
+        add_road_barricade(
+            b_name,
+            p_in[0] + bux * dist_out,
+            p_in[1] + buy * dist_out,
+            bux,
+            buy,
+            -(r_hwr + ex_r),
+            +(r_hwl + ex_l),
+            -r_hwr,
+            +r_hwl,
+            mats,
+            col,
+        )
 
     # Compute exact shared sidewalk-corner anchor poles so wires route strictly around corners (never cutting buildings!)
     road_pts_map = {r[0]: r[1] for r in all_roads}
@@ -3100,130 +3480,447 @@ def add_pelotas_building(
 
 def build_modern_north_complex(mats, col):
     """
-    EXACTLY TWO TWIN MODERN APARTMENT TOWERS behind the North goal (verified in 759 R. Dr. João Pessoa
-    Street View jul. de 2026 & satellite photo!):
-    - Shared ~5.2m weathered grey concrete parking/commercial podium (dark recessed ground floor on R. João Pessoa)
-    - TWO distinct twin towers separated by a clear ~10m open sky gap (NOT 3 towers!):
-      * West Tower (fronting R. Dr. João Pessoa, recessed cleanly at u = -55.4)
-      * East Tower (behind center/east of North goal, with rooftop solar panels on eastern section)
-    - 5 balcony floors per tower (~21.5m total height + small rooftop penthouse & twin chimney vents),
-      light grey/white stucco, continuous glass-railing balconies facing stadium & R. Gen. Neto,
-      Studio Xavante entrance canopy & red-brick sidewalk trim along R. General Neto.
+    Reconstrução fiel do Studio Xavante Residence atrás da Arquibancada Norte (baseado nas 10 fotos reais):
+    - Ocupa proporcionalmente até a linha do 2º vomitório / trave oeste (u = -52.2 .. -2.2), com vão central de ~5.2m
+    - Pódio comercial de 2 pavimentos (térreo vitrines + mezanino em fita escura + terraço perimetral arborizado + muro concreto ao sul)
+    - Portal "Studio XAVANTE" + "PORTO5" na R. Gen. Neto e "OSORIO CUSTOM SHOP" na R. Dr. João Pessoa
+    - Duas torres gêmeas com 5 andares residenciais + terraço de cobertura envidraçado, casa de máquinas escura e chaminés duplas
+    - 2 apartamentos/sacadas por andar voltados para o campo E para a Gen. Neto + sacadas/janelas nos 4 lados e vão interno!
     """
-    # Flush directly against the back of Arquibancada Norte (v = +71.8) up to Rua General Neto (v = +134.0)!
-    # Center v = (71.8 + 134.0) / 2 = +102.9, podium depth = 62.2m -> ZERO gap to the North Stand!
     cx, cy = local_to_world(-24.0, 102.9)
     parent = bpy.data.objects.new("North_Modern_Complex", None)
     col.objects.link(parent)
     parent.location = Vector((cx, cy, 0.0))
     parent.rotation_euler = Euler((0.0, 0.0, -PITCH_AZIMUTH_RAD), "XYZ")
 
-    # Shared weathered grey concrete parking podium: top EXACTLY aligned to Arquibancada Norte parapet height (10.13 + 2.2 = 12.33m)!
-    podium_top = 12.33
-    podium_d = 62.2
+    # Pódio das garagens colado atrás da Arquibancada Norte (v = +71.8, u = -55.4..-1.0), enquanto as torres (1º+ andar) permanecem recuadas em v = 76.82!
+    podium_top = 10.75
     _gn_c0, _gn_c1 = (-13.7, 157.7), (80.3, 125.5)
     _gn_dx, _gn_dy = _gn_c1[0] - _gn_c0[0], _gn_c1[1] - _gn_c0[1]
     _gn_len = math.hypot(_gn_dx, _gn_dy)
-    _gn_rnx, _gn_rny = _gn_dy / _gn_len, -_gn_dx / _gn_len  # +right = South toward stadium
+    _gn_rnx, _gn_rny = _gn_dy / _gn_len, -_gn_dx / _gn_len
     _gn_sw_a = (_gn_c0[0] + _gn_rnx * 7.58, _gn_c0[1] + _gn_rny * 7.58)
     _gn_sw_b = (_gn_c1[0] + _gn_rnx * 7.58, _gn_c1[1] + _gn_rny * 7.58)
     _gn_u0, _gn_v0 = world_to_local(*_gn_sw_a)
     _gn_u1, _gn_v1 = world_to_local(*_gn_sw_b)
     _v_at_u = lambda u_q: _gn_v0 + ((u_q - _gn_u0) / (_gn_u1 - _gn_u0)) * (_gn_v1 - _gn_v0)
     _p_nw_v = _v_at_u(-55.4)
-    _p_ne_v = _v_at_u(7.4)
-    _gn_yaw_local = math.atan2(_p_ne_v - _p_nw_v, 7.4 - (-55.4))
+    _p_ne_v = _v_at_u(-1.0)
+    _gn_yaw_local = math.atan2(_p_ne_v - _p_nw_v, -1.0 - (-55.4))
+    gn_c, gn_s = math.cos(_gn_yaw_local), math.sin(_gn_yaw_local)
 
+    def _np(rx_q, off_out, pz):
+        """Posição exatamente alinhada na face inclinada da Rua General Neto (off_out > 0 projeta para fora na calçada)."""
+        ny_q = _v_at_u(-24.0 + rx_q) - 102.9
+        return (rx_q - off_out * gn_s, ny_q + off_out * gn_c, pz)
+
+    def _lob_uv(rx_q, off_q):
+        return (-24.0 + rx_q - off_q * gn_s, _v_at_u(-24.0 + rx_q) + off_q * gn_c)
+
+    # Recorta o pódio para abrir o hall de entrada (alcova coberta) + Saguão interno caminhável (z = 0 .. 3.95m livres!)
+    port_x = -3.2
+    lob_fl = _lob_uv(port_x - 3.95, 0.0)
+    lob_bl = _lob_uv(port_x - 3.95, -12.20)
+    lob_fr = _lob_uv(port_x + 3.95, 0.0)
+    lob_br = _lob_uv(port_x + 3.95, -12.20)
     add_polygon_prism(
-        "Complex_Podium",
-        [
-            local_to_world(-55.4, 71.8),
-            local_to_world(7.4, 71.8),
-            local_to_world(7.4, _p_ne_v),
-            local_to_world(-55.4, _p_nw_v),
-        ],
-        0.0,
-        podium_top,
-        mats["concrete_weathered"],
-        collection=col,
+        "Complex_Podium_West",
+        [local_to_world(-55.4, 71.8), local_to_world(lob_bl[0], 71.8), local_to_world(*lob_bl), local_to_world(*lob_fl), local_to_world(-55.4, _p_nw_v)],
+        0.0, podium_top, mats["concrete_weathered"], collection=col,
     )
-    # Dark charcoal recessed ground floor along R. Dr. João Pessoa (-u = -31.4)
-    add_box("Complex_WestDarkGround", (-31.35, 1.2, 2.2), (0.35, 62.6, 4.4), mats["apt_dark"], parent=parent, collection=col)
-    # Sidewalk slab along R. Dr. João Pessoa connecting seamlessly into R. General Neto's 2.6m sidewalk (uniform Z=0.150)
+    add_polygon_prism(
+        "Complex_Podium_East",
+        [local_to_world(lob_br[0], 71.8), local_to_world(-1.0, 71.8), local_to_world(-1.0, _p_ne_v), local_to_world(*lob_fr), local_to_world(*lob_br)],
+        0.0, podium_top, mats["concrete_weathered"], collection=col,
+    )
+    add_polygon_prism(
+        "Complex_Podium_CenterBack",
+        [local_to_world(lob_bl[0], 71.8), local_to_world(lob_br[0], 71.8), local_to_world(*lob_br), local_to_world(*lob_bl)],
+        0.0, podium_top, mats["concrete_weathered"], collection=col,
+    )
+    add_polygon_prism(
+        "Complex_Podium_CenterOverSaguao",
+        [local_to_world(*lob_bl), local_to_world(*lob_br), local_to_world(*lob_fr), local_to_world(*lob_fl)],
+        3.95, podium_top, mats["concrete_weathered"], collection=col,
+    )
+
+    # Calçada oeste na João Pessoa (uniforme Z=0.150) + base comercial envolvente (trecho sul junto ao estádio em concreto bruto das garagens!)
     add_box("Complex_WestSidewalk", (-33.275, 1.30, 0.07), (4.15, 64.80, 0.16), mats["sidewalk"], parent=parent, collection=col)
 
-    # Rua General Neto (North face flush to standard 2.6m grey sidewalk + white curb; NO oversized forecourt/brick/yellow strips!)
-    _glass_y = _v_at_u(-26.0) - 102.9
-    _canopy_y = _v_at_u(-30.0) - 102.9
-    add_box("StudioX_GlassFront", (-2.0, _glass_y + 0.08, 2.0), (42.0, 0.18, 3.2), mats["glass_dark"], rot_z=_gn_yaw_local, parent=parent, collection=col)
-    add_box("StudioX_Canopy", (-6.0, _canopy_y + 1.00, 3.95), (14.5, 2.0, 0.38), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
-    add_3d_text("StudioX_Text", "STUDIO XAVANTE", (-6.0, _canopy_y + 2.06, 3.95), (math.pi / 2.0, 0.0, math.pi + _gn_yaw_local), 0.56, mats["apt_dark"], extrude=0.04, parent=parent, collection=col)
+    # Base comercial Oeste (João Pessoa: rx = -31.4, ry = -26.30 .. +33.40; os 4.7m sul em v=71.8..76.5 ficam em concreto aparente)
+    w_face_x = -31.40
+    w_mid_y, w_len_y = 3.55, 59.70
+    # Quina branca contínua da esquina Gen. Neto x João Pessoa (ry = +31.40 .. +33.45, z = 0 .. 9.45m)
+    add_box("Podium_WestConcreteVent", (w_face_x - 0.02, -28.75, 4.80), (0.10, 1.75, 2.20), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Podium_WestCornerPierN", (w_face_x - 0.14, 32.42, 4.725), (0.34, 2.05, 9.45), mats["white"], parent=parent, collection=col)
+    add_box("Podium_WestCornerPierS", (w_face_x - 0.14, -22.25, 2.05), (0.34, 8.30, 4.10), mats["white"], parent=parent, collection=col)
 
-    # OSORIO CUSTOM SHOP on West face (-u = -31.4, facing Rua Dr. João Pessoa)
-    add_box("Osorio_Glass", (-31.55, 16.0, 1.8), (0.18, 12.0, 2.8), mats["glass_dark"], parent=parent, collection=col)
-    add_box("Osorio_SignBg", (-31.65, 16.0, 3.85), (0.25, 13.0, 1.05), mats["black"], parent=parent, collection=col)
-    add_3d_text("Osorio_SignTxt", "OSORIO CUSTOM SHOP", (-31.82, 16.0, 3.85), (math.pi / 2.0, 0.0, -math.pi / 2.0), 0.56, mats["white"], extrude=0.03, parent=parent, collection=col)
+    def _add_podium_bay_y(tag, cy_b, span_y, has_door=True):
+        """Vitrine comercial na R. Dr. João Pessoa (z=0..4.10m) com vidro translúcido à frente do fundo interno + esquadrias pretas."""
+        add_box(f"{tag}_Interior", (w_face_x - 0.04, cy_b, 2.05), (0.08, span_y, 3.96), mats["concrete_dark"], parent=parent, collection=col)
+        add_box(f"{tag}_Kick", (w_face_x - 0.13, cy_b, 0.07), (0.14, span_y, 0.14), mats["black"], parent=parent, collection=col)
+        add_box(f"{tag}_Glass", (w_face_x - 0.13, cy_b, 2.12), (0.08, span_y - 0.04, 3.92), mats["smoked_glass"], parent=parent, collection=col)
+        add_box(f"{tag}_Transom", (w_face_x - 0.15, cy_b, 2.38), (0.10, span_y, 0.07), mats["black"], parent=parent, collection=col)
+        n_m = max(2, int(round(span_y / 2.2)))
+        for mi in range(n_m + 1):
+            my = cy_b - span_y * 0.5 + (mi / float(n_m)) * span_y
+            add_box(f"{tag}_Mul_{mi}", (w_face_x - 0.15, my, 2.12), (0.10, 0.07, 3.92), mats["black"], parent=parent, collection=col)
+        if has_door:
+            add_box(f"{tag}_DoorFrm", (w_face_x - 0.16, cy_b, 1.26), (0.11, 1.88, 2.24), mats["black"], parent=parent, collection=col)
+            add_box(f"{tag}_DoorGls", (w_face_x - 0.17, cy_b, 1.25), (0.10, 1.72, 2.12), mats["glass_dark"], parent=parent, collection=col)
+            for dh_s in (-0.08, 0.08):
+                add_box(f"{tag}_DoorHdl_{dh_s:+.2f}", (w_face_x - 0.23, cy_b + dh_s, 1.12), (0.04, 0.03, 0.52), mats["steel_dark"], parent=parent, collection=col)
 
-    # EXACTLY TWO TWIN TOWERS WITH THE ~10m OPEN GAP BETWEEN THEM RESTORED,
-    # AND BOTH FLUSH (COLADOS) RIGHT AGAINST THE BACK OF ARQUIBANCADA NORTE (v = +71.8)!
-    # 1st residential floor starts at exact Arquibancada Norte height (12.33m), with 6 residential floors above!
-    num_floors = 6
-    floor_h = 3.2
-    tower_h = num_floors * floor_h  # 19.2m -> 6 floors above the 12.33m parking podium (top at 31.53m)
+    # 6 baias de lojas na João Pessoa (ry = -18.1 .. +31.4 -> ~8.25m cada com pilastras brancas de 0.58m!)
+    w_bay_edges = [-18.10, -9.85, -1.60, 6.65, 14.90, 23.15, 31.40]
+    for bi in range(len(w_bay_edges) - 1):
+        y0, y1 = w_bay_edges[bi], w_bay_edges[bi + 1]
+        _add_podium_bay_y(f"Podium_WestShop_{bi}", (y0 + y1) * 0.5, (y1 - y0) - 0.56, has_door=(bi >= 1))
+        add_box(f"Podium_WestPil_{bi}", (w_face_x - 0.14, y0, 2.05), (0.34, 0.58, 4.10), mats["white"], parent=parent, collection=col)
+    add_box("Podium_WestPil_End", (w_face_x - 0.14, w_bay_edges[-1], 2.05), (0.34, 0.58, 4.10), mats["white"], parent=parent, collection=col)
+
+    # Faixa branca larga sobre lojas (4.10..6.00) + janelas em fita do mezanino (6.00..7.80) + topo branco (7.80..9.45) + platibanda escura (9.45..10.75)
+    add_box("Podium_WestBandMid", (w_face_x - 0.14, w_mid_y, 5.05), (0.36, w_len_y + 0.2, 1.90), mats["white"], parent=parent, collection=col)
+    w_mezz_y0, w_mezz_y1 = -24.50, 31.40
+    w_mezz_cy, w_mezz_len = (w_mezz_y0 + w_mezz_y1) * 0.5, w_mezz_y1 - w_mezz_y0
+    add_box("Podium_WestMezzFrm", (w_face_x - 0.08, w_mezz_cy, 6.90), (0.18, w_mezz_len, 1.80), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Podium_WestMezzGlass", (w_face_x - 0.11, w_mezz_cy, 6.90), (0.14, w_mezz_len - 0.24, 1.66), mats["glass_dark"], parent=parent, collection=col)
+    add_box("Podium_WestMezzHBar", (w_face_x - 0.13, w_mezz_cy, 7.22), (0.15, w_mezz_len - 0.12, 0.06), mats["black"], parent=parent, collection=col)
+    for my_m in np.arange(w_mezz_y0 + 2.2, w_mezz_y1 - 0.5, 2.3):
+        add_box(f"Podium_WestMezzMul_{my_m:.1f}", (w_face_x - 0.13, float(my_m), 6.90), (0.15, 0.08, 1.72), mats["black"], parent=parent, collection=col)
+    add_box("Podium_WestTopWhite", (w_face_x - 0.14, w_mid_y, 8.625), (0.36, w_len_y + 0.25, 1.65), mats["white"], parent=parent, collection=col)
+    add_box("Podium_WestTopTrim", (w_face_x - 0.18, w_mid_y, 10.10), (0.42, w_len_y + 0.30, 1.30), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Podium_WestHedge", (w_face_x + 0.65, w_mid_y + 1.0, podium_top + 0.28), (0.65, w_len_y - 3.0, 0.56), mats["ground_grass"], parent=parent, collection=col)
+
+    # Base comercial Leste (voltada ao Posto RodOil em u = -1.0 -> rx = +23.0, indo até v = 71.8 colada à divisa!)
+    e_face_x = 23.00
+    add_box("Podium_EastTopWhite", (e_face_x + 0.10, 1.25, 8.625), (0.34, 64.60, 1.65), mats["white"], parent=parent, collection=col)
+    add_box("Podium_EastTopTrim", (e_face_x + 0.14, 1.25, 10.10), (0.38, 64.65, 1.30), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Podium_EastHedge", (e_face_x - 0.65, w_mid_y + 1.0, podium_top + 0.28), (0.65, w_len_y - 3.0, 0.56), mats["ground_grass"], parent=parent, collection=col)
+
+    # Base comercial Norte (Rua General Neto: u = -55.4 .. -1.0 -> rx = -31.4 .. +23.0, proporcional à foto 2!)
+    n_cx = -4.2
+    n_span_x = 54.4
+
+    def _add_podium_bay_x(tag, cx_b, span_x):
+        """Vitrine comercial na R. Gen. Neto (z=0..4.10m) com vidro escuro translúcido sobre fundo recuado + esquadrias + porta dupla."""
+        add_box(f"{tag}_Interior", _np(cx_b, 0.04, 2.05), (span_x, 0.08, 3.96), mats["black"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        add_box(f"{tag}_Kick", _np(cx_b, 0.13, 0.07), (span_x, 0.14, 0.14), mats["black"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        add_box(f"{tag}_Glass", _np(cx_b, 0.13, 2.12), (span_x - 0.04, 0.08, 3.92), mats["smoked_glass"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        add_box(f"{tag}_Transom", _np(cx_b, 0.15, 2.38), (span_x, 0.10, 0.07), mats["black"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        n_m = max(2, int(round(span_x / 2.1)))
+        for mi in range(n_m + 1):
+            mx_off = -span_x * 0.5 + (mi / float(n_m)) * span_x
+            add_box(f"{tag}_Mul_{mi}", _np(cx_b + mx_off, 0.15, 2.12), (0.07, 0.10, 3.92), mats["black"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        add_box(f"{tag}_DoorFrm", _np(cx_b, 0.16, 1.26), (1.88, 0.11, 2.24), mats["black"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        add_box(f"{tag}_DoorGls", _np(cx_b, 0.17, 1.25), (1.72, 0.10, 2.12), mats["glass_dark"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        for dh_s in (-0.08, 0.08):
+            add_box(f"{tag}_DoorHdl_{dh_s:+.2f}", _np(cx_b + dh_s, 0.23, 1.12), (0.03, 0.04, 0.52), mats["steel_dark"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+
+    # Quinas brancas nas duas pontas da Gen. Neto (Oeste x João Pessoa e Leste x Posto)
+    add_box("Podium_NorthCornerPierW", _np(-30.35, 0.14, 4.725), (2.10, 0.34, 9.45), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("Podium_NorthCornerPierE", _np(22.10, 0.14, 4.725), (1.80, 0.34, 9.45), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+
+    # 3 lojas à esquerda do portal (-29.30 .. -8.60) e 3 lojas à direita (+2.20 .. +21.20)
+    for wing_tag, edges in (("L", [-29.30, -22.40, -15.50, -8.60]), ("R", [2.20, 8.53, 14.86, 21.20])):
+        for bi in range(len(edges) - 1):
+            x0, x1 = edges[bi], edges[bi + 1]
+            _add_podium_bay_x(f"Podium_NorthShop{wing_tag}_{bi}", (x0 + x1) * 0.5, (x1 - x0) - 0.56)
+            add_box(f"Podium_NorthPil{wing_tag}_{bi}", _np(x0, 0.14, 2.05), (0.58, 0.34, 4.10), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        add_box(f"Podium_NorthPil{wing_tag}_End", _np(edges[-1], 0.14, 2.05), (0.58, 0.34, 4.10), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+
+    # Faixa branca larga (4.10..6.00) + janelas em fita estreitas nas duas alas (6.00..7.80) + topo branco (7.80..9.45) + platibanda escura (9.45..10.75)
+    add_box("Podium_NorthBandMid", _np(n_cx, 0.14, 5.05), (n_span_x + 0.2, 0.36, 1.90), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    for wing_tag, wx0, wx1 in (("L", -29.30, -8.60), ("R", 2.20, 21.20)):
+        wcx, wlen = (wx0 + wx1) * 0.5, wx1 - wx0
+        add_box(f"Podium_NorthMezzFrm_{wing_tag}", _np(wcx, 0.08, 6.90), (wlen, 0.18, 1.80), mats["apt_dark"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        add_box(f"Podium_NorthMezzGlass_{wing_tag}", _np(wcx, 0.11, 6.90), (wlen - 0.24, 0.14, 1.66), mats["glass_dark"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        add_box(f"Podium_NorthMezzHBar_{wing_tag}", _np(wcx, 0.13, 7.22), (wlen - 0.12, 0.15, 0.06), mats["black"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        for mx_m in np.arange(wx0 + 2.1, wx1 - 0.5, 2.25):
+            add_box(f"Podium_NorthMezzMul_{wing_tag}_{mx_m:.1f}", _np(float(mx_m), 0.13, 6.90), (0.08, 0.15, 1.72), mats["black"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("Podium_NorthTopWhite", _np(n_cx, 0.14, 8.625), (n_span_x + 0.25, 0.36, 1.65), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("Podium_NorthTopTrim", _np(n_cx, 0.18, 10.10), (n_span_x + 0.30, 0.42, 1.30), mats["apt_dark"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("Podium_NorthHedge", _np(n_cx, -0.65, podium_top + 0.28), (n_span_x - 1.2, 0.65, 0.56), mats["ground_grass"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+
+    # Portal de entrada real do Studio Xavante (40 R. Gen. Neto): pórtico recuado, letreiro Studio + PORTO 5, piso tátil, palmeiras, vidro "55" e Saguão caminhável!
+    add_box("StudioX_PortalPierL", _np(port_x - 4.75, 0.16, 5.38), (1.30, 0.36, 10.75), mats["apt_dark"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_PortalPierR", _np(port_x + 4.75, 0.16, 5.38), (1.30, 0.36, 10.75), mats["apt_dark"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_PortalUpperDark", _np(port_x, 0.16, 8.20), (8.20, 0.34, 5.10), mats["apt_dark"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_PortalMezzGlass", _np(port_x, 0.32, 6.90), (7.80, 0.10, 1.66), mats["glass_dark"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    for pm_x in (-2.6, 0.0, 2.6):
+        add_box(f"StudioX_PortalMezzMul_{pm_x:+.1f}", _np(port_x + pm_x, 0.34, 6.90), (0.08, 0.12, 1.72), mats["black"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+
+    # Faixa branca principal da entrada ("Studio / XAVANTE • RESIDENCE" no centro + "PORTO 5 / EMPREENDIMENTOS" à direita do observador!)
+    add_box("StudioX_PortalFascia", _np(port_x, 0.18, 4.75), (8.60, 0.56, 1.80), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_3d_text("StudioX_Text", "Studio", _np(port_x + 0.65, 0.48, 4.92), (math.pi / 2.0, 0.0, math.pi + _gn_yaw_local), 0.78, mats["apt_dark"], extrude=0.025, parent=parent, collection=col)
+    add_3d_text("StudioX_SubText", "XAVANTE • RESIDENCE", _np(port_x + 0.65, 0.48, 4.38), (math.pi / 2.0, 0.0, math.pi + _gn_yaw_local), 0.21, mats["apt_dark"], extrude=0.018, parent=parent, collection=col)
+    add_3d_text("StudioX_PortoText", "PORTO", _np(port_x - 2.35, 0.48, 4.74), (math.pi / 2.0, 0.0, math.pi + _gn_yaw_local), 0.34, mats["apt_dark"], extrude=0.02, parent=parent, collection=col)
+    add_3d_text("StudioX_Porto5Text", "5", _np(port_x - 3.22, 0.48, 4.74), (math.pi / 2.0, 0.0, math.pi + _gn_yaw_local), 0.38, mats["red_brasil"], extrude=0.02, parent=parent, collection=col)
+    add_3d_text("StudioX_PortoSub", "EMPREENDIMENTOS", _np(port_x - 2.75, 0.48, 4.46), (math.pi / 2.0, 0.0, math.pi + _gn_yaw_local), 0.11, mats["apt_dark"], extrude=0.01, parent=parent, collection=col)
+
+    # Alcova de entrada recuada (-3.35m) + piso nivelado à calçada (Z=0.152) + piso tátil amarelo + 4 vasos pretos com palmeiras
+    add_box("StudioX_AlcoveCeiling", _np(port_x, -1.62, 3.92), (8.00, 3.72, 0.16), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_AlcoveWallL", _np(port_x - 4.00, -1.62, 1.95), (0.36, 3.72, 3.90), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_AlcoveWallR", _np(port_x + 4.00, -1.62, 1.95), (0.36, 3.72, 3.90), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_AlcoveFloor", _np(port_x, -1.45, 0.026), (8.00, 3.92, 0.252), mats["sidewalk"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_TactilePath", _np(port_x + 0.55, -0.75, 0.154), (0.50, 4.85, 0.008), mats["yellow_stair"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+
+    def _add_potted_palm(ptag, rx_p, off_p):
+        add_box(f"{ptag}_Pot", _np(rx_p, off_p, 0.44), (0.40, 0.40, 0.58), mats["black"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        add_cylinder(f"NoCollide_{ptag}_Stem", _np(rx_p, off_p, 0.86), 0.04, 0.36, mats["trunk"], 6, parent=parent, collection=col)
+        for fi, (fx_o, fy_o, fz_o, f_mat) in enumerate((
+            (0.0, 0.0, 1.15, mats["foliage"]),
+            (-0.14, 0.08, 1.02, mats["foliage_dark"]),
+            (0.14, -0.08, 1.05, mats["foliage"]),
+        )):
+            add_icosphere(f"NoCollide_{ptag}_Frond_{fi}", _np(rx_p + fx_o, off_p + fy_o, fz_o), 0.28, f_mat, subdivisions=1, scale=(1.20, 1.20, 0.72), parent=parent, collection=col)
+
+    for p_idx, px_off in enumerate((-2.55, -1.48, 1.48, 2.55)):
+        _add_potted_palm(f"StudioX_Planter_{p_idx}", port_x + px_off, -2.92)
+
+    # Fachada de vidro recuada em off_out = -3.35m com vão aberto central (2.04 x 2.42m) para porta automática + bandeira veneziana + "55"
+    add_box("StudioX_LobbyGlassL", _np(port_x - 2.42, -3.35, 2.00), (2.76, 0.05, 3.70), mats["pitch_win_glass"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_LobbyGlassR", _np(port_x + 2.42, -3.35, 2.00), (2.76, 0.05, 3.70), mats["pitch_win_glass"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_LobbyHead", _np(port_x, -3.35, 3.82), (7.64, 0.08, 0.08), mats["black"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_DoorHeadBar", _np(port_x, -3.35, 2.57), (2.12, 0.08, 0.07), mats["black"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    for lm_x in (-3.78, -2.42, -1.04, 1.04, 2.42, 3.78):
+        add_box(f"StudioX_LobbyMul_{lm_x:+.2f}", _np(port_x + lm_x, -3.35, 2.00), (0.06, 0.08, 3.70), mats["black"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    # Veneziana / brise horizontal sobre a porta dupla (conforme foto real) + número "55" à direita da porta
+    add_box("StudioX_DoorTransomGlass", _np(port_x, -3.35, 3.19), (2.04, 0.04, 1.22), mats["pitch_win_glass"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    for lz in np.linspace(2.68, 3.70, 7):
+        add_box(f"StudioX_DoorLouver_{lz:.2f}", _np(port_x, -3.34, float(lz)), (1.98, 0.05, 0.04), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_3d_text("StudioX_Number55", "55", _np(port_x - 1.28, -3.30, 2.06), (math.pi / 2.0, 0.0, math.pi + _gn_yaw_local), 0.22, mats["white"], extrude=0.015, parent=parent, collection=col)
+
+    # Interior real caminhável do Saguão (off_out = -3.40 .. -12.15m, z = 0.154 .. 3.92m)
+    add_box("StudioX_SaguaoFloor", _np(port_x, -7.78, 0.027), (8.00, 8.80, 0.254), mats["beige_tile"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_SaguaoCeiling", _np(port_x, -7.78, 3.92), (8.00, 8.80, 0.16), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_SaguaoWallL", _np(port_x - 3.98, -7.78, 2.02), (0.28, 8.80, 3.78), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_SaguaoWallR", _np(port_x + 3.98, -7.78, 2.02), (0.28, 8.80, 3.78), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_SaguaoBackWall", _np(port_x, -12.06, 2.02), (8.00, 0.28, 3.78), mats["white"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+
+    # Painéis ripados amadeirados nas laterais do saguão (visíveis pelo vidro na foto 1!) + coluna redonda branca + balcão portaria + elevadores
+    for sx_w in (-1.0, 1.0):
+        wx_s = port_x + sx_w * 3.80
+        add_box(f"StudioX_WoodBack_{sx_w:+.0f}", _np(wx_s, -5.50, 1.98), (0.06, 3.60, 3.55), mats["apt_dark"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        for wo in np.arange(-7.10, -3.70, 0.34):
+            add_box(f"StudioX_WoodSlat_{sx_w:+.0f}_{wo:.2f}", _np(wx_s - sx_w * 0.04, float(wo), 1.98), (0.05, 0.16, 3.50), mats["wood_timber"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_cylinder("StudioX_SaguaoColumnR", _np(port_x + 1.52, -4.85, 2.02), 0.26, 3.74, mats["white"], 16, parent=parent, collection=col)
+    add_box("StudioX_PortariaDesk", _np(port_x - 2.25, -7.60, 0.62), (2.20, 0.72, 0.94), mats["wood_timber"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    add_box("StudioX_PortariaTop", _np(port_x - 2.25, -7.60, 1.12), (2.28, 0.80, 0.07), mats["apt_dark"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    for ex_e in (-1.45, 1.45):
+        add_box(f"StudioX_ElevFrame_{ex_e:+.2f}", _np(port_x + ex_e, -11.88, 1.32), (1.36, 0.10, 2.34), mats["apt_dark"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+        add_box(f"StudioX_ElevDoor_{ex_e:+.2f}", _np(port_x + ex_e, -11.84, 1.28), (1.16, 0.06, 2.24), mats["aluminum"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    for lx_l in (-1.9, 1.9):
+        for lo_l in (-5.6, -9.4):
+            add_box(f"NoCollide_StudioX_LobbyLamp_{lx_l:+.1f}_{lo_l:.1f}", _np(port_x + lx_l, lo_l, 3.82), (1.20, 0.55, 0.05), mats["lamp"], rot_z=_gn_yaw_local, parent=parent, collection=col)
+    for ip_x in (-2.95, 2.95):
+        _add_potted_palm(f"StudioX_InPlanter_{ip_x:+.2f}", port_x + ip_x, -4.10)
+
+    # DUAS TORRES GÊMEAS PROPORCIONAIS ATÉ O 2º VOMITÓRIO / TRAVE OESTE (u = -52.2..-29.8 e u = -24.6..-2.2, vão = 5.2m!)
+    # 5 andares residenciais (5 * 3.05m = 15.25m, topo 27.35m) + terraço envidraçado + casa de máquinas escura + chaminés
+    num_floors = 5
+    floor_h = 3.05
+    tower_h = num_floors * floor_h  # 15.25m
     towers = [
-        ("Tower_West", -19.2, -3.0, 23.5, 56.0, tower_h, False),
-        ("Tower_East", 15.6, -2.8, 25.5, 55.6, tower_h, True),
+        ("Tower_West", -17.0, 2.0, 22.4, 53.4, tower_h, False),
+        ("Tower_East", 10.6, 2.0, 22.4, 53.4, tower_h, True),
     ]
-    for tname, tu, tv, tw, td, th, has_solar in towers:
-        # Main light warm-grey / off-white stucco tower core
-        add_box(f"{tname}_Core", (tu, tv, podium_top + th * 0.5), (tw, td, th), mats["concrete"], parent=parent, collection=col)
-        # Clean top cornice parapet
-        add_box(f"{tname}_TopParapet", (tu, tv, podium_top + th + 0.45), (tw + 0.3, td + 0.3, 0.90), mats["white"], parent=parent, collection=col)
-        # Compact rooftop penthouse/elevator volume + twin vertical chimney vents
-        add_box(f"{tname}_Penthouse", (tu, tv + 4.0, podium_top + th + 1.8), (tw * 0.48, td * 0.32, 2.4), mats["concrete"], parent=parent, collection=col)
-        add_box(f"{tname}_Vent1", (tu + 1.4, tv - td * 0.34, podium_top + th + 2.0), (0.55, 0.55, 2.6), mats["concrete_weathered"], parent=parent, collection=col)
-        add_box(f"{tname}_Vent2", (tu + 2.2, tv - td * 0.34, podium_top + th + 1.6), (0.45, 0.45, 1.9), mats["concrete_weathered"], parent=parent, collection=col)
 
-        # 6 residential floors above the 12.33m parking garage podium
+    def _add_side_window_cluster(tag, x_wall, y_c, fz_m, out_sign, span_len):
+        """2 janelas retangulares brancas + faixa vertical escura central com janela pequena de banheiro (visíveis nas laterais e no vão!)."""
+        for s_off in (-span_len * 0.28, span_len * 0.28):
+            add_box(f"{tag}_WinFrm_{s_off:+.1f}", (x_wall + out_sign * 0.04, y_c + s_off, fz_m), (0.08, 2.35, 1.48), mats["white"], parent=parent, collection=col)
+            add_box(f"{tag}_WinGls_{s_off:+.1f}", (x_wall + out_sign * 0.07, y_c + s_off, fz_m), (0.09, 2.08, 1.24), mats["glass_dark"], parent=parent, collection=col)
+            add_box(f"{tag}_WinMul_{s_off:+.1f}", (x_wall + out_sign * 0.10, y_c + s_off, fz_m), (0.04, 0.07, 1.24), mats["white"], parent=parent, collection=col)
+        add_box(f"{tag}_BathDark", (x_wall + out_sign * 0.03, y_c, fz_m), (0.06, 1.35, floor_h - 0.10), mats["apt_dark"], parent=parent, collection=col)
+        add_box(f"{tag}_BathWin", (x_wall + out_sign * 0.06, y_c, fz_m + 0.15), (0.08, 0.72, 0.78), mats["glass_dark"], parent=parent, collection=col)
+
+    def _add_balcony_bay_x(tag, cx_bay, y_face, out_sign, bay_w, fz_b, full_glazed=False):
+        """Baia de sacada voltada para Norte (-/+) ou Sul (-) com cantos fechados nos dois lados até a parede/pilar."""
+        fz_m = fz_b + floor_h * 0.5
+        add_box(f"{tag}_BackWall", (cx_bay, y_face - out_sign * 0.08, fz_m), (bay_w, 0.22, floor_h - 0.12), mats["apt_dark"], parent=parent, collection=col)
+        add_box(f"{tag}_Doors", (cx_bay, y_face + out_sign * 0.05, fz_m), (bay_w - 0.80, 0.12, floor_h - 0.42), mats["glass_dark"], parent=parent, collection=col)
+        add_box(f"{tag}_DoorMul", (cx_bay, y_face + out_sign * 0.08, fz_m), (0.08, 0.14, floor_h - 0.42), mats["white"], parent=parent, collection=col)
+        # Laje branca saliente + guarda-corpo frontal + retornos fechados nas duas extremidades
+        add_box(f"{tag}_Slab", (cx_bay, y_face + out_sign * 0.68, fz_b + 0.13), (bay_w + 0.20, 1.38, 0.26), mats["white"], parent=parent, collection=col)
+        rail_h = (floor_h - 0.34) if full_glazed else 1.02
+        rail_z = fz_b + 0.26 + rail_h * 0.5
+        add_box(f"{tag}_GlassRail", (cx_bay, y_face + out_sign * 1.32, rail_z), (bay_w + 0.06, 0.06, rail_h), mats["balcony_glass"], parent=parent, collection=col)
+        add_box(f"{tag}_TopRail", (cx_bay, y_face + out_sign * 1.32, fz_b + 1.30), (bay_w + 0.14, 0.09, 0.07), mats["white"], parent=parent, collection=col)
+        for p_frac in (-0.33, 0.0, 0.33):
+            add_box(f"{tag}_Post_{p_frac:+.2f}", (cx_bay + p_frac * bay_w, y_face + out_sign * 1.31, fz_b + 0.78), (0.06, 0.08, 1.02), mats["white"], parent=parent, collection=col)
+        # Retorno lateral nos dois cantos (da parede até o guarda-corpo frontal, sem fresta)
+        for sx_e in (-1.0, 1.0):
+            x_e = cx_bay + sx_e * (bay_w * 0.5)
+            add_box(f"{tag}_SideGlass_{sx_e:+.0f}", (x_e, y_face + out_sign * 0.66, rail_z), (0.06, 1.32, rail_h), mats["balcony_glass"], parent=parent, collection=col)
+            add_box(f"{tag}_SideRail_{sx_e:+.0f}", (x_e, y_face + out_sign * 0.66, fz_b + 1.30), (0.09, 1.38, 0.07), mats["white"], parent=parent, collection=col)
+            add_box(f"{tag}_SidePost_{sx_e:+.0f}", (x_e, y_face + out_sign * 1.31, fz_b + 0.78), (0.08, 0.08, 1.04), mats["white"], parent=parent, collection=col)
+
+    def _add_side_balcony_bay_y(tag, x_face, cy_bay, out_sign, bay_l, fz_b, depth=1.26):
+        """Sacada longitudinal nas fachadas laterais com cantos fechados dos dois lados até a parede/pilar."""
+        fz_m = fz_b + floor_h * 0.5
+        add_box(f"{tag}_BackWall", (x_face - out_sign * 0.08, cy_bay, fz_m), (0.22, bay_l, floor_h - 0.12), mats["apt_dark"], parent=parent, collection=col)
+        add_box(f"{tag}_Doors", (x_face + out_sign * 0.05, cy_bay, fz_m), (0.12, bay_l - 0.80, floor_h - 0.42), mats["glass_dark"], parent=parent, collection=col)
+        add_box(f"{tag}_Slab", (x_face + out_sign * (depth * 0.5), cy_bay, fz_b + 0.13), (depth + 0.04, bay_l + 0.20, 0.26), mats["white"], parent=parent, collection=col)
+        rail_x = x_face + out_sign * (depth - 0.06)
+        add_box(f"{tag}_GlassRail", (rail_x, cy_bay, fz_b + 0.78), (0.06, bay_l + 0.06, 1.02), mats["balcony_glass"], parent=parent, collection=col)
+        add_box(f"{tag}_TopRail", (rail_x, cy_bay, fz_b + 1.30), (0.09, bay_l + 0.14, 0.07), mats["white"], parent=parent, collection=col)
+        for p_frac in (-0.33, 0.0, 0.33):
+            add_box(f"{tag}_Post_{p_frac:+.2f}", (rail_x - out_sign * 0.01, cy_bay + p_frac * bay_l, fz_b + 0.78), (0.08, 0.06, 1.02), mats["white"], parent=parent, collection=col)
+        # Retorno lateral nos dois cantos (fechando o vão entre a parede e o guarda-corpo externo)
+        ret_len = depth - 0.06
+        ret_cx = x_face + out_sign * (ret_len * 0.5)
+        for sy_e in (-1.0, 1.0):
+            y_e = cy_bay + sy_e * (bay_l * 0.5)
+            add_box(f"{tag}_SideGlass_{sy_e:+.0f}", (ret_cx, y_e, fz_b + 0.78), (ret_len, 0.06, 1.02), mats["balcony_glass"], parent=parent, collection=col)
+            add_box(f"{tag}_SideRail_{sy_e:+.0f}", (ret_cx, y_e, fz_b + 1.30), (ret_len + 0.06, 0.09, 0.07), mats["white"], parent=parent, collection=col)
+            add_box(f"{tag}_SidePost_{sy_e:+.0f}", (rail_x - out_sign * 0.01, y_e, fz_b + 0.78), (0.08, 0.08, 1.04), mats["white"], parent=parent, collection=col)
+
+    for tname, tu, tv, tw, td, th, has_solar in towers:
+        # Miolo estrutural em concreto claro off-white ligeiramente recuado para ressaltar molduras e relevos
+        add_box(f"{tname}_Core", (tu, tv, podium_top + th * 0.5), (tw - 0.24, td - 0.24, th), mats["concrete"], parent=parent, collection=col)
+
+        # Pilares externos creme/branco marcando as 4 quinas e molduras verticais dos 5 pavimentos
+        for sx_p in (-1.0, 1.0):
+            px_edge = tu + sx_p * (tw * 0.5 - 0.65)
+            # Moldura sul voltada ao campo
+            add_box(f"{tname}_FrameS_{sx_p:+.0f}", (px_edge, tv - td * 0.5 - 0.55, podium_top + th * 0.5), (1.30, 1.55, th + 0.24), mats["white"], parent=parent, collection=col)
+            # Moldura norte voltada à Gen. Neto
+            add_box(f"{tname}_FrameN_{sx_p:+.0f}", (px_edge, tv + td * 0.5 + 0.45, podium_top + th * 0.5), (1.85, 1.35, th + 0.24), mats["white"], parent=parent, collection=col)
+
+        # Pilares centrais verticais escuros dividindo exatamente em 2 apartamentos por andar (Sul e Norte!)
+        add_box(f"{tname}_CenterPierS", (tu, tv - td * 0.5 - 0.45, podium_top + th * 0.5), (2.20, 1.35, th), mats["apt_dark"], parent=parent, collection=col)
+        add_box(f"{tname}_CenterPierN", (tu, tv + td * 0.5 + 0.55, podium_top + th * 0.5), (1.55, 1.55, th + 0.10), mats["apt_dark"], parent=parent, collection=col)
+        for sx_n in (-1.0, 1.0):
+            add_box(f"{tname}_OuterDarkN_{sx_n:+.0f}", (tu + sx_n * (tw * 0.5 - 2.10), tv + td * 0.5 + 0.55, podium_top + th * 0.5), (1.05, 1.55, th + 0.10), mats["apt_dark"], parent=parent, collection=col)
+
+        # Divisores verticais das sacadas laterais (Oeste, Leste e vão interno!)
+        for sx_side in (-1.0, 1.0):
+            x_s = tu + sx_side * (tw * 0.5)
+            for y_div in (-13.2, -4.4, 4.4, 13.2):
+                add_box(f"{tname}_SidePier_{sx_side:+.0f}_{y_div:.0f}", (x_s + sx_side * 0.56, tv + y_div, podium_top + th * 0.5), (1.26, 0.72, th), mats["apt_dark"], parent=parent, collection=col)
+
+        # 5 pavimentos residenciais completos em TODAS as 4 faces
         for fl in range(num_floors):
             fz_bot = podium_top + fl * floor_h
             fz_mid = fz_bot + floor_h * 0.5
-            for side_v in (-1.0, 1.0):
-                by = tv + side_v * (td * 0.5)
-                # Recessed dark glazing behind balcony
-                add_box(f"{tname}_Glass_{side_v:+.0f}_{fl}", (tu, by + side_v * 0.08, fz_mid), (tw - 1.6, 0.16, floor_h - 0.55), mats["glass_dark"], parent=parent, collection=col)
-                # Projecting horizontal white floor slab
-                add_box(f"{tname}_Slab_{side_v:+.0f}_{fl}", (tu, by + side_v * 0.72, fz_bot + 0.14), (tw + 0.2, 1.45, 0.28), mats["white"], parent=parent, collection=col)
-                # Translucent/light-tinted glass balcony railing + slim top metal rail
-                add_box(f"{tname}_BalcGlass_{side_v:+.0f}_{fl}", (tu, by + side_v * 1.38, fz_bot + 0.72), (tw - 0.6, 0.07, 0.96), mats["balcony_glass"], parent=parent, collection=col)
-                add_box(f"{tname}_BalcTopRail_{side_v:+.0f}_{fl}", (tu, by + side_v * 1.38, fz_bot + 1.22), (tw - 0.4, 0.09, 0.07), mats["white"], parent=parent, collection=col)
-            # Side square windows in neat vertical columns on West side of BOTH towers (visible in 759 R. Dr. João Pessoa photo!)
-            for w_off in (-18.0, -9.0, 0.0, 9.0, 18.0):
-                add_box(f"{tname}_SideWinW_{fl}_{w_off:.0f}", (tu - tw * 0.5 - 0.08, tv + w_off, fz_mid), (0.14, 2.2, 1.45), mats["glass_dark"], parent=parent, collection=col)
-                add_box(f"{tname}_SideFrameW_{fl}_{w_off:.0f}", (tu - tw * 0.5 - 0.05, tv + w_off, fz_mid), (0.08, 2.45, 1.68), mats["white"], parent=parent, collection=col)
 
-        # Vertical framing columns along South & North balcony edges (matching photo!)
-        for col_frac in (-0.48, -0.16, 0.16, 0.48):
-            cx_col = tu + col_frac * tw
-            for side_v in (-1.0, 1.0):
-                by = tv + side_v * (td * 0.5 + 1.28)
-                add_box(f"{tname}_Col_{side_v:+.0f}_{col_frac:.2f}", (cx_col, by, podium_top + th * 0.5), (0.48, 0.48, th), mats["white"], parent=parent, collection=col)
+            # 1) FACHADA SUL (CAMPOS / ARQUIBANCADA NORTE): 2 sacadas por andar fechadas até os pilares!
+            for sx_b in (-1.0, 1.0):
+                bx_s = tu + sx_b * 5.50
+                _add_balcony_bay_x(f"{tname}_South_{fl}_{sx_b:+.0f}", bx_s, tv - td * 0.5, -1.0, 8.90, fz_bot, full_glazed=(fl in (0, 2)))
 
-        # Rooftop solar panel arrays on East Tower (verified in Google Maps satellite!)
-        if has_solar:
-            roof_z = podium_top + th + 0.40
-            for r_i, sy in enumerate(np.arange(tv - td * 0.36, tv + td * 0.36, 4.4)):
-                add_box(f"{tname}_Solar_{r_i}", (tu + 3.5, float(sy), roof_z + 0.45), (tw * 0.62, 2.5, 0.10), mats["solar_panel"], rot_x=math.radians(-16), parent=parent, collection=col, uv_scale=0.35)
+            # 2) FACHADA NORTE (RUA GENERAL NETO): 2 sacadas por andar fechadas até a moldura escura!
+            for sx_b in (-1.0, 1.0):
+                bx_n = tu + sx_b * 4.68
+                _add_balcony_bay_x(f"{tname}_North_{fl}_{sx_b:+.0f}", bx_n, tv + td * 0.5, +1.0, 7.88, fz_bot, full_glazed=(fl == 4))
+
+            # 3) FACHADA EXTERNA (JOÃO PESSOA para Tower_West / JUSCELINO para Tower_East): janelas nas pontas + sacada central fechada nos cantos!
+            ext_sign = -1.0 if tname == "Tower_West" else +1.0
+            x_ext = tu + ext_sign * (tw * 0.5)
+            _add_side_window_cluster(f"{tname}_ExtWinN_{fl}", x_ext, tv + td * 0.5 - 6.6, fz_mid, ext_sign, 7.6)
+            _add_side_window_cluster(f"{tname}_ExtWinS_{fl}", x_ext, tv - td * 0.5 + 6.6, fz_mid, ext_sign, 7.6)
+            for cy_sb in (-8.8, 0.0, 8.8):
+                _add_side_balcony_bay_y(f"{tname}_ExtBalc_{fl}_{cy_sb:.0f}", x_ext, tv + cy_sb, ext_sign, 8.16, fz_bot)
+
+            # 4) FACHADA INTERNA DO VÃO CENTRAL (uma torre olhando para a outra): janelas nas pontas + sacadas centrais fechadas nos cantos!
+            int_sign = +1.0 if tname == "Tower_West" else -1.0
+            x_int = tu + int_sign * (tw * 0.5)
+            _add_side_window_cluster(f"{tname}_IntWinN_{fl}", x_int, tv + td * 0.5 - 6.8, fz_mid, int_sign, 7.2)
+            _add_side_window_cluster(f"{tname}_IntWinS_{fl}", x_int, tv - td * 0.5 + 6.8, fz_mid, int_sign, 7.2)
+            for cy_ib in (-8.8, 0.0, 8.8):
+                _add_side_balcony_bay_y(f"{tname}_IntBalc_{fl}_{cy_ib:.0f}", x_int, tv + cy_ib, int_sign, 8.16, fz_bot, depth=0.85)
+
+        # Terraço comum dos moradores voltado ao estádio + parapeito de vidro + chaminés + grande caixa d'água de concreto (Imagens 1 e 2)
+        roof_z = podium_top + th
+        z_deck = roof_z + 0.32
+        add_box(f"{tname}_RoofSlab", (tu, tv - 0.65, roof_z + 0.16), (tw + 0.4, td + 1.55, 0.32), mats["white"], parent=parent, collection=col)
+        # Piso claro do terraço aberto de convivência ao sul (y = -27.95 .. -17.50) e manta escura na cobertura técnica norte
+        add_box(f"{tname}_TerraceFloor", (tu, tv - 22.725, z_deck + 0.02), (tw - 0.40, 10.45, 0.04), mats["concrete_weathered"], parent=parent, collection=col)
+        add_box(f"{tname}_RoofDeck", (tu, tv + 4.50, z_deck + 0.015), (tw - 0.60, 44.00, 0.03), mats["concrete_dark"], parent=parent, collection=col)
+
+        # Pilares brancos nas quinas frontais + mureta + parapeito de vidro dividido pela chaminé central sul
+        ry_south_rail = tv - td * 0.5 - 1.32  # tv - 28.02 (alinhado às sacadas sul)
+        for sx_c in (-1.0, 1.0):
+            add_box(f"{tname}_TerraceCornerPier_{sx_c:+.0f}", (tu + sx_c * (tw * 0.5 - 0.65), ry_south_rail, z_deck + 0.59), (1.30, 0.34, 1.18), mats["white"], parent=parent, collection=col)
+
+        # Chaminé central na frente sul do terraço com dutos duplos pretos + chapéus (Imagem 1)
+        ch_sy = tv - td * 0.5 - 0.85
+        add_box(f"{tname}_SouthChimneyShaft", (tu, ch_sy, z_deck + 1.28), (1.70, 1.05, 2.56), mats["concrete"], parent=parent, collection=col)
+        add_box(f"{tname}_SouthChimneyCap", (tu, ch_sy, z_deck + 2.60), (1.84, 1.18, 0.09), mats["concrete_dark"], parent=parent, collection=col)
+        for sx_f in (-0.34, 0.34):
+            add_cylinder(f"{tname}_SouthFlue_{sx_f:+.2f}", (tu + sx_f, ch_sy, z_deck + 3.08), 0.16, 0.88, mats["apt_dark"], 10, parent=parent, collection=col)
+            add_cylinder(f"{tname}_SouthFlueCap_{sx_f:+.2f}", (tu + sx_f, ch_sy, z_deck + 3.55), 0.25, 0.09, mats["black"], 10, parent=parent, collection=col)
+
+        # Parapeito envidraçado frontal esquerdo e direito (flanqueando a chaminé central para visão dos torcedores)
+        for sx_p in (-1.0, 1.0):
+            seg_cx = tu + sx_p * 5.375
+            seg_w = 8.95
+            add_box(f"{tname}_TerraceCurbS_{sx_p:+.0f}", (seg_cx, ry_south_rail, z_deck + 0.11), (seg_w, 0.20, 0.22), mats["white"], parent=parent, collection=col)
+            add_box(f"{tname}_TerraceGlassS_{sx_p:+.0f}", (seg_cx, ry_south_rail, z_deck + 0.68), (seg_w, 0.06, 0.92), mats["balcony_glass"], parent=parent, collection=col)
+            add_box(f"{tname}_TerraceRailS_{sx_p:+.0f}", (seg_cx, ry_south_rail, z_deck + 1.16), (seg_w + 0.04, 0.09, 0.07), mats["white"], parent=parent, collection=col)
+            for p_off in (-3.2, -1.1, 1.1, 3.2):
+                add_box(f"{tname}_TerracePostS_{sx_p:+.0f}_{p_off:+.1f}", (seg_cx + p_off, ry_south_rail, z_deck + 0.68), (0.06, 0.08, 0.96), mats["white"], parent=parent, collection=col)
+
+        # Retorno do parapeito de vidro nas laterais oeste/leste do terraço aberto + platibanda sólida no restante do telhado
+        for sx_side in (-1.0, 1.0):
+            rx_edge = tu + sx_side * (tw * 0.5 - 0.10)
+            add_box(f"{tname}_TerraceCurbSide_{sx_side:+.0f}", (rx_edge, tv - 22.68, z_deck + 0.11), (0.20, 10.60, 0.22), mats["white"], parent=parent, collection=col)
+            add_box(f"{tname}_TerraceGlassSide_{sx_side:+.0f}", (rx_edge, tv - 22.68, z_deck + 0.68), (0.06, 10.50, 0.92), mats["balcony_glass"], parent=parent, collection=col)
+            add_box(f"{tname}_TerraceRailSide_{sx_side:+.0f}", (rx_edge, tv - 22.68, z_deck + 1.16), (0.09, 10.64, 0.07), mats["white"], parent=parent, collection=col)
+            for py_s in (-25.8, -22.7, -19.6):
+                add_box(f"{tname}_TerracePostSide_{sx_side:+.0f}_{py_s:.0f}", (rx_edge, tv + py_s, z_deck + 0.68), (0.08, 0.06, 0.96), mats["white"], parent=parent, collection=col)
+            # Platibanda perimetral baixa nas laterais norte/centro (Imagem 2)
+            add_box(f"{tname}_RoofParapetSide_{sx_side:+.0f}", (rx_edge, tv + 4.65, z_deck + 0.31), (0.26, 44.10, 0.62), mats["white"], parent=parent, collection=col)
+            add_box(f"{tname}_RoofParapetCapSide_{sx_side:+.0f}", (rx_edge, tv + 4.65, z_deck + 0.65), (0.30, 44.16, 0.06), mats["apt_dark"], parent=parent, collection=col)
+        add_box(f"{tname}_RoofParapetNorth", (tu, tv + td * 0.5 - 0.10, z_deck + 0.31), (tw + 0.10, 0.26, 0.62), mats["white"], parent=parent, collection=col)
+        add_box(f"{tname}_RoofParapetCapNorth", (tu, tv + td * 0.5 - 0.10, z_deck + 0.65), (tw + 0.16, 0.30, 0.06), mats["apt_dark"], parent=parent, collection=col)
+
+        # Área social do terraço: cobertura branca/pergolado gourmet + bancada + bancos + portas de acesso
+        add_box(f"{tname}_TerracePergola", (tu, tv - 18.30, z_deck + 2.62), (12.80, 2.65, 0.16), mats["white"], parent=parent, collection=col)
+        for sx_col in (-5.8, -2.0, 2.0, 5.8):
+            add_box(f"{tname}_TerracePergolaPost_{sx_col:+.1f}", (tu + sx_col, tv - 19.45, z_deck + 1.30), (0.14, 0.14, 2.60), mats["apt_dark"], parent=parent, collection=col)
+        add_box(f"{tname}_TerraceCounter", (tu, tv - 18.45, z_deck + 0.48), (4.60, 0.78, 0.96), mats["concrete_dark"], parent=parent, collection=col)
+        add_box(f"{tname}_TerraceCounterTop", (tu, tv - 18.45, z_deck + 0.98), (4.72, 0.88, 0.06), mats["white"], parent=parent, collection=col)
+        for sx_b in (-5.4, 5.4):
+            add_box(f"{tname}_TerraceBench_{sx_b:+.1f}", (tu + sx_b, tv - 24.40, z_deck + 0.22), (3.40, 0.62, 0.44), mats["concrete_dark"], parent=parent, collection=col)
+            add_box(f"{tname}_TerraceBenchWood_{sx_b:+.1f}", (tu + sx_b, tv - 24.40, z_deck + 0.46), (3.44, 0.66, 0.06), mats["wood_timber"], parent=parent, collection=col)
+            add_box(f"{tname}_TerraceDoorFrm_{sx_b:+.1f}", (tu + sx_b * 0.82, tv - 17.02, z_deck + 1.12), (1.35, 0.12, 2.24), mats["apt_dark"], parent=parent, collection=col)
+            add_box(f"{tname}_TerraceDoorGls_{sx_b:+.1f}", (tu + sx_b * 0.82, tv - 17.04, z_deck + 1.12), (1.12, 0.14, 2.08), mats["glass_dark"], parent=parent, collection=col)
+
+        # GRANDE ESTRUTURA DE CONCRETO (CAIXA D'ÁGUA / CASA DE MÁQUINAS — Imagens 1 e 2)
+        wt_w, wt_d, wt_h = 14.20, 14.40, 4.65
+        wt_cy = tv - 9.80  # y = tv - 17.00 .. tv - 2.60
+        add_box(f"{tname}_WaterTankBlock", (tu, wt_cy, z_deck + wt_h * 0.5), (wt_w, wt_d, wt_h), mats["concrete_dark"], parent=parent, collection=col)
+        add_box(f"{tname}_WaterTankCoping", (tu, wt_cy, z_deck + wt_h + 0.11), (wt_w + 0.24, wt_d + 0.24, 0.22), mats["concrete_weathered"], parent=parent, collection=col)
+        # Venezianas horizontais recuadas + pingadeiras de concreto na face sul (visíveis atrás da chaminé na Imagem 1)
+        for sx_v in (-4.10, 4.10):
+            add_box(f"{tname}_WaterTankVent_{sx_v:+.1f}", (tu + sx_v, tv - 17.02, z_deck + 2.98), (3.20, 0.10, 0.84), mats["apt_dark"], parent=parent, collection=col)
+            add_box(f"{tname}_WaterTankHood_{sx_v:+.1f}", (tu + sx_v, tv - 17.20, z_deck + 3.47), (3.48, 0.42, 0.14), mats["concrete_weathered"], parent=parent, collection=col)
+
+        # Chaminé norte junto à Gen. Neto + blocos técnicos / dutos na cobertura norte (Imagem 2)
+        ch_nx = tu + (-2.4 if tu < 0.0 else 2.4)
+        ch_ny = tv + td * 0.44
+        add_box(f"{tname}_NorthChimneyShaft", (ch_nx, ch_ny, z_deck + 1.00), (1.35, 0.72, 2.00), mats["concrete_weathered"], parent=parent, collection=col)
+        for cx_flue in (-0.28, 0.28):
+            add_cylinder(f"{tname}_NorthFlue_{cx_flue:+.2f}", (ch_nx + cx_flue, ch_ny, z_deck + 2.26), 0.14, 0.56, mats["apt_dark"], 8, parent=parent, collection=col)
+            add_cylinder(f"{tname}_NorthFlueCap_{cx_flue:+.2f}", (ch_nx + cx_flue, ch_ny, z_deck + 2.56), 0.22, 0.07, mats["black"], 8, parent=parent, collection=col)
+        for vy_idx, vy_u in enumerate((tv + 2.8, tv + 8.6, tv + 14.4, tv + 20.2)):
+            for sx_u in (-4.4, 4.4):
+                add_box(f"{tname}_RoofVentBox_{vy_idx}_{sx_u:+.1f}", (tu + sx_u, vy_u, z_deck + 0.36), (1.15, 0.85, 0.68), mats["concrete_dark"], parent=parent, collection=col)
+                add_box(f"{tname}_RoofVentCap_{vy_idx}_{sx_u:+.1f}", (tu + sx_u, vy_u, z_deck + 0.72), (1.22, 0.92, 0.06), mats["concrete_weathered"], parent=parent, collection=col)
 
 
 def build_gas_station_ne(mats, col):
     """
-    Real NE Corner RodOil Gas Station (1533 Av. JK — Street View jul. de 2026!):
-    Occupies the entire trapezoidal NE corner lot (u in [8.0, 37.88], v in [106.5, 137.4]):
-    - Full-forecourt corner trapezoidal canopy with red fascia, yellow bottom stripe, raised white RodOil center signs & white columns
-    - 4 fuel islands with tall yellow support arches/shrouds, numbered badges & red/black dispensers + overhead promo banners
-    - Dark-glass convenience store & white backdrop wall with red RodOil billboard along West/South lot edge + Morales boundary wall
-    - NE corner curved green grass island, tall sculpted white/red RodOil price totem & A-frame price boards
+    Real NE Corner RodOil Gas Station (1533 Av. JK / 15-61 R. Gen. Neto — Street View):
+    - Curb-cut driveway access ramps from Rua General Neto and Av. JK / Xavier Ferreira
+    - White backdrop wall with red/yellow RodOil billboard & NW palm planter + dark Morales wall
+    - 3-zone convenience store: West white wing w/ red alcove, center black-mullioned glass storefront,
+      SE street-corner glass pavilion w/ raised 3-step black deck & outdoor tables
+    - Full-forecourt canopy with red/gold/white RodOil fascia signs, white columns & SE corner tie-in
+    - 4 fuel islands (4, 3, 2 along North + 1 forward SE) with sculpted yellow/red arches, numbered badges & multi-hose dispensers
+    - NE curbed grass corner island with RodOil price totem, lime-green Saque e Pague kiosk & corner price boards
     """
     wx, wy = local_to_world(19.0, 118.5)
     parent = bpy.data.objects.new("Posto_RodOil_NE", None)
@@ -3250,74 +3947,330 @@ def build_gas_station_ne(mats, col):
     _gn_s0, _gn_s1 = _off_seg(_gn_pts[2], _gn_pts[3], -7.65)
     _xf_w0, _xf_w1 = _off_seg(_xf_pts[1], _xf_pts[2], -11.05)
     posto_ne = _ix2(_gn_s0, _gn_s1, _xf_w0, _xf_w1)
-    posto_nw = local_to_world(8.0, 137.0)
-    posto_sw = local_to_world(8.0, 106.5)
-    _se_ref_a, _se_b = local_to_world(8.0, 106.5), local_to_world(45.0, 106.5)
+    posto_nw = local_to_world(-1.0, 137.1)
+    posto_sw = local_to_world(-1.0, 106.5)
+    _se_ref_a, _se_b = local_to_world(-1.0, 106.5), local_to_world(45.0, 106.5)
     _xf_w2a, _xf_w2b = _off_seg(_xf_pts[2], _xf_pts[3], -11.05)
     posto_se = _ix2(_se_ref_a, _se_b, _xf_w2a, _xf_w2b)
     add_polygon_prism("Posto_Pad", [posto_sw, posto_se, posto_ne, posto_nw], 0.0, 0.150, mats["concrete"], collection=col)
 
-    # Local helper (rel coords centered at (19.0, 118.5))
     def u_east_rel(v_abs):
         return (24.87 + ((137.4 - v_abs) / 30.9) * (37.88 - 24.87)) - 19.0
 
-    # 1. FULL-LOT WHITE REAR BACKDROP WALL (against Complex_Podium) + SOUTH MORALES DIVIDER + CONVENIENCE STORE
-    # Parede branca traseira colada ao Complex_Podium com painel publicitário vermelho RodOil (visível atrás das bombas!)
-    add_box("Posto_WhiteBackWall", (-11.35, 5.8, 3.20), (0.35, 29.2, 6.40), mats["white"], parent=parent, collection=col)
-    add_box("Posto_SouthMoralesWall", (3.8, -11.85, 1.85), (29.8, 0.35, 3.70), mats["apt_dark"], parent=parent, collection=col)
-    add_box("Posto_PromoBoardBg", (-11.10, 7.8, 3.45), (0.14, 9.2, 2.25), mats["red_brasil"], parent=parent, collection=col)
-    add_box("Posto_PromoBoardTrim", (-11.06, 7.8, 2.40), (0.16, 9.2, 0.22), mats["yellow_stair"], parent=parent, collection=col)
-    add_3d_text("Posto_PromoTxt", "RodOil  COMBUSTIVEIS", (-10.98, 7.8, 3.55), (math.pi / 2.0, 0.0, math.pi / 2.0), 0.62, mats["white"], extrude=0.02, parent=parent, collection=col)
+    # 0. RAMPAS REBAIXADAS DE ACESSO DE VEÍCULOS (Av. JK / Xavier Ferreira Leste & Rua General Neto Norte)
+    def add_curb_driveway_ramp(tag, p_asph0, p_asph1, dir_in, depth_curb=0.72, z_low=0.020, z_high=0.150):
+        """Sloped concrete driveway apron from street asphalt (z_low) up to sidewalk/lot level (z_high)."""
+        dx, dy = p_asph1[0] - p_asph0[0], p_asph1[1] - p_asph0[1]
+        rlen = math.hypot(dx, dy)
+        ux, uy = dx / rlen, dy / rlen
+        # Wing tapers (0.45m at each side edge) + main flat driveway apron
+        nx_in, ny_in = dir_in
+        a0 = p_asph0
+        a1 = p_asph1
+        b1 = (a1[0] + nx_in * depth_curb, a1[1] + ny_in * depth_curb)
+        b0 = (a0[0] + nx_in * depth_curb, a0[1] + ny_in * depth_curb)
+        mesh = bpy.data.meshes.new(tag)
+        obj = bpy.data.objects.new(tag, mesh)
+        col.objects.link(obj)
+        bm = bmesh.new()
+        v_a0 = bm.verts.new((a0[0], a0[1], z_low))
+        v_a1 = bm.verts.new((a1[0], a1[1], z_low))
+        v_b1 = bm.verts.new((b1[0], b1[1], z_high))
+        v_b0 = bm.verts.new((b0[0], b0[1], z_high))
+        vb_a0 = bm.verts.new((a0[0], a0[1], 0.0))
+        vb_a1 = bm.verts.new((a1[0], a1[1], 0.0))
+        vb_b1 = bm.verts.new((b1[0], b1[1], 0.0))
+        vb_b0 = bm.verts.new((b0[0], b0[1], 0.0))
+        bm.faces.new((v_a0, v_a1, v_b1, v_b0))
+        bm.faces.new((v_a0, v_b0, vb_b0, vb_a0))
+        bm.faces.new((v_b1, v_a1, vb_a1, vb_b1))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm.to_mesh(mesh)
+        bm.free()
+        obj.data.materials.append(mats["concrete"])
+        # Sidewalk paver strips leading onto the forecourt
+        paver_in = (nx_in * 1.15, ny_in * 1.15)
+        add_polygon_prism(f"{tag}_Apron", [b0, b1, (b1[0] + paver_in[0], b1[1] + paver_in[1]), (b0[0] + paver_in[0], b0[1] + paver_in[1])], 0.01, z_high + 0.004, mats["sidewalk"], collection=col)
+        # Visual tapered concrete cheek triangles at left & right of ramp (ux, uy along edge)
+        for sign_w, pt_e, pt_in in ((-1.0, a0, b0), (1.0, a1, b1)):
+            w_pt = (pt_in[0] + ux * sign_w * 0.42, pt_in[1] + uy * sign_w * 0.42)
+            w_a = (pt_e[0] + ux * sign_w * 0.42, pt_e[1] + uy * sign_w * 0.42)
+            add_polygon_prism(f"{tag}_Wing_{sign_w:+.0f}", [pt_e, w_a, w_pt, pt_in], 0.0, z_high, mats["concrete_weathered"], collection=col)
 
-    # Loja de conveniência ampla (ala oeste-sul: u = 8.2..16.2 -> rel x = -10.8..-2.8, v = 107..122 -> rel y = -11.5..+3.5)
-    store_w, store_d, store_h = 7.8, 14.8, 4.35
-    store_cx, store_cy = -7.0, -4.1
-    add_box("Posto_ShopBody", (store_cx, store_cy, store_h * 0.5), (store_w, store_d, store_h), mats["apt_dark"], parent=parent, collection=col)
-    add_box("Posto_ShopGlass", (store_cx + store_w * 0.5 + 0.02, store_cy, 1.65), (0.12, store_d - 1.2, 2.80), mats["glass_dark"], parent=parent, collection=col)
-    for mi in range(5):
-        my = store_cy - (store_d - 1.4) * 0.5 + mi * ((store_d - 1.4) / 4.0)
-        add_box(f"Posto_ShopMullion_{mi}", (store_cx + store_w * 0.5 + 0.04, my, 1.65), (0.16, 0.12, 2.84), mats["black"], parent=parent, collection=col)
-    add_box("Posto_ShopFasciaWhite", (store_cx + 0.4, store_cy, 3.85), (store_w + 1.0, store_d + 0.4, 0.72), mats["white"], parent=parent, collection=col)
-    add_box("Posto_ShopFasciaRed", (store_cx + 0.42, store_cy, 3.85), (store_w + 1.04, store_d + 0.44, 0.36), mats["red_brasil"], parent=parent, collection=col)
-    add_box("Posto_Deck", (store_cx + store_w * 0.5 + 1.15, store_cy - 1.5, 0.24), (2.2, 8.6, 0.28), mats["concrete_dark"], parent=parent, collection=col)
-    for tx_off in (-2.6, 0.2, 3.0):
-        ty = store_cy - 1.5 + tx_off
-        add_box(f"Posto_TableTop_{tx_off:.1f}", (store_cx + store_w * 0.5 + 1.15, ty, 0.96), (0.85, 1.30, 0.08), mats["wood_timber"], parent=parent, collection=col)
-        add_box(f"Posto_TableLeg_{tx_off:.1f}", (store_cx + store_w * 0.5 + 1.15, ty, 0.64), (0.72, 0.14, 0.58), mats["steel_dark"], parent=parent, collection=col)
+    # Rampa Leste (Av. JK / Xavier Ferreira, v = 114.8..124.0): meio-fio rebaixado + travessia até o pátio
+    _xf_c0, _xf_c1 = _off_seg(_xf_pts[1], _xf_pts[2], -4.60)
+    _xf_dx, _xf_dy = _xf_c1[0] - _xf_c0[0], _xf_c1[1] - _xf_c0[1]
+    _xf_l = math.hypot(_xf_dx, _xf_dy)
+    _xf_in = (_xf_dy / _xf_l, -_xf_dx / _xf_l)  # points West into sidewalk & Posto
+    def _xf_edge_at_v(v_q):
+        w_t = local_to_world(35.0, v_q)
+        return _ix2(_xf_c0, _xf_c1, w_t, local_to_world(45.0, v_q))
+    add_curb_driveway_ramp("Posto_Ramp_East", _xf_edge_at_v(114.9), _xf_edge_at_v(123.9), _xf_in, depth_curb=0.88)
 
-    # 2. FULL-FORECOURT TRAPEZOIDAL CANOPY (cobrindo praticamente todo o pátio entre Rua General Neto e Av. JK!)
-    can_z_bot, can_z_top = 5.15, 6.12
+    # Rampa Norte (Rua General Neto, u = 11.4..22.2): meio-fio rebaixado direto para as bombas 2, 3, 4
+    _gn_c0, _gn_c1 = _off_seg(_gn_pts[2], _gn_pts[3], -5.00)
+    _gn_dx, _gn_dy = _gn_c1[0] - _gn_c0[0], _gn_c1[1] - _gn_c0[1]
+    _gn_l = math.hypot(_gn_dx, _gn_dy)
+    _gn_in = (_gn_dy / _gn_l, -_gn_dx / _gn_l)  # points South into sidewalk & Posto
+    def _gn_edge_at_u(u_q):
+        w_t = local_to_world(u_q, 136.0)
+        return _ix2(_gn_c0, _gn_c1, w_t, local_to_world(u_q, 148.0))
+    add_curb_driveway_ramp("Posto_Ramp_North", _gn_edge_at_u(22.2), _gn_edge_at_u(3.5), _gn_in, depth_curb=0.88)
+
+    # 1. PAREDE BRANCA DO FUNDO (OESTE colada ao Studio Xavante em u=-0.8), MURO MORALES (SUL) & LOJA AMPLIADA
+    add_box("Posto_WhiteBackWall", (-19.8, 3.30, 3.20), (0.38, 30.6, 6.40), mats["white"], parent=parent, collection=col)
+    add_box("Posto_SouthMoralesWall", (-0.5, -12.0, 1.85), (38.6, 0.35, 3.70), mats["apt_dark"], parent=parent, collection=col)
+    # Painel publicitário horizontal amarelo/vermelho RodOil na parede branca (atrás da Ilha 4!)
+    add_box("Posto_PromoBoardBg", (-19.54, 2.5, 3.15), (0.14, 10.0, 2.15), mats["red_brasil"], parent=parent, collection=col)
+    add_box("Posto_PromoBoardGold", (-19.50, 2.5, 4.02), (0.16, 10.0, 0.42), mats["gold_accent"], parent=parent, collection=col)
+    add_box("Posto_PromoBoardTrim", (-19.50, 2.5, 2.18), (0.16, 10.0, 0.22), mats["yellow_stair"], parent=parent, collection=col)
+    add_3d_text("Posto_PromoTxt", "RodOil  COMBUSTIVEIS", (-19.40, 2.5, 3.12), (math.pi / 2.0, 0.0, math.pi / 2.0), 0.58, mats["white"], extrude=0.02, parent=parent, collection=col)
+
+    # 1A) Ala Oeste da Loja = Garagem / Box Aberto sem porta/portão (u = -0.4..+7.6 -> rel x = -19.4..-11.4, v = 106.7..112.8 -> rel y = -11.8..-5.7)
+    # Vão livre frontal de 4.20m x 3.10m (x = -17.50..-13.30, z = 0.15..3.25) para entrada franca de veículos (sem porta, portão ou canteiro)
+    gx0, gx1 = -19.40, -11.40
+    gy0, gy1 = -11.80, -5.70
+    gw_tot, gd_tot, gh_tot = gx1 - gx0, gy1 - gy0, 4.56
+    g_wall_t = 0.38
+    g_open_w, g_open_h = 4.20, 3.25
+    g_cx = 0.5 * (gx0 + gx1)
+    g_ox0, g_ox1 = g_cx - g_open_w * 0.5, g_cx + g_open_w * 0.5
+    # Paredes laterais, parede dos fundos e teto oco da garagem
+    add_box("Posto_StoreWest_WallW", (gx0 + g_wall_t * 0.5, (gy0 + gy1) * 0.5, gh_tot * 0.5), (g_wall_t, gd_tot, gh_tot), mats["white"], parent=parent, collection=col)
+    add_box("Posto_StoreWest_WallE", (gx1 - g_wall_t * 0.5, (gy0 + gy1) * 0.5, gh_tot * 0.5), (g_wall_t, gd_tot, gh_tot), mats["white"], parent=parent, collection=col)
+    add_box("Posto_StoreWest_WallBack", (g_cx, gy0 + g_wall_t * 0.5, gh_tot * 0.5), (gw_tot - 2 * g_wall_t, g_wall_t, gh_tot), mats["white"], parent=parent, collection=col)
+    add_box("Posto_StoreWest_Roof", (g_cx, (gy0 + gy1) * 0.5, gh_tot - 0.16), (gw_tot - 0.16, gd_tot - 0.16, 0.30), mats["concrete_dark"], parent=parent, collection=col)
+    add_box("Posto_StoreWest_RoofTrimN", (g_cx, gy1 - 0.06, gh_tot - 0.06), (gw_tot, 0.12, 0.14), mats["white"], parent=parent, collection=col)
+    add_box("Posto_StoreWest_RoofTrimW", (gx0 + 0.06, (gy0 + gy1) * 0.5, gh_tot - 0.06), (0.12, gd_tot, 0.14), mats["white"], parent=parent, collection=col)
+    add_box("Posto_StoreWest_RoofTrimS", (g_cx, gy0 + 0.06, gh_tot - 0.06), (gw_tot, 0.12, 0.14), mats["white"], parent=parent, collection=col)
+    # Piso interno nivelado ao pátio (z = 0.15)
+    add_box("Posto_StoreWest_Floor", (g_cx, (gy0 + g_wall_t + gy1) * 0.5, 0.08), (gw_tot - 2 * g_wall_t, gd_tot - g_wall_t, 0.148), mats["concrete_dark"], parent=parent, collection=col)
+    # Parede frontal com abertura livre (pilares Leste/Oeste + verga superior)
+    pier_w = g_ox0 - gx0
+    add_box("Posto_StoreWest_PierW", (gx0 + pier_w * 0.5, gy1 - g_wall_t * 0.5, gh_tot * 0.5), (pier_w, g_wall_t, gh_tot), mats["white"], parent=parent, collection=col)
+    add_box("Posto_StoreWest_PierE", (gx1 - pier_w * 0.5, gy1 - g_wall_t * 0.5, gh_tot * 0.5), (pier_w, g_wall_t, gh_tot), mats["white"], parent=parent, collection=col)
+    add_box("Posto_StoreWest_Header", (g_cx, gy1 - g_wall_t * 0.5, (g_open_h + gh_tot) * 0.5), (g_open_w, g_wall_t, gh_tot - g_open_h), mats["white"], parent=parent, collection=col)
+    # Faixa superior vermelha RodOil (somente acima do vão / contornando as paredes sem fechar o vão)
+    add_box("Posto_StoreWest_RedFasciaN", (g_cx, gy1 + 0.01, 4.02), (gw_tot + 0.08, 0.14, 0.56), mats["red_brasil"], parent=parent, collection=col)
+    add_box("Posto_StoreWest_RedFasciaW", (gx0 - 0.01, (gy0 + gy1) * 0.5, 4.02), (0.10, gd_tot + 0.08, 0.56), mats["red_brasil"], parent=parent, collection=col)
+    # Moldura vermelha aberta ao redor da entrada da garagem + luminária interna no teto
+    add_box("Posto_StoreWest_PortalTop", (g_cx, gy1 + 0.10, g_open_h + 0.18), (g_open_w + 0.68, 0.36, 0.36), mats["red_brasil"], parent=parent, collection=col)
+    add_box("Posto_StoreWest_PortalL", (g_ox0 - 0.17, gy1 + 0.10, (0.15 + g_open_h) * 0.5), (0.34, 0.36, g_open_h - 0.15), mats["red_brasil"], parent=parent, collection=col)
+    add_box("Posto_StoreWest_PortalR", (g_ox1 + 0.17, gy1 + 0.10, (0.15 + g_open_h) * 0.5), (0.34, 0.36, g_open_h - 0.15), mats["red_brasil"], parent=parent, collection=col)
+    add_box("Posto_StoreWest_GarageLight", (g_cx, (gy0 + gy1) * 0.5, gh_tot - 0.34), (2.20, 0.45, 0.05), mats["lamp"], parent=parent, collection=col)
+
+    # 1B) Fachada envidraçada ampliada da Loja de Conveniência (rel x = -11.40..+8.60, rel y = -11.8..-5.7, com porta automática em +0.50..+2.90)
+    sc_cx, sc_cy, sc_w, sc_d, sc_h = -1.4, -8.75, 20.0, 6.1, 4.45
+    sx0, sx1 = sc_cx - sc_w * 0.5, sc_cx + sc_w * 0.5  # -11.40 .. +8.60
+    sy0, sy1 = sc_cy - sc_d * 0.5, sc_cy + sc_d * 0.5  # -11.80 .. -5.70
+    door_x0, door_x1, door_h = 0.50, 2.90, 2.55
+    door_cx = 0.5 * (door_x0 + door_x1)  # +1.70 (u = 20.70, alinhado à porta automática deslizante!)
+
+    # Piso nivelado ao pátio (z=0.152), parede dos fundos (Sul) e teto/forro oco da loja
+    add_box("Posto_ShopFloor", (sc_cx, sc_cy + 0.16, 0.08), (sc_w, sc_d - 0.24, 0.148), mats["sidewalk"], parent=parent, collection=col)
+    add_box("Posto_ShopWallBackOut", (sc_cx, sy0 + 0.14, sc_h * 0.5), (sc_w, 0.28, sc_h), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Posto_ShopWallBackIn", (sc_cx, sy0 + 0.34, sc_h * 0.5), (sc_w - 0.25, 0.14, sc_h - 0.10), mats["white"], parent=parent, collection=col)
+    add_box("Posto_ShopWallW", (sx0 + 0.12, sc_cy, sc_h * 0.5), (0.24, sc_d, sc_h), mats["white"], parent=parent, collection=col)
+    add_box("Posto_ShopRoof", (sc_cx, sc_cy, sc_h - 0.14), (sc_w, sc_d, 0.28), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Posto_ShopCeiling", (sc_cx, sc_cy + 0.14, 4.14), (sc_w - 0.10, sc_d - 0.32, 0.08), mats["white"], parent=parent, collection=col)
+    for lx_shop in (-7.4, -2.8, 1.7, 5.8):
+        add_box(f"Posto_ShopLED_{lx_shop:.1f}", (lx_shop, sc_cy + 0.3, 4.08), (2.20, 0.55, 0.05), mats["lamp"], parent=parent, collection=col)
+
+    # Peitoris baixos esquerdo/direito + verga superior da fachada (vão rx = +0.50..+2.90 fica 100% aberto até z=2.55!)
+    lw_w, rw_w = door_x0 - sx0, sx1 - door_x1
+    lw_cx, rw_cx = sx0 + lw_w * 0.5, door_x1 + rw_w * 0.5
+    add_box("Posto_ShopSillL", (lw_cx, sy1 - 0.10, 0.21), (lw_w, 0.24, 0.42), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Posto_ShopSillR", (rw_cx, sy1 - 0.10, 0.21), (rw_w, 0.24, 0.42), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Posto_ShopTopBand", (sc_cx, sy1 - 0.10, 3.88), (sc_w, 0.24, 1.15), mats["apt_dark"], parent=parent, collection=col)
+
+    # Vitrines fumê esquerda e direita + bandeira de vidro acima da porta automática dupla
+    add_box("Posto_ShopGlassL", (lw_cx, sy1 + 0.02, 1.86), (lw_w - 0.28, 0.08, 2.88), mats["smoked_glass"], parent=parent, collection=col)
+    add_box("Posto_ShopGlassR", (rw_cx, sy1 + 0.02, 1.86), (rw_w - 0.28, 0.08, 2.88), mats["smoked_glass"], parent=parent, collection=col)
+    add_box("Posto_ShopGlassTransom", (door_cx, sy1 + 0.02, 2.96), (door_x1 - door_x0, 0.08, 0.68), mats["smoked_glass"], parent=parent, collection=col)
+    add_box("Posto_ShopDoorHeader", (door_cx, sy1 + 0.03, door_h + 0.06), (door_x1 - door_x0 + 0.16, 0.22, 0.16), mats["black"], parent=parent, collection=col)
+    add_box("Posto_ShopDoorSensor", (door_cx, sy1 + 0.15, door_h + 0.09), (0.38, 0.06, 0.09), mats["steel_dark"], parent=parent, collection=col)
+    add_box("Posto_ShopDoorSensorLED", (door_cx, sy1 + 0.185, door_h + 0.09), (0.06, 0.015, 0.03), mats["lime_green"], parent=parent, collection=col)
+
+    for mx in (-11.10, -9.55, -8.00, -6.45, -4.90, -3.43, -1.97, -0.50, 0.46, 2.94, 3.90, 5.37, 6.83, 8.30):
+        add_box(f"Posto_ShopMullionV_{mx:.2f}", (mx, sy1 + 0.04, 1.86), (0.09, 0.14, 2.94), mats["black"], parent=parent, collection=col)
+    for mz in (1.05, 2.25):
+        add_box(f"Posto_ShopMullionHL_{mz:.2f}", (lw_cx, sy1 + 0.04, mz), (lw_w - 0.24, 0.14, 0.08), mats["black"], parent=parent, collection=col)
+        add_box(f"Posto_ShopMullionHR_{mz:.2f}", (rw_cx, sy1 + 0.04, mz), (rw_w - 0.24, 0.14, 0.08), mats["black"], parent=parent, collection=col)
+
+    # Mobiliário interno da loja de conveniência (balcão de atendimento, geladeiras no fundo e gôndolas laterais deixando corredor central livre!)
+    add_box("Posto_ShopCounterBase", (-7.6, -10.2, 0.60), (4.4, 0.85, 0.90), mats["red_brasil"], parent=parent, collection=col)
+    add_box("Posto_ShopCounterTop", (-7.6, -10.2, 1.09), (4.52, 0.96, 0.08), mats["white"], parent=parent, collection=col)
+    add_box("Posto_ShopCoolerCab", (2.4, -11.05, 1.25), (9.6, 0.72, 2.20), mats["black"], parent=parent, collection=col)
+    add_box("Posto_ShopCoolerIn", (2.4, -10.68, 1.32), (9.2, 0.06, 1.80), mats["white"], parent=parent, collection=col)
+    add_box("Posto_ShopCoolerGlass", (2.4, -10.64, 1.32), (9.2, 0.04, 1.80), mats["smoked_glass"], parent=parent, collection=col)
+    for gx_sh in (-7.6, -3.2, 5.8):
+        add_box(f"Posto_ShopGondola_{gx_sh:.1f}", (gx_sh, -8.3, 0.85), (2.8, 0.75, 1.40), mats["concrete_dark"], parent=parent, collection=col)
+        add_box(f"Posto_ShopGondolaTop_{gx_sh:.1f}", (gx_sh, -8.3, 1.58), (2.86, 0.80, 0.07), mats["red_brasil"], parent=parent, collection=col)
+
+    add_box("Posto_ShopFasciaRed", (sc_cx, sc_cy + sc_d * 0.5 + 0.35, 3.90), (sc_w + 0.2, 0.85, 0.68), mats["red_brasil"], parent=parent, collection=col)
+    add_box("Posto_ShopFasciaWhite", (sc_cx, sc_cy + sc_d * 0.5 + 0.35, 4.38), (sc_w + 0.24, 0.90, 0.32), mats["white"], parent=parent, collection=col)
+    shop_badge = add_plaque_box("Posto_ShopSignBadge", local_to_world(19.0 + door_cx, 118.5 + sc_cy + sc_d * 0.5 + 0.82) + (3.92,), 1.15, 0.04, 0.72, mats["rodoil_logo"], collection=col)
+    shop_badge.rotation_euler = Euler((0.0, 0.0, math.pi - PITCH_AZIMUTH_RAD), "XYZ")
+    # Canteiros verdes em frente à vitrine da loja (com passagem livre central para a porta!)
+    for px_g, pw_g in ((-5.5, 10.4), (5.4, 4.2)):
+        add_box(f"Posto_ShopLawn_{px_g:.1f}", (px_g, -4.85, 0.19), (pw_g, 1.30, 0.12), mats["ground_grass"], parent=parent, collection=col)
+        add_box(f"Posto_ShopLawnCurb_{px_g:.1f}", (px_g, -4.18, 0.19), (pw_g + 0.14, 0.12, 0.14), mats["concrete_weathered"], parent=parent, collection=col)
+
+    # 1C) Pavilhão de esquina SE OCO (integrado à loja!) + Deck elevado + 3 degraus pretos ALINHADOS NO ÂNGULO EXATO DA RUA / XAVABANDA (+22.83°)!
+    street_ang = math.atan2(30.9, -13.01) - math.pi * 0.5  # +22.83° (exatamente paralelo à calçada e à frente da Xavabanda!)
+    st_c, st_s = math.cos(street_ang), math.sin(street_ang)
+    # Em coordenadas relativas de `parent` (centrado em 19.0, 118.5):
+    def u_east_at_rely(ry):
+        return u_east_rel(118.5 + ry)
+
+    pav_x0_rel = 8.6  # junta exatamente na ponta leste de Posto_Shop (1.7 + 13.8*0.5 = 8.6)
+    pav_y0, pav_y1 = -11.8, -5.7  # v = 106.7 (rente ao muro da Xavabanda!) até v = 112.8
+    deck_outer_off = 0.96  # espaço de 0.96m antes da calçada para os 3 degraus
+    deck_depth_u = 2.65
+    pav_poly_rel = [
+        (pav_x0_rel, pav_y0),
+        (u_east_at_rely(pav_y0) - deck_outer_off - deck_depth_u, pav_y0),
+        (u_east_at_rely(pav_y1) - deck_outer_off - deck_depth_u, pav_y1),
+        (pav_x0_rel, pav_y1),
+    ]
+    pav_world_poly = [local_to_world(19.0 + px, 118.5 + py) for px, py in pav_poly_rel]
+    add_polygon_prism("Posto_ShopSE_Floor", pav_world_poly, 0.01, 0.152, mats["sidewalk"], collection=col)
+    add_polygon_prism("Posto_ShopSE_Ceiling", pav_world_poly, 4.10, 4.18, mats["white"], collection=col)
+    add_polygon_prism("Posto_ShopSE_Roof", pav_world_poly, 4.18, sc_h, mats["apt_dark"], collection=col)
+
+    pav_ne_x, pav_ne_y = pav_poly_rel[2]
+    pav_se_x, pav_se_y = pav_poly_rel[1]
+    pav_em_x, pav_em_y = 0.5 * (pav_se_x + pav_ne_x), 0.5 * (pav_se_y + pav_ne_y)
+    pav_elen = math.hypot(pav_ne_x - pav_se_x, pav_ne_y - pav_se_y)
+    pav_n_w = pav_ne_x - pav_x0_rel
+    pav_s_w = pav_se_x - pav_x0_rel
+    # Parede sul dos fundos, peitoril baixo, faixa superior e vitrine fumê translúcida do pavilhão SE
+    add_box("Posto_ShopSE_BackOut", (pav_x0_rel + pav_s_w * 0.5, pav_y0 + 0.14, sc_h * 0.5), (pav_s_w, 0.28, sc_h), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Posto_ShopSE_BackIn", (pav_x0_rel + pav_s_w * 0.5 - 0.10, pav_y0 + 0.34, sc_h * 0.5), (pav_s_w - 0.35, 0.14, sc_h - 0.10), mats["white"], parent=parent, collection=col)
+    add_box("Posto_ShopSE_SillN", (pav_x0_rel + pav_n_w * 0.5, pav_y1 - 0.10, 0.21), (pav_n_w, 0.24, 0.42), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Posto_ShopSE_BandN", (pav_x0_rel + pav_n_w * 0.5, pav_y1 - 0.10, 3.88), (pav_n_w, 0.24, 1.15), mats["apt_dark"], parent=parent, collection=col)
+    add_box("Posto_ShopSE_SillE", (pav_em_x - st_c * 0.10, pav_em_y - st_s * 0.10, 0.21), (0.24, pav_elen, 0.42), mats["apt_dark"], rot_z=street_ang, parent=parent, collection=col)
+    add_box("Posto_ShopSE_BandE", (pav_em_x - st_c * 0.10, pav_em_y - st_s * 0.10, 3.88), (0.24, pav_elen, 1.15), mats["apt_dark"], rot_z=street_ang, parent=parent, collection=col)
+    add_box("Posto_ShopSE_CornerPostNE", (pav_ne_x - 0.08, pav_ne_y - 0.08, sc_h * 0.5), (0.26, 0.26, sc_h), mats["black"], parent=parent, collection=col)
+    add_box("Posto_ShopSE_LED", (pav_x0_rel + pav_n_w * 0.45, sc_cy + 0.3, 4.08), (1.80, 0.55, 0.05), mats["lamp"], parent=parent, collection=col)
+
+    add_box("Posto_ShopSE_GlassE", (pav_em_x + st_c * 0.03, pav_em_y + st_s * 0.03, 1.86), (0.08, pav_elen - 0.25, 2.88), mats["smoked_glass"], rot_z=street_ang, parent=parent, collection=col)
+    for t_mul in np.linspace(-pav_elen * 0.48, pav_elen * 0.48, 5):
+        add_box(f"Posto_ShopSE_MulE_{t_mul:.1f}", (pav_em_x - st_s * float(t_mul) + st_c * 0.05, pav_em_y + st_c * float(t_mul) + st_s * 0.05, 1.86), (0.14, 0.08, 2.94), mats["black"], rot_z=street_ang, parent=parent, collection=col)
+    for mz in (1.05, 2.25):
+        add_box(f"Posto_ShopSE_MulEH_{mz:.2f}", (pav_em_x + st_c * 0.05, pav_em_y + st_s * 0.05, mz), (0.14, pav_elen - 0.15, 0.08), mats["black"], rot_z=street_ang, parent=parent, collection=col)
+    add_box("Posto_ShopSE_GlassN", (pav_x0_rel + pav_n_w * 0.5, pav_y1 + 0.02, 1.86), (pav_n_w - 0.25, 0.08, 2.88), mats["smoked_glass"], parent=parent, collection=col)
+    add_box("Posto_ShopSE_FasciaRedN", (pav_x0_rel + pav_n_w * 0.5, pav_y1 + 0.35, 3.90), (pav_n_w + 0.10, 0.85, 0.68), mats["red_brasil"], parent=parent, collection=col)
+    add_box("Posto_ShopSE_FasciaWhiteN", (pav_x0_rel + pav_n_w * 0.5, pav_y1 + 0.35, 4.38), (pav_n_w + 0.14, 0.90, 0.32), mats["white"], parent=parent, collection=col)
+
+    # Deck elevado trapezoidal alinhado à Xavabanda (Sul) e paralelo à rua (Leste +22.83°!) + 3 degraus paralelos à rua!
+    deck_poly_rel = [
+        (u_east_at_rely(pav_y0) - deck_outer_off - deck_depth_u, pav_y0),
+        (u_east_at_rely(pav_y0) - deck_outer_off, pav_y0),
+        (u_east_at_rely(pav_y1) - deck_outer_off, pav_y1),
+        (u_east_at_rely(pav_y1) - deck_outer_off - deck_depth_u, pav_y1),
+    ]
+    add_polygon_prism("Posto_Deck", [local_to_world(19.0 + px, 118.5 + py) for px, py in deck_poly_rel], 0.15, 0.56, mats["concrete_dark"], collection=col)
+    add_polygon_prism("Posto_DeckRim", [local_to_world(19.0 + px, 118.5 + py) for px, py in deck_poly_rel], 0.54, 0.58, mats["black"], collection=col)
+    for si in range(3):
+        st_z = 0.15 + (si + 1) * 0.105
+        out_s = 0.08 + si * 0.30
+        step_poly_rel = [
+            (u_east_at_rely(pav_y0) - deck_outer_off, pav_y0),
+            (u_east_at_rely(pav_y0) - out_s, pav_y0),
+            (u_east_at_rely(pav_y1) - out_s, pav_y1),
+            (u_east_at_rely(pav_y1) - deck_outer_off, pav_y1),
+        ]
+        add_polygon_prism(f"Posto_DeckStepE_{si}", [local_to_world(19.0 + px, 118.5 + py) for px, py in step_poly_rel], 0.15, st_z, mats["black"], collection=col)
+    # 3 jogos de mesas e banquetas alinhados ao ângulo da rua sobre o deck (sem pessoas!)
+    deck_mid_y = 0.5 * (pav_y0 + pav_y1)
+    deck_mid_x = u_east_at_rely(deck_mid_y) - deck_outer_off - deck_depth_u * 0.5
+    for tx_off in (-1.80, 0.0, 1.80):
+        tb_x = deck_mid_x - st_s * tx_off
+        tb_y = deck_mid_y + st_c * tx_off
+        add_box(f"Posto_TableTop_{tx_off:.1f}", (tb_x, tb_y, 1.24), (0.82, 0.92, 0.06), mats["wood_timber"], rot_z=street_ang, parent=parent, collection=col)
+        add_box(f"Posto_TableLeg_{tx_off:.1f}", (tb_x, tb_y, 0.90), (0.14, 0.14, 0.66), mats["steel_dark"], rot_z=street_ang, parent=parent, collection=col)
+        for sx_c in (-0.58, 0.58):
+            ch_x = tb_x + st_c * sx_c
+            ch_y = tb_y + st_s * sx_c
+            add_box(f"Posto_ChairSeat_{tx_off:.1f}_{sx_c:+.1f}", (ch_x, ch_y, 0.98), (0.36, 0.40, 0.05), mats["wood_timber"], rot_z=street_ang, parent=parent, collection=col)
+            add_box(f"Posto_ChairLeg_{tx_off:.1f}_{sx_c:+.1f}", (ch_x, ch_y, 0.77), (0.10, 0.10, 0.42), mats["steel_dark"], rot_z=street_ang, parent=parent, collection=col)
+
+    # 2. COBERTURA INTEGRADA COM RECORTE REAL EM FRENTE À GARAGEM/LUBRICENTER (idêntico à foto 61 R. Gen. Neto!)
+    can_z_bot, can_z_top = 5.15, 6.14
+    def _u_can_east(v_abs):
+        # Borda Leste reta paralela à Av. JK indo de SE (v=106.8, -1.25m da calçada) até NE (v=130.2, -2.15m da calçada -> livre do totem!)
+        t_v = (v_abs - 106.8) / (130.2 - 106.8)
+        u_se = 19.0 + u_east_rel(106.8) - 1.25
+        u_ne = 19.0 + u_east_rel(130.2) - 2.15
+        return u_se + t_v * (u_ne - u_se)
+
     can_uv_pts = [
-        (13.2, 108.4),
-        (19.0 + u_east_rel(108.4) - 1.65, 108.4),
-        (19.0 + u_east_rel(134.8) - 1.85, 134.8),
-        (11.4, 134.8),
+        (7.6, 106.8),                   # 0: Sul-Oeste (encontro garagem / loja ampliada)
+        (_u_can_east(106.8), 106.8),    # 1: Sul-Leste (esquina SE alinhada à Xavabanda)
+        (_u_can_east(123.8), 123.8),    # 2: colinear Leste na altura do recorte sobre a bomba 4
+        (_u_can_east(130.2), 130.2),    # 3: Norte-Leste (afastado >2.2m do totem!)
+        (4.2, 130.8),                   # 4: Norte-Oeste (cobre bomba 4 ampliada até o pátio oeste)
+        (4.2, 123.8),                   # 5: ponta SW da aba Norte (sobre bomba 4)
+        (7.6, 123.8),                   # 6: canto interno do recorte em frente à garagem!
     ]
     can_world_pts = [local_to_world(u, v) for u, v in can_uv_pts]
-    # Laje branca do forro inferior + testeira vermelha perimetral + filete amarelo inferior (RodOil)
-    add_polygon_prism("Posto_CanopyCeiling", can_world_pts, can_z_bot, can_z_bot + 0.18, mats["white"], collection=col)
-    add_polygon_prism("Posto_CanopyRed", can_world_pts, can_z_bot + 0.16, can_z_top, mats["red_brasil"], collection=col)
-    add_polygon_prism("Posto_CanopyYellowLine", can_world_pts, can_z_bot - 0.05, can_z_bot + 0.08, mats["yellow_stair"], collection=col)
 
-    # Faixas brancas trapezoidais elevadas no centro das duas testas principais (Av. JK Leste & R. General Neto Norte) com logo + texto "RodOil"!
+    def _add_cutout_canopy_layer(name, z_b, z_t, mat):
+        mesh = bpy.data.meshes.new(name)
+        obj = bpy.data.objects.new(name, mesh)
+        col.objects.link(obj)
+        bm = bmesh.new()
+        bv = [bm.verts.new((p[0], p[1], z_b)) for p in can_world_pts]
+        tv = [bm.verts.new((p[0], p[1], z_t)) for p in can_world_pts]
+        # Decomposição exata em 2 polígonos estritamente convexos: corpo principal (sobre loja/pátio/bomba 1) + aba Norte (sobre bombas 4,3,2)
+        for idxs in ((0, 1, 2, 6), (5, 6, 2, 3, 4)):
+            bm.faces.new(list(reversed([bv[i] for i in idxs])))
+            bm.faces.new([tv[i] for i in idxs])
+        n_p = len(can_world_pts)
+        for i in range(n_p):
+            j = (i + 1) % n_p
+            bm.faces.new((bv[i], bv[j], tv[j], tv[i]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm.to_mesh(mesh)
+        bm.free()
+        obj.data.materials.append(mat)
+        return obj
+
+    _add_cutout_canopy_layer("Posto_CanopyCeiling", can_z_bot, can_z_bot + 0.18, mats["white"])
+    _add_cutout_canopy_layer("Posto_CanopyRed", can_z_bot + 0.16, can_z_top, mats["red_brasil"])
+    _add_cutout_canopy_layer("Posto_CanopyBotTrim", can_z_bot - 0.04, can_z_bot + 0.05, mats["white"])
+
+    # Painéis centrais brancos RodOil com detalhe curvado bege/ouro na Av. JK (Leste), Gen. Neto (Norte) e esquina SE!
     for f_tag, p_a_uv, p_b_uv, sign_span in (
-        ("East", can_uv_pts[1], can_uv_pts[2], 11.4),
-        ("North", can_uv_pts[2], can_uv_pts[3], 8.8),
+        ("East", can_uv_pts[1], can_uv_pts[3], 11.4),
+        ("North", can_uv_pts[3], can_uv_pts[4], 10.6),
+        ("SouthSE", (30.5, 106.8), can_uv_pts[1], 5.2),
     ):
         au, av = p_a_uv
         bu, bv = p_b_uv
         du, dv = bu - au, bv - av
         flen = math.hypot(du, dv)
         ux, uy = du / flen, dv / flen
-        # Normal outward in (u, v) points right of a->b? Check: sw->se->ne->nw is CCW in (u, v), so outward = (+uy, -ux)
         onx, ony = uy, -ux
         mu_rel = (au + bu) * 0.5 - 19.0
         mv_rel = (av + bv) * 0.5 - 118.5
         fyaw = math.atan2(dv, du)
-        # Trapezoidal chamfered white signboard panel + red border accent
+        is_small = (f_tag == "SouthSE")
+        # Friso bege/dourado curvo atrás da placa branca RodOil
+        add_box(
+            f"Posto_SignSwoop_{f_tag}",
+            (mu_rel + onx * 0.05, mv_rel + ony * 0.05, (can_z_bot + can_z_top) * 0.5 + 0.04),
+            (sign_span + 1.2, 0.11, (can_z_top - can_z_bot) + 0.04),
+            mats["gold_accent"],
+            rot_z=fyaw,
+            parent=parent,
+            collection=col,
+            bevel=0.04,
+        )
         add_box(
             f"Posto_SignPanel_{f_tag}",
-            (mu_rel + onx * 0.08, mv_rel + ony * 0.08, (can_z_bot + can_z_top) * 0.5 + 0.06),
+            (mu_rel + onx * 0.09, mv_rel + ony * 0.09, (can_z_bot + can_z_top) * 0.5 + 0.06),
             (sign_span, 0.14, (can_z_top - can_z_bot) + 0.12),
             mats["white"],
             rot_z=fyaw,
@@ -3325,89 +4278,181 @@ def build_gas_station_ne(mats, col):
             collection=col,
             bevel=0.04,
         )
-        # Circular yellow/red RodOil droplet badge (left) + bold red "RodOil" text (center-right)
-        badge_off = -2.3
-        bx_r = mu_rel + ux * badge_off + onx * 0.17
-        by_r = mv_rel + uy * badge_off + ony * 0.17
+        badge_off = -1.45 if is_small else -2.35
+        bx_r = mu_rel + ux * badge_off + onx * 0.18
+        by_r = mv_rel + uy * badge_off + ony * 0.18
+        logo_s = 0.68 if is_small else 0.84
         logo_p = add_plaque_box(
             f"Posto_FasciaLogo_{f_tag}",
             local_to_world(19.0 + bx_r, 118.5 + by_r) + (can_z_bot + 0.56,),
-            0.84,
+            logo_s,
             0.03,
-            0.84,
+            logo_s,
             mats["rodoil_logo"],
             collection=col,
         )
         logo_p.rotation_euler = Euler((0.0, 0.0, fyaw - PITCH_AZIMUTH_RAD), "XYZ")
-        tx_r = mu_rel + ux * 0.85 + onx * 0.19
-        ty_r = mv_rel + uy * 0.85 + ony * 0.19
+        tx_r = mu_rel + ux * (0.55 if is_small else 0.90) + onx * 0.20
+        ty_r = mv_rel + uy * (0.55 if is_small else 0.90) + ony * 0.20
         add_3d_text(
             f"Posto_RodOil_{f_tag}",
             "RodOil",
             (tx_r, ty_r, can_z_bot + 0.56),
             (math.pi / 2.0, 0.0, fyaw),
-            0.66,
+            0.50 if is_small else 0.66,
             mats["red_brasil"],
             extrude=0.03,
             parent=parent,
             collection=col,
         )
 
-    # Luminárias LED brancas embutidas no forro da cobertura sobre cada baia de abastecimento
-    for (lu_v, lv_v) in ((18.2, 127.5), (24.4, 127.5), (21.0, 116.5), (28.5, 116.5), (17.0, 122.0), (26.5, 122.0)):
+    # Luminárias LED brancas embutidas no forro da cobertura sobre cada pista de abastecimento e calçada da loja
+    for (lu_v, lv_v) in ((8.0, 127.6), (15.5, 127.0), (23.0, 126.2), (25.4, 117.4), (26.2, 121.0), (15.5, 113.0), (27.5, 112.0)):
         add_box(f"Posto_LED_{lu_v:.0f}_{lv_v:.0f}", (lu_v - 19.0, lv_v - 118.5, can_z_bot - 0.02), (2.4, 1.15, 0.05), mats["lamp"], parent=parent, collection=col)
 
-    # 3. 4 ILHAS DE ABASTECIMENTO COM PÓRTICOS AMARELOS ENCORPADOS + BOMBAS VERMELHAS + COLUNAS BRANCAS
+    # 3. 4 ILHAS RODOIL REAIS (4, 3, 2 AO NORTE + 1 NA BAIA SE) DISTRIBUÍDAS NO PÁTIO AMPLIADO COM PÓRTICO EM "Γ" E BOMBAS DETALHADAS
     islands_uv = [
-        (1, 18.2, 127.5),
-        (2, 24.4, 127.5),
-        (3, 21.0, 116.5),
-        (4, 28.5, 116.5),
+        (4, 8.0, 127.6),
+        (3, 15.5, 127.0),
+        (2, 23.0, 126.2),
+        (1, 25.4, 117.4),
     ]
+
+    def _add_hose_curve(h_name, p0, p_ctrl, p1, radius, mat, segs=6):
+        pts = []
+        for si in range(segs + 1):
+            t = si / segs
+            u_t = 1.0 - t
+            pts.append(Vector((
+                u_t * u_t * p0[0] + 2.0 * u_t * t * p_ctrl[0] + t * t * p1[0],
+                u_t * u_t * p0[1] + 2.0 * u_t * t * p_ctrl[1] + t * t * p1[1],
+                u_t * u_t * p0[2] + 2.0 * u_t * t * p_ctrl[2] + t * t * p1[2],
+            )))
+        for si in range(segs):
+            a, b = pts[si], pts[si + 1]
+            d = b - a
+            seg_l = d.length
+            if seg_l < 1e-4:
+                continue
+            mid = (a + b) * 0.5
+            rot_e = Vector((0.0, 0.0, 1.0)).rotation_difference(d.normalized()).to_euler()
+            add_cylinder(f"{h_name}_{si}", (mid.x, mid.y, mid.z), radius, seg_l + radius * 0.6, mat, 6, rot=(rot_e.x, rot_e.y, rot_e.z), parent=parent, collection=col)
+
     for isl_id, iu, iv in islands_uv:
         ix, iy = iu - 19.0, iv - 118.5
-        # Ilha de concreto com borda amarela
-        add_box(f"Posto_Island_{isl_id}", (ix, iy, 0.22), (1.36, 4.50, 0.24), mats["concrete_dark"], parent=parent, collection=col)
-        add_box(f"Posto_IslandRim_{isl_id}", (ix, iy, 0.17), (1.42, 4.56, 0.10), mats["yellow_stair"], parent=parent, collection=col)
-        # Coluna branca central sustentando a cobertura (fiel às colunas brancas da foto real!)
-        add_box(f"Posto_Col_{isl_id}", (ix, iy, can_z_bot * 0.5 + 0.08), (0.42, 0.42, can_z_bot - 0.10), mats["white"], parent=parent, collection=col, bevel=0.03)
-        # Pórtico amarelo largo RodOil envolvendo as 2 bombas (pilares laterais + travessa superior com número da ilha)
-        for dy_p in (-1.62, 1.62):
-            add_box(f"Posto_ArchPillar_{isl_id}_{dy_p:+.1f}", (ix, iy + dy_p, 1.72), (0.96, 0.42, 3.10), mats["yellow_stair"], parent=parent, collection=col, bevel=0.03)
-            add_cylinder(f"Posto_Bollard_{isl_id}_{dy_p:+.1f}", (ix, iy + (2.05 if dy_p > 0 else -2.05), 0.55), 0.09, 0.80, mats["yellow_stair"], 6, parent=parent, collection=col)
-        add_box(f"Posto_ArchTop_{isl_id}", (ix, iy, 3.15), (1.02, 3.68, 0.48), mats["yellow_stair"], parent=parent, collection=col, bevel=0.03)
-        add_box(f"Posto_ArchBadge_{isl_id}", (ix + 0.52, iy + 1.48, 3.15), (0.06, 0.46, 0.42), mats["red_brasil"], parent=parent, collection=col)
-        add_3d_text(f"Posto_IslNum_{isl_id}", str(isl_id), (ix + 0.57, iy + 1.48, 3.15), (math.pi / 2.0, 0.0, math.pi / 2.0), 0.28, mats["white"], extrude=0.015, parent=parent, collection=col)
-        # 2 bombas de combustível vermelhas + visor preto + painel de bicos
-        for dy_b in (-0.82, 0.82):
-            add_box(f"Posto_PumpBody_{isl_id}_{dy_b:+.1f}", (ix, iy + dy_b, 1.15), (0.82, 0.62, 1.80), mats["red_brasil"], parent=parent, collection=col, bevel=0.025)
-            add_box(f"Posto_PumpDisp_{isl_id}_{dy_b:+.1f}", (ix, iy + dy_b, 1.48), (0.86, 0.44, 0.58), mats["black"], parent=parent, collection=col)
-            add_box(f"Posto_PumpFace_{isl_id}_{dy_b:+.1f}", (ix, iy + dy_b, 0.72), (0.85, 0.46, 0.55), mats["white"], parent=parent, collection=col)
+        # Ilha de concreto elevada com borda amarela (sem barreiras tubulares exageradas nas pontas, fiel à foto real!)
+        add_box(f"Posto_Island_{isl_id}", (ix, iy, 0.22), (1.28, 3.60, 0.20), mats["concrete_dark"], parent=parent, collection=col)
+        add_box(f"Posto_IslandRim_{isl_id}", (ix, iy, 0.17), (1.36, 3.68, 0.12), mats["yellow_stair"], parent=parent, collection=col, bevel=0.02)
 
-    # Colunas brancas adicionais de apoio na extremidade sul/oeste da cobertura + banners suspensos sob o teto
-    for cname, cu, cv in (("SW", 14.8, 109.8), ("SE", 34.2, 109.8)):
-        add_box(f"Posto_CornerCol_{cname}", (cu - 19.0, cv - 118.5, can_z_bot * 0.5 + 0.08), (0.42, 0.42, can_z_bot - 0.10), mats["white"], parent=parent, collection=col, bevel=0.03)
-    for b_idx, (bu, bv) in enumerate(((21.3, 127.5), (24.8, 116.5), (26.4, 122.0))):
-        add_box(f"Posto_HangBanner_{b_idx}", (bu - 19.0, bv - 118.5, 4.18), (0.08, 3.20, 0.74), mats["apt_dark"], parent=parent, collection=col)
-        add_box(f"Posto_HangBannerY_{b_idx}", (bu - 19.0, bv - 118.5, 4.44), (0.10, 3.22, 0.16), mats["yellow_stair"], parent=parent, collection=col)
+        # Coluna branca quadrada da cobertura na ponta sul da ilha + armário metálico cinza + extintor vermelho + lixeira
+        add_box(f"Posto_Col_{isl_id}", (ix, iy - 1.38, can_z_bot * 0.5 + 0.08), (0.36, 0.36, can_z_bot - 0.10), mats["white"], parent=parent, collection=col, bevel=0.025)
+        add_box(f"Posto_ColCabinet_{isl_id}", (ix, iy - 1.02, 0.84), (0.44, 0.34, 1.08), mats["aluminum"], parent=parent, collection=col, bevel=0.015)
+        add_cylinder(f"Posto_Extinguisher_{isl_id}", (ix + 0.24, iy - 1.38, 1.32), 0.085, 0.48, mats["red_brasil"], 10, parent=parent, collection=col)
+        add_cylinder(f"Posto_ExtinguisherCap_{isl_id}", (ix + 0.24, iy - 1.38, 1.59), 0.035, 0.07, mats["black"], 8, parent=parent, collection=col)
+        add_box(f"Posto_IslandBin_{isl_id}", (ix - 0.24, iy - 1.06, 0.58), (0.28, 0.28, 0.54), mats["black"], parent=parent, collection=col, bevel=0.02)
 
-    # 4. CANTEIRO VERDE NA ESQUINA NE + TOTEM RODOIL ESCULPIDO COM PAINEL DE PREÇOS + PLACAS DE ESQUINA
+        # Pórtico RodOil em formato de "Γ" (coluna amarela arredondada na ponta Norte + testeira vermelha com topo amarelo conectada à coluna branca!)
+        add_box(f"Posto_ArchPillar_{isl_id}", (ix, iy + 1.38, 1.79), (0.96, 0.34, 3.30), mats["yellow_stair"], parent=parent, collection=col, bevel=0.06)
+        add_box(f"Posto_ArchInnerStrip_{isl_id}", (ix, iy + 1.19, 1.50), (0.98, 0.06, 2.38), mats["red_brasil"], parent=parent, collection=col)
+        add_box(f"Posto_ArchTopYellow_{isl_id}", (ix, iy + 0.08, 3.36), (0.98, 2.94, 0.14), mats["yellow_stair"], parent=parent, collection=col, bevel=0.04)
+        add_box(f"Posto_ArchRedHeader_{isl_id}", (ix, iy + 0.02, 2.98), (0.94, 2.74, 0.64), mats["red_brasil"], parent=parent, collection=col)
+
+        for s_face, fx_off, rot_z_f in (("E", 0.485, math.pi / 2.0), ("W", -0.485, -math.pi / 2.0)):
+            # Número branco grande (4, 3, 2, 1) no canto superior Norte da testeira vermelha + adesivo verde Flex + placa lateral na coluna amarela
+            add_3d_text(f"Posto_IslNum_{isl_id}_{s_face}", str(isl_id), (ix + fx_off, iy + 0.96, 2.98), (math.pi / 2.0, 0.0, rot_z_f), 0.38, mats["white"], extrude=0.015, parent=parent, collection=col)
+            add_box(f"Posto_ArchFlexBadge_{isl_id}_{s_face}", (ix + fx_off, iy - 0.12, 2.98), (0.03, 0.34, 0.28), mats["lime_green"], parent=parent, collection=col)
+            add_box(f"Posto_ArchProdPlaque_{isl_id}_{s_face}", (ix + fx_off, iy - 0.62, 2.98), (0.02, 0.46, 0.20), mats["gold_accent"], parent=parent, collection=col)
+            add_box(f"Posto_PillarStickerG_{isl_id}_{s_face}", (ix + fx_off * 1.01, iy + 1.38, 1.18), (0.02, 0.24, 0.24), mats["lime_green"], parent=parent, collection=col)
+            add_box(f"Posto_PillarStickerY_{isl_id}_{s_face}", (ix + fx_off * 1.01, iy + 1.38, 1.54), (0.02, 0.24, 0.28), mats["gold_accent"], parent=parent, collection=col)
+
+        # Bomba multiprodutos realista (pórtico inox alto até z=2.66m, gabinete hidráulico vermelho inferior, cabeçote eletrônico escuro c/ 3 visores LCD & teclado + 6 mangueiras curvas com bicos!)
+        by_p = iy + 0.06
+        add_box(f"Posto_PumpPlinth_{isl_id}", (ix, by_p, 0.33), (0.86, 1.24, 0.10), mats["black"], parent=parent, collection=col)
+        # Colunas laterais altas de aço escovado até a testeira + travessa superior inox
+        for dy_u in (-0.56, 0.56):
+            add_box(f"Posto_PumpUpright_{isl_id}_{dy_u:+.2f}", (ix, by_p + dy_u, 1.50), (0.82, 0.12, 2.32), mats["aluminum"], parent=parent, collection=col, bevel=0.015)
+            add_box(f"Posto_PumpHolsterBoot_{isl_id}_{dy_u:+.2f}", (ix, by_p + dy_u * 0.84, 1.76), (0.76, 0.16, 0.72), mats["concrete_dark"], parent=parent, collection=col)
+        add_box(f"Posto_PumpTopValance_{isl_id}", (ix, by_p, 2.58), (0.86, 1.28, 0.16), mats["aluminum"], parent=parent, collection=col, bevel=0.02)
+
+        # Gabinete hidráulico inferior vermelho c/ moldura lateral branca/prata + logo RodOil nas duas faces
+        add_box(f"Posto_PumpLowerFrame_{isl_id}", (ix, by_p, 0.87), (0.80, 1.00, 0.98), mats["white"], parent=parent, collection=col)
+        add_box(f"Posto_PumpLowerRed_{isl_id}", (ix, by_p, 0.87), (0.82, 0.92, 0.92), mats["red_brasil"], parent=parent, collection=col, bevel=0.012)
+        add_box(f"Posto_PumpMidDivider_{isl_id}", (ix, by_p, 1.39), (0.84, 1.02, 0.06), mats["aluminum"], parent=parent, collection=col)
+
+        # Cabeçote eletrônico preto recuado c/ 3 visores digitais empilhados, teclado e etiquetas de combustível
+        add_box(f"Posto_PumpHeadBody_{isl_id}", (ix, by_p, 1.84), (0.74, 0.78, 0.84), mats["black"], parent=parent, collection=col, bevel=0.015)
+        for sx_p in (-1.0, 1.0):
+            f_x = ix + sx_p * 0.375
+            # Placa RodOil pequena branca no painel vermelho inferior
+            p_badge = add_plaque_box(
+                f"Posto_PumpRodOil_{isl_id}_{sx_p:+.0f}",
+                local_to_world(19.0 + ix + sx_p * 0.418, 118.5 + by_p) + (1.14,),
+                0.38,
+                0.02,
+                0.18,
+                mats["rodoil_logo"],
+                collection=col,
+            )
+            p_badge.rotation_euler = Euler((0.0, 0.0, (math.pi * 0.5 if sx_p > 0 else -math.pi * 0.5) - PITCH_AZIMUTH_RAD), "XYZ")
+            # Faixa de produtos (Gasolina/Etanol/Aditivada) + 3 janelas LCD reais + teclado
+            for g_off, g_mat in ((-0.20, mats["gold_accent"]), (0.0, mats["lime_green"]), (0.20, mats["red_brasil"])):
+                add_box(f"Posto_PumpGrade_{isl_id}_{sx_p:+.0f}_{g_off:+.1f}", (f_x, by_p + g_off, 2.16), (0.025, 0.16, 0.08), g_mat, parent=parent, collection=col)
+            for lcd_i, lcd_z in enumerate((2.01, 1.86, 1.71)):
+                add_box(f"Posto_PumpLCDFrame_{isl_id}_{sx_p:+.0f}_{lcd_i}", (f_x, by_p, lcd_z), (0.022, 0.44, 0.11), mats["steel_dark"], parent=parent, collection=col)
+                add_box(f"Posto_PumpLCD_{isl_id}_{sx_p:+.0f}_{lcd_i}", (f_x + sx_p * 0.008, by_p, lcd_z), (0.015, 0.34, 0.072), mats["lamp"], parent=parent, collection=col)
+            add_box(f"Posto_PumpKeypad_{isl_id}_{sx_p:+.0f}", (f_x, by_p, 1.54), (0.025, 0.24, 0.12), mats["aluminum"], parent=parent, collection=col)
+
+            # 3 Mangueiras flexíveis em curva natural ligando o topo da bomba aos bicos coloridos nos coldres laterais!
+            hx_side = ix + sx_p * 0.43
+            for h_idx, (y_top, y_dip, y_noz, z_dip, noz_mat) in enumerate((
+                (by_p + 0.50, by_p + 0.40, by_p + 0.48, 0.56, mats["red_brasil"]),
+                (by_p + 0.34, by_p + 0.16, by_p + 0.36, 0.46, mats["lime_green"]),
+                (by_p - 0.50, by_p - 0.36, by_p - 0.46, 0.62, mats["black"]),
+            )):
+                _add_hose_curve(
+                    f"Posto_Hose_{isl_id}_{sx_p:+.0f}_{h_idx}",
+                    (hx_side - sx_p * 0.03, y_top, 2.38),
+                    (hx_side + sx_p * 0.11, y_dip, z_dip),
+                    (hx_side - sx_p * 0.02, y_noz, 1.56),
+                    0.016,
+                    mats["black"],
+                    segs=6,
+                )
+                # Bico/pistola de abastecimento encaixado no suporte
+                add_box(f"Posto_Nozzle_{isl_id}_{sx_p:+.0f}_{h_idx}", (hx_side - sx_p * 0.02, y_noz, 1.68), (0.055, 0.09, 0.20), noz_mat, rot_x=math.radians(20 if y_noz > by_p else -20), parent=parent, collection=col)
+                add_cylinder(f"Posto_NozzleSpout_{isl_id}_{sx_p:+.0f}_{h_idx}", (hx_side - sx_p * 0.04, y_noz, 1.80), 0.012, 0.14, mats["aluminum"], 6, rot=(math.radians(25 if y_noz > by_p else -25), 0.0, 0.0), parent=parent, collection=col)
+
+    # Colunas brancas adicionais ao longo da fachada da loja + faixa amarela suspensa de preço ("6,49 / 6,29")
+    for cname, cu, cv in (("SW", 8.0, 113.4), ("SE", _u_can_east(108.0) - 0.70, 108.0)):
+        add_box(f"Posto_CornerCol_{cname}", (cu - 19.0, cv - 118.5, can_z_bot * 0.5 + 0.08), (0.40, 0.40, can_z_bot - 0.10), mats["white"], parent=parent, collection=col, bevel=0.025)
+    # Faixa amarela suspensa próxima à entrada Leste (foto 1, 4 e 5)
+    add_box("Posto_HangBanner_Price", (26.2 - 19.0, 121.6 - 118.5, 4.30), (0.09, 3.40, 0.82), mats["yellow_stair"], parent=parent, collection=col)
+    add_box("Posto_HangBanner_BlackBox", (26.2 - 19.0, 121.6 - 118.5, 4.30), (0.12, 1.50, 0.56), mats["black"], parent=parent, collection=col)
+
+    # 4. CANTEIRO VERDE COM MEIO-FIO NA ESQUINA NE + TOTEM RODOIL INDEPENDENTE (SEM ENCOSTAR NO TETO!) + SAQUE E PAGUE + CAVALETES
     grass_uv_pts = [
-        (24.0, 122.5),
-        (19.0 + u_east_rel(122.5) - 0.25, 122.5),
-        (19.0 + u_east_rel(132.8) - 0.25, 132.8),
-        (21.2, 132.8),
+        (26.5, 124.8),
+        (19.0 + u_east_rel(124.8) - 0.22, 124.8),
+        (19.0 + u_east_rel(135.4) - 0.22, 135.4),
+        (23.4, 135.4),
+        (23.4, 131.6),
     ]
-    add_polygon_prism("Posto_CornerGrass", [local_to_world(u, v) for u, v in grass_uv_pts], 0.0, 0.20, mats["ground_grass"], collection=col)
+    add_polygon_prism("Posto_CornerGrass", [local_to_world(u, v) for u, v in grass_uv_pts], 0.0, 0.21, mats["ground_grass"], collection=col)
+    for gi in range(len(grass_uv_pts)):
+        ga, gb = grass_uv_pts[gi], grass_uv_pts[(gi + 1) % len(grass_uv_pts)]
+        gl = math.hypot(gb[0] - ga[0], gb[1] - ga[1])
+        gy = math.atan2(gb[1] - ga[1], gb[0] - ga[0])
+        gm_w = local_to_world((ga[0] + gb[0]) * 0.5, (ga[1] + gb[1]) * 0.5)
+        add_box(f"Posto_CornerGrassCurb_{gi}", (gm_w[0], gm_w[1], 0.14), (gl + 0.14, 0.18, 0.20), mats["concrete_weathered"], rot_z=gy - PITCH_AZIMUTH_RAD, collection=col)
 
-    # Totem vertical RodOil arredondado (parte superior branca com emblema + coluna inferior vermelha com 4 displays de preço!)
-    tot_ang = math.radians(-22.0)
-    tot_x, tot_y = 24.4 - 19.0, 129.8 - 118.5
-    add_box("Posto_TotemBaseRed", (tot_x, tot_y, 2.35), (1.72, 0.56, 4.50), mats["red_brasil"], rot_z=tot_ang, parent=parent, collection=col, bevel=0.08)
-    add_box("Posto_TotemTopWhite", (tot_x, tot_y, 5.95), (1.78, 0.58, 2.80), mats["white"], rot_z=tot_ang, parent=parent, collection=col, bevel=0.14)
-    add_box("Posto_TotemStripeY", (tot_x, tot_y, 4.55), (1.82, 0.60, 0.26), mats["yellow_stair"], rot_z=tot_ang, parent=parent, collection=col)
+    # Totem vertical RodOil arredondado INDEPENDENTE na esquina NE (folga > 2.2m da cobertura!)
+    tot_ang = math.radians(-26.0)
+    tot_x, tot_y = 25.15 - 19.0, 133.1 - 118.5
+    add_box("Posto_TotemBaseRed", (tot_x, tot_y, 2.35), (1.76, 0.56, 4.50), mats["red_brasil"], rot_z=tot_ang, parent=parent, collection=col, bevel=0.08)
+    add_box("Posto_TotemTopWhite", (tot_x, tot_y, 5.95), (1.82, 0.58, 2.80), mats["white"], rot_z=tot_ang, parent=parent, collection=col, bevel=0.14)
+    add_box("Posto_TotemStripeY", (tot_x, tot_y, 4.55), (1.86, 0.60, 0.26), mats["yellow_stair"], rot_z=tot_ang, parent=parent, collection=col)
     for pi_slot, pz in enumerate((1.15, 1.85, 2.55, 3.25)):
-        add_box(f"Posto_TotemPriceSlot_{pi_slot}", (tot_x, tot_y, pz), (1.28, 0.62, 0.48), mats["black"], rot_z=tot_ang, parent=parent, collection=col)
+        add_box(f"Posto_TotemPriceSlot_{pi_slot}", (tot_x, tot_y, pz), (1.30, 0.62, 0.48), mats["black"], rot_z=tot_ang, parent=parent, collection=col)
         add_box(f"Posto_TotemPriceLED_{pi_slot}", (tot_x, tot_y, pz), (0.98, 0.64, 0.24), mats["white"] if pi_slot < 3 else mats["lamp"], rot_z=tot_ang, parent=parent, collection=col)
     for side_s, soff in (("F", -0.31), ("B", 0.31)):
         tx_l = tot_x - soff * math.sin(tot_ang)
@@ -3424,10 +4469,7 @@ def build_gas_station_ne(mats, col):
         )
         t_logo.rotation_euler = Euler((0.0, 0.0, tot_ang - PITCH_AZIMUTH_RAD + (0.0 if soff < 0 else math.pi)), "XYZ")
 
-    # Placas cavalete de preço na esquina (estilo "6,29" / "4,69" dentro do terreno do posto!)
-    for idx_b, (bu, bv, bmat) in enumerate(((26.5, 121.0, mats["red_brasil"]), (22.5, 134.8, mats["ground_grass"]))):
-        add_box(f"Posto_PriceBoard_{idx_b}", (bu - 19.0, bv - 118.5, 0.62), (0.85, 0.36, 1.10), bmat, rot_z=tot_ang, parent=parent, collection=col)
-        add_box(f"Posto_PriceBoardFace_{idx_b}", (bu - 19.0, bv - 118.5, 0.66), (0.72, 0.39, 0.56), mats["white"], rot_z=tot_ang, parent=parent, collection=col)
+    # (Totem verde "saque pague" e cavaletes de preço removidos conforme solicitação do usuário)
 
 
 def add_tree(name, x, y, height, radius, mats, col, rng=None, palm=False):
@@ -4225,11 +5267,7 @@ def build_surrounding_buildings_and_pois(mats, col):
                 add_tree(f"Tree_Canal_{tree_idx}", tx, ty, float(rng.uniform(6.0, 9.5)), float(rng.uniform(2.5, 4.0)), mats, col, rng, palm=is_palm)
                 tree_idx += 1
 
-    # Young palm trees strictly inside Posto NW lot edge (matching Street View right corner against white wall!)
-    for (lu, lv) in ((10.6, 133.6), (12.0, 131.4)):
-        wx, wy = local_to_world(lu, lv)
-        add_tree(f"Palm_Posto_{tree_idx}", wx, wy, 5.2, 1.9, mats, col, rng, palm=True)
-        tree_idx += 1
+    # (Coqueiros do canto NW do posto removidos conforme solicitação do usuário)
 
     # (SE/South Stand perimeter trees now placed cleanly inside Lot 694 & Lot 20 by build_south_cadastre_lots!)
 
@@ -4263,20 +5301,16 @@ def build_surrounding_buildings_and_pois(mats, col):
 
     # (Broadcast/service trucks in NW yard next to Cabines de Rádio removed per user request)
 
-    # Cars refueling cleanly under expanded full-lot RodOil canopy beside the 4 yellow-arched islands
-    for (lu, lv) in ((16.2, 127.5), (26.4, 127.5), (26.5, 116.5)):
-        ox, oy = local_to_world(lu, lv)
-        add_vehicle(f"Car_Posto_{v_idx}", ox, oy, gn_yaw + math.pi, "suv" if v_idx % 2 == 0 else "car", car_paints[v_idx % len(car_paints)], mats, col)
-        v_idx += 1
+    # (Nenhum carro nem pessoa dentro do Posto RodOil conforme solicitado)
 
     # Pelotas city bus + traffic on R. Xavier Ferreira, Av. JK, R. Gen. Neto & R. Barão de Butuí
     add_vehicle("Bus_XavierFerreira", 81.8, 72.0, xf_yaw, "bus", mats["white"], mats, col)
-    for ty in (140.0, 18.0, -42.0, -118.0, -162.0):
+    for ty in (92.0, 18.0, -42.0, -118.0, -162.0):
         frac = (125.5 - ty) / (125.5 - (-187.4))
         tx = 80.3 + frac * (98.1 - 80.3) + (1.8 if v_idx % 2 == 0 else -1.8)
         add_vehicle(f"Car_XF_{v_idx}", tx, ty, xf_yaw, "suv" if v_idx % 3 == 0 else "car", car_paints[v_idx % len(car_paints)], mats, col)
         v_idx += 1
-    for ty in (-150.0, -78.0, -10.0, 52.0, 105.0, 130.0):
+    for ty in (-150.0, -78.0, -10.0, 52.0, 72.0, 105.0):
         frac = (ty - (-192.3)) / (116.5 - (-192.3))
         tx = 131.0 + frac * (113.9 - 131.0) + (1.8 if v_idx % 2 == 0 else -1.8)
         add_vehicle(f"Car_AvJK_{v_idx}", tx, ty, xf_yaw + math.pi, "car", car_paints[v_idx % len(car_paints)], mats, col)
@@ -4310,12 +5344,9 @@ def build_surrounding_buildings_and_pois(mats, col):
         wx, wy = local_to_world(lu, lv)
         add_person(f"Person_{p_idx}", wx, wy, 0.15, float(rng.uniform(0, 2 * math.pi)), shirts[p_idx % len(shirts)], pants[p_idx % len(pants)], skins[p_idx % len(skins)], mats, col, xavante_fan=(p_idx % 2 == 0))
         p_idx += 1
-    posto_p1 = local_to_world(19.6, 127.5)
-    posto_p2 = local_to_world(25.8, 127.5)
-    posto_p3 = local_to_world(17.2, 114.5)
     opp_sw_p1 = local_to_world(-72.8, -32.0)
     opp_sw_p2 = local_to_world(-72.4, -33.5)
-    for (wx, wy, wz) in [(posto_p1[0], posto_p1[1], 0.15), (posto_p2[0], posto_p2[1], 0.15), (posto_p3[0], posto_p3[1], 0.38), (73.1, 97.2, 0.15), (73.0, 99.4, 0.15), (120.5, 96.5, 0.15), (opp_sw_p1[0], opp_sw_p1[1], 0.15), (opp_sw_p2[0], opp_sw_p2[1], 0.15), (107.7, -59.9, 0.20), (128.0, 44.0, 0.15), (132.0, -52.0, 0.15)]:
+    for (wx, wy, wz) in [(73.1, 97.2, 0.15), (73.0, 99.4, 0.15), (120.5, 96.5, 0.15), (opp_sw_p1[0], opp_sw_p1[1], 0.15), (opp_sw_p2[0], opp_sw_p2[1], 0.15), (107.7, -59.9, 0.20), (128.0, 44.0, 0.15), (132.0, -52.0, 0.15)]:
         add_person(f"Person_W_{p_idx}", wx, wy, wz, float(rng.uniform(0, 2 * math.pi)), shirts[p_idx % len(shirts)], pants[p_idx % len(pants)], skins[p_idx % len(skins)], mats, col, xavante_fan=(p_idx % 3 == 0))
         p_idx += 1
 
@@ -4481,12 +5512,14 @@ def main():
         "pav_memorial": _make_packed_asset_material("Mat_Pav_Memorial", "Pav_Memorial_Tex", "quadro_memorial_pav.png", roughness=0.22, metallic=0.06) or make_material("Mat_Pav_Memorial", (0.06, 0.06, 0.07), roughness=0.35),
         "rodoil_logo": make_rodoil_logo_material(),
         "bus_stop_sign": make_bus_stop_sign_material(),
+        "hazard_plank": make_hazard_plank_material(),
+        "proibido_tape": make_proibido_tape_material(),
         "gate10_sign": make_gate_sign_material("10"),
         "gate11_sign": make_gate_sign_material("11"),
         "pav_win_glass": make_pavilhao_window_material(),
         "frosted_glass": make_frosted_glass_material(),
         "chainlink_mesh": make_chainlink_mesh_material(),
-        "corner_flag": make_material("Mat_CornerFlag", (0.72, 0.08, 0.09), roughness=0.78),
+        "corner_flag": make_corner_flag_material(),
         "yellow_gate": make_material("Mat_Yellow_Gate", (0.96, 0.80, 0.06), roughness=0.45, metallic=0.25),
         "concrete": make_material("Mat_Concrete_Light", (0.72, 0.70, 0.65), roughness=0.88),
         "concrete_weathered": make_material("Mat_Concrete_Weathered", (0.60, 0.59, 0.56), roughness=0.92),
@@ -4542,6 +5575,8 @@ def main():
         "foliage_dark": make_material("Mat_Tree_FoliageDark", (0.07, 0.21, 0.06), roughness=0.92),
         "trunk": make_material("Mat_Tree_Trunk", (0.25, 0.17, 0.11), roughness=0.95),
         "blue_sign": make_material("Mat_Sign_Blue", (0.08, 0.24, 0.58), roughness=0.55),
+        "lime_green": make_material("Mat_SaquePague_Green", (0.28, 0.72, 0.14), roughness=0.45),
+        "gold_accent": make_material("Mat_RodOil_Gold", (0.86, 0.72, 0.40), roughness=0.52),
         "blue_tank": make_material("Mat_WaterTank_Blue", (0.10, 0.38, 0.68), roughness=0.45),
         "purple_sign": make_material("Mat_Sign_Purple", (0.36, 0.10, 0.48), roughness=0.55),
         "car_silver": make_material("Mat_Car_Silver", (0.72, 0.74, 0.76), roughness=0.28, metallic=0.65),
@@ -4580,7 +5615,7 @@ def main():
     for cx in (-52.5, 52.5):
         for cy in (-34.0, 34.0):
             add_cylinder(f"CornerFlag_Pole_{cx}_{cy}", (cx, cy, 0.78), 0.025, 1.56, mats["white"], 8, parent=stadium_root, collection=col)
-            add_mesh_panel(f"NoCollide_CornerFlag_Cloth_{cx}_{cy}", (cx + 0.21, cy, 1.38), 0.42, 0.28, mats["corner_flag"], uv_fit=True, segs_x=6, parent=stadium_root, collection=col)
+            add_double_flag_panel(f"NoCollide_CornerFlag_Cloth_{cx}_{cy}", (cx + 0.42, cy, 1.26), 0.84, 0.56, mats["corner_flag"], segs_x=8, parent=stadium_root, collection=col)
 
     bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z = 16, 0.92, 0.48, 2.45
     corner_r_se, corner_r_ne = 4.2, 10.5
@@ -5027,6 +6062,7 @@ def main():
         lower_door_positions=north_vom_lxs, lower_door_w=1.48, lower_door_h=2.08,
         lower_win_positions=north_win_lxs, lower_win_w=1.05, lower_win_z0=1.60, lower_win_z1=2.10,
         mat_win_glass=mats["pitch_win_glass"],
+        parapet_grille_max_lx=0.0,
         parent_root=stadium_root, collection=col,
     )
     # 4 ESCADAS VERMELHAS DE ACESSO AO CAMPO + 4 PORTAS INTERATIVAS SOB OS VOMITÓRIOS (MESMO PADRÃO DA SUL!)
@@ -5137,22 +6173,31 @@ def main():
     nw_pmid = nw_ang_pt(nw_ang1, nw_vr1)
     add_box("NW_Curve_MidCol", (nw_pmid[0], nw_pmid[1], nw_lintel_z * 0.5), (0.64, 0.64, nw_lintel_z + 0.1), mats["concrete_weathered"], parent=stadium_root, collection=col)
     nw_pback = nw_ang_pt(nw_ang1, nw_depth + 0.35)
-    add_box("NW_Curve_BackCol", (nw_pback[0], nw_pback[1], (nw_top_z + nw_parapet_h) * 0.5), (0.66, 0.66, nw_top_z + nw_parapet_h), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    add_box("NW_Curve_BackCol", (nw_pback[0], nw_pback[1], (nw_top_z + 0.42) * 0.5), (0.66, 0.66, nw_top_z + 0.42), mats["concrete_weathered"], parent=stadium_root, collection=col)
     nw_pc0 = nw_ang_pt(nw_ang0, nw_depth + 0.43)
     nw_pcmid = nw_ang_pt(nw_ang_mid, nw_depth + 0.43)
     nw_pcseg0 = ((nw_pc0[0] + nw_pcmid[0]) * 0.5, (nw_pc0[1] + nw_pcmid[1]) * 0.5)
-    for cname, cpt in (("NW_Curve_BackCol_0", nw_pc0), ("NW_Curve_BackCol_Seg0Mid", nw_pcseg0), ("NW_Curve_BackCol_Mid", nw_pcmid)):
-        add_box(cname, (cpt[0], cpt[1], (nw_top_z + nw_parapet_h) * 0.5), (0.62, 0.62, nw_top_z + nw_parapet_h), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    nw_pcseg1 = ((nw_pcmid[0] + nw_pback[0]) * 0.5, (nw_pcmid[1] + nw_pback[1]) * 0.5)
+    for cname, cpt in (("NW_Curve_BackCol_0", nw_pc0), ("NW_Curve_BackCol_Seg0Mid", nw_pcseg0), ("NW_Curve_BackCol_Mid", nw_pcmid), ("NW_Curve_BackCol_Seg1Mid", nw_pcseg1)):
+        add_box(cname, (cpt[0], cpt[1], (nw_top_z + 0.42) * 0.5), (0.62, 0.62, nw_top_z + 0.42), mats["concrete_weathered"], parent=stadium_root, collection=col)
 
-    # Mureta superior acompanhando os 2 segmentos da Curva NW (aberta/exposta abaixo de nw_top_z - 1.2 como a Norte/SW!)
+    # Parapeito da Curva NW em grade vazada alinhado exatamente sobre a mureta baixa (sem flutuacao fora da corda!)
     for seg_i, (a0, a1) in enumerate(((nw_ang0, nw_ang_mid), (nw_ang_mid, nw_ang1))):
-        add_quad_prism(f"NW_Curve_ParapetIn_{seg_i}", nw_ang_pt(a0, nw_depth), nw_ang_pt(a1, nw_depth), nw_ang_pt(a1, nw_depth + 0.30), nw_ang_pt(a0, nw_depth + 0.30), nw_top_z - 1.2, nw_top_z + nw_parapet_h, mats["black"], parent=stadium_root, collection=col)
-        add_quad_prism(f"NW_Curve_ParapetOut_{seg_i}", nw_ang_pt(a0, nw_depth + 0.28), nw_ang_pt(a1, nw_depth + 0.28), nw_ang_pt(a1, nw_depth + 0.58), nw_ang_pt(a0, nw_depth + 0.58), nw_top_z - 1.2, nw_top_z + nw_parapet_h, mats["concrete_weathered"], parent=stadium_root, collection=col)
-    add_sloped_railing("NW_Curve_EndRail", (*nw_ang_pt(nw_ang1, 0.0), bowl_base_z + 0.25), (*nw_ang_pt(nw_ang1, nw_depth), nw_top_z), mats["steel_dark"], height=1.15, parent=stadium_root, collection=col)
+        add_quad_prism(f"NW_Curve_ParapetBaseIn_{seg_i}", nw_ang_pt(a0, nw_depth), nw_ang_pt(a1, nw_depth), nw_ang_pt(a1, nw_depth + 0.30), nw_ang_pt(a0, nw_depth + 0.30), nw_top_z - 1.2, nw_top_z + 0.42, mats["black"], parent=stadium_root, collection=col)
+        add_quad_prism(f"NW_Curve_ParapetBaseOut_{seg_i}", nw_ang_pt(a0, nw_depth + 0.28), nw_ang_pt(a1, nw_depth + 0.28), nw_ang_pt(a1, nw_depth + 0.58), nw_ang_pt(a0, nw_depth + 0.58), nw_top_z - 1.2, nw_top_z + 0.42, mats["concrete_weathered"], parent=stadium_root, collection=col)
+        gp_a = nw_ang_pt(a0, nw_depth + 0.28)
+        gp_b = nw_ang_pt(a1, nw_depth + 0.28)
+        gp_mid = ((gp_a[0] + gp_b[0]) * 0.5, (gp_a[1] + gp_b[1]) * 0.5)
+        seg_yaw = math.atan2(gp_b[1] - gp_a[1], gp_b[0] - gp_a[0])
+        for p_tag, pp in ((f"S{seg_i}_Mid", gp_mid), (f"S{seg_i}_End", gp_b)):
+            add_box(f"NW_Curve_ParapetPillar_{p_tag}", (pp[0], pp[1], nw_top_z + nw_parapet_h * 0.5), (0.52, 0.54, nw_parapet_h), mats["black"], rot_z=seg_yaw, parent=stadium_root, collection=col)
+        add_open_iron_grille(f"NW_Curve_ParapetGrille_{seg_i}_A", gp_a, gp_mid, nw_top_z + 0.42, nw_parapet_h - 0.46, mats["steel_dark"], bar_spacing=0.18, parent=stadium_root, collection=col)
+        add_open_iron_grille(f"NW_Curve_ParapetGrille_{seg_i}_B", gp_mid, gp_b, nw_top_z + 0.42, nw_parapet_h - 0.46, mats["steel_dark"], bar_spacing=0.18, parent=stadium_root, collection=col)
+    add_sloped_railing("NW_Curve_EndRail", (*nw_ang_pt(nw_ang1, nw_vr1 - 0.12), nw_lintel_z + 0.05), (*nw_ang_pt(nw_ang1, nw_depth + 0.28), nw_top_z + 0.42), mats["steel_dark"], height=1.15, parent=stadium_root, collection=col)
 
     # (Sem escadaria traseira: o vão Noroeste é entrada direta ao nível do chão para ambulância e veículos de serviço!)
 
-    build_continuous_corner("Curva_Sudeste", (56.5, 39.0), (0.0, 1.0), (1.0, 0.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], mat_win_glass=mats["pitch_win_glass"], segments=3, r_inner=corner_r_se, red_vomitory=True, parent_root=stadium_root, collection=col)
+    build_continuous_corner("Curva_Sudeste", (56.5, 39.0), (0.0, 1.0), (1.0, 0.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], mat_win_glass=mats["pitch_win_glass"], segments=3, r_inner=corner_r_se, red_vomitory=True, open_back=True, parent_root=stadium_root, collection=col)
     build_continuous_corner("Curva_Nordeste", (-56.5, 39.0), (-1.0, 0.0), (0.0, 1.0), bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z, 2.2, mats["concrete"], mats["wall_black"], mats["steel_dark"], mats["black"], mats["black"], mats["red_brasil"], mats["yellow_stair"], mat_back_ext=mats["concrete_weathered"], mat_win_glass=mats["pitch_win_glass"], segments=3, r_inner=corner_r_ne, tunnel_opening=True, open_back=True, parent_root=stadium_root, collection=col)
 
     # 5. PAVILHÃO SOCIAL — RECUADO E ALINHADO EXATAMENTE ONDE TERMINA A CURVA DA ARQUIBANCADA SUL (y = -41.42)!
@@ -6510,6 +7555,7 @@ def main():
     build_bordering_streets(mats, col)
     build_surrounding_buildings_and_pois(mats, col)
 
+    bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=OUTPUT_BLEND)
     print(f"[Save] Saved editable Blender project: {OUTPUT_BLEND}")
 

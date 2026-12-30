@@ -182,7 +182,7 @@ const MATERIAL_PROFILES = {
   Mat_Pavilhao_WinGlass: { roughness: 0.12, metalness: 0.28, envIntensity: 1.55 },
   Mat_Frosted_Glass: { roughness: 0.44, metalness: 0.08, envIntensity: 1.15 },
   Mat_Aluminum: { category: 'steel', normalStrength: 1.2, normalScale: 0.22, roughMin: 0.28, roughMax: 0.44, createDetail: true, detailContrast: 0.04, envIntensity: 1.45 },
-  Mat_CornerFlag: { category: 'plaster', normalStrength: 1.9, normalScale: 0.36, roughMin: 0.80, roughMax: 0.95, createDetail: true, detailContrast: 0.06, envIntensity: 0.85 },
+  Mat_CornerFlag: { category: 'plaster', normalStrength: 1.9, normalScale: 0.36, roughMin: 0.80, roughMax: 0.95, createDetail: false, envIntensity: 0.85 },
   Mat_Exposed_Brick: { category: 'masonry', normalStrength: 2.4, normalScale: 0.48, roughMin: 0.82, roughMax: 0.96, createDetail: false, envIntensity: 0.85 },
   Mat_Cobblestone: { category: 'masonry', normalStrength: 2.8, normalScale: 0.60, roughMin: 0.78, roughMax: 0.95, createDetail: false, envIntensity: 0.95 },
   Mat_Beige_Tile: { category: 'masonry', normalStrength: 1.5, normalScale: 0.28, roughMin: 0.55, roughMax: 0.78, createDetail: false, envIntensity: 1.15 },
@@ -224,6 +224,7 @@ const MATERIAL_PROFILES = {
   Mat_Car_Blue: { roughness: 0.24, metalness: 0.62, envIntensity: 1.60 },
   Mat_Car_Grey: { roughness: 0.24, metalness: 0.56, envIntensity: 1.55 },
   Mat_Glass_Dark: { roughness: 0.07, metalness: 0.22, envIntensity: 1.80 },
+  Mat_SalaoHonra_Glass: { roughness: 0.06, metalness: 0.26, envIntensity: 1.90 },
   Mat_Balcony_Glass: { roughness: 0.09, metalness: 0.18, envIntensity: 1.70 },
   Mat_Pitch_Win_Glass: { roughness: 0.06, metalness: 0.18, envIntensity: 1.75 },
 };
