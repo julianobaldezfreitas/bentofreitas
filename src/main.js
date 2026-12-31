@@ -21,7 +21,7 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=281';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=286';
 const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=210';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
@@ -2101,8 +2101,8 @@ function createChemicalToiletDoors() {
     { prefix: 'GeralN_WC', stand: 'Geral', axis: 'x', fixedCoord: 46.76 + 0.69, baseY: 2.70, yaw: Math.PI * 0.5 - PITCH_AZIMUTH_RAD, fem: [-35.95, -34.63, -33.31, -31.99], masc: [-30.51, -29.19, -27.87, -26.55] },
     { prefix: 'NorthNW_WC', stand: 'Norte NW', axis: 'y', fixedCoord: -63.72 - 0.69, baseY: 2.70, yaw: Math.PI - PITCH_AZIMUTH_RAD, fem: [-20.40, -18.98], masc: [-17.22, -15.80] },
     { prefix: 'NorthNE_WC', stand: 'Norte NE', axis: 'y', fixedCoord: -63.72 - 0.69, baseY: 2.70, yaw: Math.PI - PITCH_AZIMUTH_RAD, fem: [16.68, 18.00], masc: [19.46, 20.78] },
-    { prefix: 'SouthSE_WC', stand: 'Sul SE', axis: 'y', fixedCoord: 67.50 + 0.69, baseY: 2.70, yaw: -PITCH_AZIMUTH_RAD, fem: [19.00, 20.42], masc: [22.18, 23.60] },
-    { prefix: 'SouthSW_WC', stand: 'Sul SW', axis: 'y', fixedCoord: 67.50 + 0.69, baseY: 2.70, yaw: -PITCH_AZIMUTH_RAD, fem: [-18.20, -16.78], masc: [-15.02, -13.60] },
+    { prefix: 'SouthSE_WC', stand: 'Sul SE', axis: 'y', fixedCoord: 65.55 + 0.69, baseY: 3.66, yaw: -PITCH_AZIMUTH_RAD, fem: [19.00, 20.42], masc: [22.18, 23.60] },
+    { prefix: 'SouthSW_WC', stand: 'Sul SW', axis: 'y', fixedCoord: 65.55 + 0.69, baseY: 3.66, yaw: -PITCH_AZIMUTH_RAD, fem: [-18.20, -16.78], masc: [-15.02, -13.60] },
   ];
   for (const s of standWcSets) {
     for (const grp of [
@@ -3538,7 +3538,7 @@ function setupStandConcourseLights() {
 
   // 1) Passagem superior das arquibancadas retas (nível dos vomitórios) + iluminação noturna do corredor térreo
   // Arquibancada Sul (xStad=56.5+15.0=71.5, piso superior z=3.62, teto degraus=9.58m -> luminária em 7.55m)
-  const southYs = [-28, -20, -12, -4, 4, 12, 20, 28, 36];
+  const southYs = [-28, -20, -12, -4, 4, 12, 20, 28];
   southYs.forEach((ys, i) => {
     addLuminaire(stadiumToWorld(71.5, ys, 7.55), -Math.PI * 0.5 - PITCH_AZIMUTH_RAD, 9.85, i === 1 || i === 6, -0.5);
   });
@@ -4299,13 +4299,13 @@ function setupStadiumTVs() {
       id: 'sul',
       label: 'TV Arquibancada Sul',
       videoId: STADIUM_TV_DEFAULT_VIDEO_ID,
-      pos: stadiumToWorld(74.40, 0.0, 6.25),
+      pos: stadiumToWorld(74.40, 0.0, 7.65),
       yaw: Math.PI * 0.5 - PITCH_AZIMUTH_RAD,
-      minPlayerY: 2.20,
-      maxPlayerY: 4.30,
+      minPlayerY: 3.10,
+      maxPlayerY: 5.20,
       concourseBounds: { minX: 63.50, maxX: 76.74, minY: -32.5, maxY: 34.8 },
-      rodTopLeft: 8.35,
-      rodTopRight: 9.05,
+      rodTopLeft: 11.75,
+      rodTopRight: 10.80,
     },
   ];
 

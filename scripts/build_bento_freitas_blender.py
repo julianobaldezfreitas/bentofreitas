@@ -1335,6 +1335,31 @@ def add_sloped_wall_prism(name, x0, x1, y0, y1, zb0, zb1, zt0, zt1, mat, parent=
     return obj
 
 
+def add_x_sloped_corner_wall(name, x0, x_mid, x1, y0, y1, zb0, zb1, zt0, zt1, mat, parent=None, collection=None):
+    """Smooth X-sloped corner parapet wall ramping from (x0, zt0) to (x_mid, zt1) and continuing flat to x1."""
+    mesh = bpy.data.meshes.new(name)
+    obj = bpy.data.objects.new(name, mesh)
+    (collection or bpy.context.scene.collection).objects.link(obj)
+    bm = bmesh.new()
+    prof = ((x0, zb0), (x_mid, zb1), (x1, zb1), (x1, zt1), (x_mid, zt1), (x0, zt0))
+    v_front = [bm.verts.new((px, y0, pz)) for px, pz in prof]
+    v_back = [bm.verts.new((px, y1, pz)) for px, pz in prof]
+    bm.faces.new(v_front)
+    bm.faces.new(list(reversed(v_back)))
+    n = len(prof)
+    for idx_e in range(n):
+        nxt_e = (idx_e + 1) % n
+        bm.faces.new((v_front[idx_e], v_front[nxt_e], v_back[nxt_e], v_back[idx_e]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    _apply_box_uv(bm, scale=0.35)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj.data.materials.append(mat)
+    if parent is not None:
+        obj.parent = parent
+    return obj
+
+
 def add_polygon_prism(name, pts_2d, z_bot, z_top, mat, parent=None, collection=None):
     if len(pts_2d) < 3:
         return None
@@ -1357,6 +1382,31 @@ def add_polygon_prism(name, pts_2d, z_bot, z_top, mat, parent=None, collection=N
         except ValueError:
             pass
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj.data.materials.append(mat)
+    if parent is not None:
+        obj.parent = parent
+    return obj
+
+
+def add_x_sloped_corner_wall(name, x0, x_mid, x1, y0, y1, zb0, zb1, zt0, zt1, mat, parent=None, collection=None):
+    """Smooth X-sloped corner parapet wall ramping from (x0, zt0) to (x_mid, zt1) and continuing flat to x1."""
+    mesh = bpy.data.meshes.new(name)
+    obj = bpy.data.objects.new(name, mesh)
+    (collection or bpy.context.scene.collection).objects.link(obj)
+    bm = bmesh.new()
+    prof = ((x0, zb0), (x_mid, zb1), (x1, zb1), (x1, zt1), (x_mid, zt1), (x0, zt0))
+    v_front = [bm.verts.new((px, y0, pz)) for px, pz in prof]
+    v_back = [bm.verts.new((px, y1, pz)) for px, pz in prof]
+    bm.faces.new(v_front)
+    bm.faces.new(list(reversed(v_back)))
+    n = len(prof)
+    for idx_e in range(n):
+        nxt_e = (idx_e + 1) % n
+        bm.faces.new((v_front[idx_e], v_front[nxt_e], v_back[nxt_e], v_back[idx_e]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    _apply_box_uv(bm, scale=0.35)
     bm.to_mesh(mesh)
     bm.free()
     obj.data.materials.append(mat)
@@ -1987,7 +2037,8 @@ def build_continuous_corner(
     if open_back:
         for k, tv in enumerate(t_vals):
             bp = arc_pt(tv, total_depth + 0.43)
-            add_box(f"{name}_BackCol_{k}", (bp[0], bp[1], (top_z + parapet_height) * 0.5), (0.65, 0.65, top_z + parapet_height), mat_back_ext or mat_concrete, parent=parent_root, collection=collection)
+            col_h = top_z if (name == "Curva_Sudeste" and k == segments) else (top_z + parapet_height)
+            add_box(f"{name}_BackCol_{k}", (bp[0], bp[1], col_h * 0.5), (0.65, 0.65, col_h), mat_back_ext or mat_concrete, parent=parent_root, collection=collection)
 
     if tunnel_opening:
         # Túnel VAZADO ao nível do chão para acesso de ambulâncias/veículos atravessando toda a Curva Nordeste até a rua!
@@ -5264,9 +5315,13 @@ def build_surrounding_buildings_and_pois(mats, col):
         for idx_c, (cu, cv, cm, cyaw) in enumerate(((46.5, -79.5, mats["white"], -0.25), (21.5, -86.0, mats["car_silver"], 0.15))):
             cx_v, cy_v = local_to_world(cu, cv)
             add_vehicle(f"Car_Club_694_{idx_c}", cx_v, cy_v, -PITCH_AZIMUTH_RAD + cyaw, "suv", cm, mats, col)
-        for (tu, tv) in ((-23.0, -82.5), (47.5, -110.5), (-4.0, -90.5)):
+        for (tu, tv, th, tr) in (
+            (-23.0, -82.5, float(rng.uniform(7.5, 10.5)), float(rng.uniform(3.2, 4.2))),
+            (47.5, -110.5, float(rng.uniform(7.5, 10.5)), float(rng.uniform(3.2, 4.2))),
+            (-2.0, -82.2, 5.2, 2.0),
+        ):
             tx, ty = local_to_world(tu, tv)
-            add_tree(f"Tree_694_{tu:.0f}", tx, ty, float(rng.uniform(7.5, 10.5)), float(rng.uniform(3.2, 4.2)), mats, col, rng)
+            add_tree(f"Tree_694_{tu:.0f}", tx, ty, th, tr, mats, col, rng)
 
         # Build yard grounds and boundary walls for ALL 31 house/commercial lots
         for lot_id, pts, yard_mat, street_edges in parcels:
@@ -5941,10 +5996,10 @@ def main():
             add_double_flag_panel(f"NoCollide_CornerFlag_Cloth_{cx}_{cy}", (cx + 0.42, cy, 1.26), 0.84, 0.56, mats["corner_flag"], segs_x=8, parent=stadium_root, collection=col)
 
     bowl_steps, bowl_step_d, bowl_step_h, bowl_base_z = 16, 0.92, 0.48, 2.45
-    bowl_top_z = bowl_base_z + bowl_steps * bowl_step_h  # 10.13m em todo o estádio
+    bowl_top_z = bowl_base_z + bowl_steps * bowl_step_h  # 10.13m (Geral, Norte e Curvas SE/NE)
     south_steps = 22
-    south_parapet_h = 2.2
-    east_north_parapet_h = 2.2  # mureta uniforme na altura mais baixa (topo = 12.33m em todo o estádio!)
+    south_parapet_h = 2.4
+    east_north_parapet_h = 2.2  # mureta uniforme na altura baixa (12.33m) na Geral, Norte e Curvas SE/NE
     corner_r_se, corner_r_ne = 4.2, 10.5
 
     # 2. ARQUIBANCADA LESTE ("GERAL" — 6 vomitórios na distribuição real da foto + 6 escadas vazadas de ferro + 6 portas!)
@@ -6011,10 +6066,10 @@ def main():
                     col,
                 )
 
-    # 3. ARQUIBANCADA SUL ("A MAIOR E MAIS FIEL", 22 degraus — nivelada na altura baixa de 12.33m igual ao restante do estádio!)
+    # 3. ARQUIBANCADA SUL ("A MAIOR E MAIS FIEL", 22 degraus reais com passo 0.48m -> 13.01m + mureta 2.4m = 15.41m!)
     south_depth = south_steps * bowl_step_d
-    south_step_h = (bowl_top_z - bowl_base_z) / south_steps  # 7.68 / 22 -> topo dos degraus = 10.13m, mureta = 12.33m
-    south_top_z = bowl_top_z
+    south_step_h = bowl_step_h
+    south_top_z = bowl_base_z + south_steps * south_step_h  # 13.01m (topo com mureta = 15.41m)
     south_y_west, south_y_east = -32.5, 39.0 - corner_r_se  # -32.5 .. +34.8 -> length = 67.3m (centrada em +1.15!)
     south_len, south_cy = south_y_east - south_y_west, (south_y_west + south_y_east) * 0.5
     # 4 vomitórios distribuídos na proporção real (os 2 centrais em y = +9.5 e -9.5 -> ~5.8m longe das traves em ±3.66!)
@@ -6035,18 +6090,89 @@ def main():
         parent_root=stadium_root, collection=col,
     )
 
-    # Fechamento contínuo da mureta preta na junção SE e na transição SW (22->17 degraus) no mesmo topo de 12.33m
+    # Fechamento liso em rampa contínua nos cantos SE (12.33m->15.41m) e SW (12.81m->15.41m):
+    # face interna (voltada ao campo/degraus) preta e face externa voltada para fora em concreto!
     sw_steps = 17
-    for i in range(bowl_steps, south_steps):
-        rx0, rx1 = 56.5 + i * bowl_step_d, 56.5 + (i + 1) * bowl_step_d + 0.05
-        step_top = bowl_base_z + (i + 1) * south_step_h
-        y0, y1 = south_y_east - 0.05, south_y_east + 0.45
-        add_quad_prism(f"South_SE_HeightStep_{i:02d}", (rx0, min(y0, y1)), (rx1, min(y0, y1)), (rx1, max(y0, y1)), (rx0, max(y0, y1)), step_top - 0.5, south_top_z + south_parapet_h, mats["black"], parent=stadium_root, collection=col)
-    for i in range(sw_steps, south_steps):
-        rx0, rx1 = 56.5 + i * bowl_step_d, 56.5 + (i + 1) * bowl_step_d + 0.05
-        step_top = bowl_base_z + (i + 1) * south_step_h
-        y0, y1 = south_y_west - 0.42, south_y_west + 0.05
-        add_quad_prism(f"South_SW_HeightStep_{i:02d}", (rx0, min(y0, y1)), (rx1, min(y0, y1)), (rx1, max(y0, y1)), (rx0, max(y0, y1)), step_top - 0.5, south_top_z + south_parapet_h, mats["black"], parent=stadium_root, collection=col)
+    sw_corner_top = bowl_base_z + sw_steps * bowl_step_h + 2.2
+    se_corner_top = bowl_top_z + east_north_parapet_h
+    sx_par_in = 56.5 + south_depth + 0.28
+    sx_par_out = 56.5 + south_depth + 0.56
+    add_x_sloped_corner_wall(
+        "South_SE_CornerParapet_In",
+        56.5 + bowl_steps * bowl_step_d,
+        56.5 + south_depth,
+        sx_par_in,
+        south_y_east - 0.05,
+        south_y_east + 0.17,
+        bowl_top_z - 0.55,
+        south_top_z - 0.55,
+        se_corner_top,
+        south_top_z + south_parapet_h,
+        mats["black"],
+        parent=stadium_root,
+        collection=col,
+    )
+    add_x_sloped_corner_wall(
+        "South_SE_CornerParapet_Out",
+        56.5 + bowl_steps * bowl_step_d,
+        56.5 + south_depth,
+        sx_par_out,
+        south_y_east + 0.17,
+        south_y_east + 0.45,
+        bowl_top_z - 0.55,
+        south_top_z - 0.55,
+        se_corner_top,
+        south_top_z + south_parapet_h,
+        mats["concrete_weathered"],
+        parent=stadium_root,
+        collection=col,
+    )
+    add_box(
+        "South_SE_CornerBackCap",
+        ((sx_par_in + sx_par_out) * 0.5, south_y_east + 0.13, (south_top_z - 0.55 + south_top_z + south_parapet_h) * 0.5),
+        (sx_par_out - sx_par_in, 0.12, south_parapet_h + 0.55),
+        mats["concrete_weathered"],
+        parent=stadium_root,
+        collection=col,
+    )
+    add_x_sloped_corner_wall(
+        "South_SW_CornerParapet_In",
+        56.5 + sw_steps * bowl_step_d,
+        56.5 + south_depth,
+        sx_par_in,
+        south_y_west - 0.17,
+        south_y_west + 0.05,
+        bowl_base_z + sw_steps * bowl_step_h - 0.55,
+        south_top_z - 0.55,
+        sw_corner_top,
+        south_top_z + south_parapet_h,
+        mats["black"],
+        parent=stadium_root,
+        collection=col,
+    )
+    add_x_sloped_corner_wall(
+        "South_SW_CornerParapet_Out",
+        56.5 + sw_steps * bowl_step_d,
+        56.5 + south_depth,
+        sx_par_out,
+        south_y_west - 0.42,
+        south_y_west - 0.17,
+        bowl_base_z + sw_steps * bowl_step_h - 0.55,
+        south_top_z - 0.55,
+        sw_corner_top,
+        south_top_z + south_parapet_h,
+        mats["concrete_weathered"],
+        parent=stadium_root,
+        collection=col,
+    )
+    add_box(
+        "South_SW_CornerBackCap",
+        ((sx_par_in + sx_par_out) * 0.5, south_y_west - 0.13, (south_top_z - 0.55 + south_top_z + south_parapet_h) * 0.5),
+        (sx_par_out - sx_par_in, 0.12, south_parapet_h + 0.55),
+        mats["concrete_weathered"],
+        parent=stadium_root,
+        collection=col,
+    )
 
     # -----------------------------------------------------------------------
     # 3A-1. 4 ESCADAS VERMELHAS DE SAÍDA DE EMERGÊNCIA NA LINHA DE CADA VOMITÓRIO
@@ -6066,15 +6192,31 @@ def main():
         add_box(f"South_DoorFrameL_{etag}", (56.25, ey - 0.72, 1.04), (0.56, 0.08, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"South_DoorFrameR_{etag}", (56.25, ey + 0.72, 1.04), (0.56, 0.08, 2.08), mats["steel_dark"], parent=stadium_root, collection=col)
         add_box(f"South_DoorFrameT_{etag}", (56.25, ey, 2.06), (0.56, 1.52, 0.08), mats["steel_dark"], parent=stadium_root, collection=col)
-        add_box(f"South_UnderLamp_{etag}", (58.7, ey, 2.41), (0.24, 1.10, 0.06), mats["lamp"], parent=stadium_root, collection=col)
-        add_box(f"NoCollide_South_CeilingLamp_{etag}", (65.0, ey, 2.41), (0.28, 1.30, 0.06), mats["lamp"], parent=stadium_root, collection=col)
+        add_box(f"South_UnderLamp_{etag}", (58.7, ey, 2.85), (0.24, 1.10, 0.06), mats["lamp"], parent=stadium_root, collection=col)
+        add_box(f"NoCollide_South_CeilingLamp_{etag}", (65.0, ey, 3.37), (0.28, 1.30, 0.06), mats["lamp"], parent=stadium_root, collection=col)
 
-    # Nível do piso superior da Arquibancada Sul (~2.70m, alinhado ao 2.66m da Curva Sudeste -> passagem contínua sem degraus altos!)
+    # Nível do piso superior da Arquibancada Sul (z=3.62m) + escadaria de transição na mudança de nível entre Curva Sudeste (2.66m) e Sul (3.62m)
     south_v_step_start = max(3, int(south_steps * 0.34))
-    south_v_floor_zc = max(0.2, bowl_base_z + south_v_step_start * south_step_h - 2.3)
-    south_floor_bot = south_v_floor_zc - 0.11
-    south_floor_top = south_v_floor_zc + 0.11
-    south_guard_top = south_floor_top + 1.35
+    south_v_floor_zc = max(0.2, bowl_base_z + south_v_step_start * south_step_h - 2.3)  # 3.51m
+    south_floor_bot = south_v_floor_zc - 0.11  # 3.40m
+    south_floor_top = south_v_floor_zc + 0.11  # 3.62m
+    south_guard_top = south_floor_top + 1.35   # 4.97m
+
+    for si in range(5):
+        t_s = (si + 1) / 5.0
+        sy_c = south_y_east + (2.40 - (si * 0.48 + 0.24))
+        sy_outer = south_y_east + (2.40 - si * 0.48)
+        sz_top = 2.66 + t_s * (south_floor_top - 2.66)
+        sx_min = 60.15
+        sx_max = 52.3 + math.sqrt(18.92 ** 2 - (sy_outer - south_y_east) ** 2) + 0.08
+        add_box(
+            f"South_SE_UpperStair_{si:02d}",
+            ((sx_min + sx_max) * 0.5, sy_c, (2.66 + sz_top) * 0.5),
+            (sx_max - sx_min, 0.52, sz_top - 2.66),
+            mats["concrete_weathered"],
+            parent=stadium_root,
+            collection=col,
+        )
 
     # Fechamento em concreto do 1º nível apenas na metade SE (do placar y=+1.15 até a Curva SE y=+34.8);
     # do placar em direção à entrada principal (y=-32.5..+1.15), o 1º nível (térreo) fica 100% vazado sem concreto!
@@ -6110,7 +6252,7 @@ def main():
             for ui, ys_wc in enumerate(ys_list):
                 add_chemical_toilet_unit(
                     f"{prefix_wc}_{g_tag}_{ui}",
-                    local_to_world(ys_wc, -67.50),
+                    local_to_world(ys_wc, -65.55),
                     south_floor_top,
                     (-SIN_AZ, -COS_AZ),
                     body_m,
@@ -6123,8 +6265,8 @@ def main():
     # 3A-3. INÍCIO DE CURVA NO CANTO SUDOESTE (2 segmentos curvos: 0° -> -24° -> -48°)
     # -----------------------------------------------------------------------
     sw_depth = sw_steps * bowl_step_d
-    sw_step_h = (bowl_top_z - bowl_base_z) / sw_steps  # 7.68 / 17 -> mesmo topo 10.13m (mureta 12.33m) em toda a curva SW!
-    sw_top_z = bowl_top_z
+    sw_step_h = bowl_step_h  # 0.48m -> 17 degraus até 10.61m + mureta 2.2m = 12.81m
+    sw_top_z = bowl_base_z + sw_steps * sw_step_h
     sw_parapet_h = 2.2
     sw_r_inner = 12.0
     sw_cx, sw_cy = 56.5 - sw_r_inner, south_y_west  # (44.5, -32.5)
@@ -6226,7 +6368,8 @@ def main():
     pc_mid = sw_arc_pt(sw_ang_mid, sw_depth + 0.43)
     pc_seg0_mid = ((pc_0[0] + pc_mid[0]) * 0.5, (pc_0[1] + pc_mid[1]) * 0.5)
     for cname, cpt in (("SW_Curve_BackCol_0", pc_0), ("SW_Curve_BackCol_Seg0Mid", pc_seg0_mid), ("SW_Curve_BackCol_Mid", pc_mid)):
-        add_box(cname, (cpt[0], cpt[1], (sw_top_z + sw_parapet_h) * 0.5), (0.62, 0.62, sw_top_z + sw_parapet_h), mats["concrete_weathered"], parent=stadium_root, collection=col)
+        col_h = sw_top_z if cname == "SW_Curve_BackCol_0" else (sw_top_z + sw_parapet_h)
+        add_box(cname, (cpt[0], cpt[1], col_h * 0.5), (0.62, 0.62, col_h), mats["concrete_weathered"], parent=stadium_root, collection=col)
 
     # Mureta superior acompanhando os 2 segmentos da curva SW (apenas no topo sw_top_z - 0.35 .. 12.33m, sem saia abaixo da laje!)
     for seg_i, (a0, a1) in enumerate(((0.0, sw_ang_mid), (sw_ang_mid, sw_ang_end))):
@@ -6306,19 +6449,19 @@ def main():
         collection=col,
     )
 
-    # Antigo placar eletrônico preto retangular (estendendo-se até ~letra A de "MAIS"),
-    # composto por matriz de lâmpadas grandes + armação metálica vazada no topo
-    sb_x = 56.5 + south_depth + 2.2
+    # Antigo placar eletrônico preto retangular afastado ~9.4m atrás da arquibancada no pátio Sul (como na foto aérea real!),
+    # composto por pilar estrutural isolado + matriz de lâmpadas grandes + armação metálica vazada no topo
+    sb_x = 56.5 + south_depth + 11.2
     sb_w = 16.4
     sb_h = 5.6
     sb_d = 2.4
-    sb_z_bot = south_top_z + south_parapet_h - 0.25  # 15.16m (colado atrás da mureta preta)
-    sb_z_top = sb_z_bot + sb_h                       # 20.76m
+    sb_z_bot = south_top_z + south_parapet_h - 0.10  # 15.31m
+    sb_z_top = sb_z_bot + sb_h                       # 20.91m
     sb_cz = (sb_z_bot + sb_z_top) * 0.5
     sb_front_x = sb_x - sb_d * 0.5
 
-    # Pilar estrutural de sustentação atrás da arquibancada (oculto pela mureta quando visto do campo)
-    add_box("South_Scoreboard_Pillar", (sb_x + 0.35, south_cy, sb_z_bot * 0.5), (2.2, 4.2, sb_z_bot + 0.4), mats["concrete_weathered"], parent=stadium_root, collection=col)
+    # Pilar estrutural de sustentação no pátio atrás da arquibancada
+    add_box("South_Scoreboard_Pillar", (sb_x, south_cy, sb_z_bot * 0.5), (2.4, 4.6, sb_z_bot + 0.4), mats["concrete_weathered"], parent=stadium_root, collection=col)
 
     # Caixa preta principal do placar + moldura metálica perimetral e divisórias verticais sutis
     add_box("South_Scoreboard_Body", (sb_x, south_cy, sb_cz), (sb_d, sb_w, sb_h), mats["black"], parent=stadium_root, collection=col)
