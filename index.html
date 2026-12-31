@@ -12,6 +12,7 @@
   <body>
     <div id="app">
       <canvas id="game-canvas"></canvas>
+      <div id="css3d-layer" class="css3d-layer" aria-hidden="true"></div>
 
       <!-- Efeito visual de imersão na água (Canal do Pepino) -->
       <div id="water-overlay" class="water-overlay" aria-hidden="true">
@@ -90,6 +91,14 @@
             </div>
           </div>
 
+          <div class="setting-row quality-row">
+            <label>Irrigação do Gramado</label>
+            <div class="quality-group" role="group" aria-label="Irrigação do Gramado">
+              <button class="quality-btn irrigation-btn active" data-irrigation="on" type="button">Ligada</button>
+              <button class="quality-btn irrigation-btn" data-irrigation="off" type="button">Desligada</button>
+            </div>
+          </div>
+
           <div class="mobile-controls-hint">
             <span><strong>Joystick esquerdo:</strong> caminhar e correr</span>
             <span><strong>Arraste na tela:</strong> olhar ao redor</span>
@@ -107,6 +116,9 @@
             <div class="control-item"><kbd>Scroll</kbd><span>Zoom da câmera (3ª pessoa)</span></div>
             <div class="control-item"><kbd>O</kbd> / <kbd>Clique</kbd><span>Abrir / Fechar portas</span></div>
             <div class="control-item"><kbd>T</kbd><span>Mudar clima (Dia Ensolarado / Chuva / Noite)</span></div>
+            <div class="control-item"><kbd>I</kbd><span>Ligar / Desligar irrigação</span></div>
+            <div class="control-item"><kbd>N</kbd><span>Mudo / Som da TV</span></div>
+            <div class="control-item"><kbd>,</kbd><kbd>.</kbd><span>Volume da TV</span></div>
             <div class="control-item"><kbd>G</kbd><span>Alternar qualidade (Baixa / Média / Alta)</span></div>
             <div class="control-item"><kbd>1</kbd>-<kbd>7</kbd><span>Pontos de teleporte</span></div>
             <div class="control-item"><kbd>-</kbd> / <kbd>+</kbd><span>Ajustar sensibilidade</span></div>
@@ -134,6 +146,7 @@
           <div class="hud-pill" id="mode-indicator">Modo: Caminhando</div>
           <button class="hud-pill hud-view-btn" id="view-toggle-btn" type="button" title="Atalho: V">1ª Pessoa (V)</button>
           <div class="hud-pill" id="time-indicator">Clima: Dia Ensolarado</div>
+          <button class="hud-pill hud-view-btn active" id="irrigation-toggle-btn" type="button" title="Atalho: I">Irrigação: ON (I)</button>
           <div class="hud-quality-switch" role="group" aria-label="Qualidade Gráfica">
             <button class="hud-pill hud-quality-btn" data-quality="low" type="button" title="Atalho: G">Baixa</button>
             <button class="hud-pill hud-quality-btn" data-quality="medium" type="button" title="Atalho: G">Média</button>
@@ -146,6 +159,17 @@
           <div class="hud-pill mono" id="coords-indicator">X: 0.0 | Y: 0.0 | Z: 0.0</div>
           <div class="hud-pill mono" id="fps-indicator">60 FPS</div>
           <button class="hud-pill hud-menu-btn" id="hud-menu-btn" type="button">☰ Menu</button>
+        </div>
+
+        <div id="hud-tv-controls" class="hud-tv-controls hidden">
+          <span id="tv-label" class="tv-badge">📺 TV Geral</span>
+          <button id="tv-play-btn" class="tv-btn" type="button" title="Pausar / Reproduzir">⏸ Pausar</button>
+          <button id="tv-mute-btn" class="tv-btn" type="button" title="Atalho: N">🔊 Som (N)</button>
+          <label class="tv-vol-wrap" for="tv-volume-slider" title="Atalhos: , e .">
+            <span>Vol</span>
+            <input id="tv-volume-slider" type="range" min="0" max="100" step="2" value="70" />
+            <span id="tv-volume-value" class="mono">70%</span>
+          </label>
         </div>
 
         <!-- Controles táteis para celular / tablet -->
@@ -173,6 +197,7 @@
           <span><kbd>V</kbd> 3ª Pessoa</span>
           <span><kbd>O</kbd> Portas</span>
           <span><kbd>T</kbd> Horário</span>
+          <span><kbd>I</kbd> Irrigação</span>
           <span><kbd>G</kbd> Qualidade</span>
           <span><kbd>1-7</kbd> Teleporte</span>
           <span><kbd>ESC</kbd> Menu</span>

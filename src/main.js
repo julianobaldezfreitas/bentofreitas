@@ -8,6 +8,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
+import { CSS3DRenderer, CSS3DObject } from 'three/examples/jsm/renderers/CSS3DRenderer.js';
 import { applyProceduralPBRMaterials } from './pbrTextures.js';
 import {
   computeBoundsTree,
@@ -20,7 +21,7 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=257';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=281';
 const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=210';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
@@ -110,6 +111,14 @@ const hudHints = document.getElementById('hud-hints');
 const modeIndicator = document.getElementById('mode-indicator');
 const viewToggleBtn = document.getElementById('view-toggle-btn');
 const timeIndicator = document.getElementById('time-indicator');
+const irrigationToggleBtn = document.getElementById('irrigation-toggle-btn');
+const css3dLayer = document.getElementById('css3d-layer');
+const hudTvControls = document.getElementById('hud-tv-controls');
+const tvLabelEl = document.getElementById('tv-label');
+const tvPlayBtn = document.getElementById('tv-play-btn');
+const tvMuteBtn = document.getElementById('tv-mute-btn');
+const tvVolumeSlider = document.getElementById('tv-volume-slider');
+const tvVolumeValue = document.getElementById('tv-volume-value');
 const compassIndicator = document.getElementById('compass-indicator');
 const coordsIndicator = document.getElementById('coords-indicator');
 const fpsIndicator = document.getElementById('fps-indicator');
@@ -144,6 +153,12 @@ renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
 
 const scene = new THREE.Scene();
+const cssScene = new THREE.Scene();
+const cssRenderer = new CSS3DRenderer();
+cssRenderer.setSize(window.innerWidth, window.innerHeight);
+if (css3dLayer) {
+  css3dLayer.appendChild(cssRenderer.domElement);
+}
 
 const camera = new THREE.PerspectiveCamera(
   72,
@@ -1966,6 +1981,796 @@ function createSouthEmergencyDoors() {
       });
     }
   }
+
+  setupStudioXavanteElevator();
+}
+
+function createChemicalToiletDoors() {
+  const ewDx = 80.2 - 71.1;
+  const ewDy = -76.0 - 88.0;
+  const ewLen = Math.hypot(ewDx, ewDy);
+  const ewUx = ewDx / ewLen;
+  const ewUy = ewDy / ewLen;
+  const ewNx = -ewUy;
+  const ewNy = ewUx;
+  const baseYaw = Math.atan2(-ewNx, ewNy);
+
+  const matRed = new THREE.MeshStandardMaterial({ color: 0xc2171c, roughness: 0.44, metalness: 0.06 });
+  const matRedRelief = new THREE.MeshStandardMaterial({ color: 0xd9262c, roughness: 0.48, metalness: 0.06 });
+  const matBlack = new THREE.MeshStandardMaterial({ color: 0x0f1013, roughness: 0.44, metalness: 0.08 });
+  const matBlackRelief = new THREE.MeshStandardMaterial({ color: 0x1e2126, roughness: 0.48, metalness: 0.08 });
+  const matAlum = new THREE.MeshStandardMaterial({ color: 0xc4ccd4, roughness: 0.32, metalness: 0.72 });
+  const matGreen = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.35, metalness: 0.1 });
+  [matRed, matRedRelief, matBlack, matBlackRelief, matAlum, matGreen].forEach(registerLitMaterial);
+
+  const doorW = 0.94;
+  const doorH = 1.90;
+  const doorT = 0.034;
+
+  function addToiletDoor({ id, label, baseY, centerWorld, baseYaw, matLeaf, matRel }) {
+    const tx = Math.cos(baseYaw);
+    const tz = -Math.sin(baseYaw);
+    const hingeWorld = new THREE.Vector3(
+      centerWorld.x - tx * (doorW * 0.5),
+      baseY,
+      centerWorld.z - tz * (doorW * 0.5)
+    );
+
+    const pivot = new THREE.Group();
+    pivot.name = `InteractiveDoor_${id}`;
+    pivot.position.copy(hingeWorld);
+    pivot.rotation.y = baseYaw;
+
+    const leafCx = doorW * 0.5;
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.02, doorH, doorT), matLeaf);
+    leaf.position.set(leafCx, doorH * 0.5, 0);
+    leaf.castShadow = true;
+    leaf.receiveShadow = true;
+    pivot.add(leaf);
+
+    // Painéis em relevo X nos dois lados + maçaneta + trava verde
+    for (const faceSign of [-1, 1]) {
+      const zF = faceSign * (doorT * 0.5 + 0.006);
+      for (const zy of [0.58, 1.38]) {
+        for (const angZ of [Math.PI * 0.23, -Math.PI * 0.23]) {
+          const xBar = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.44, 0.012), matRel);
+          xBar.position.set(leafCx, zy, zF);
+          xBar.rotation.z = angZ;
+          pivot.add(xBar);
+        }
+      }
+      const latch = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.055, 0.024), matAlum);
+      latch.position.set(doorW - 0.11, 0.98, zF + faceSign * 0.008);
+      pivot.add(latch);
+      const ind = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.032, 0.012), matGreen);
+      ind.position.set(doorW - 0.19, 0.98, zF + faceSign * 0.012);
+      pivot.add(ind);
+    }
+
+    for (const hy of [0.34, 0.96, 1.58]) {
+      const hMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.09, 8), matAlum);
+      hMesh.position.set(0, hy, 0);
+      pivot.add(hMesh);
+    }
+
+    scene.add(pivot);
+    interactiveDoors.push({
+      id,
+      label,
+      pivot,
+      hingeWorld,
+      centerWorld,
+      baseYaw,
+      hingeSide: -1,
+      width: doorW,
+      height: doorH,
+      thick: doorT,
+      openAngle: -THREE.MathUtils.degToRad(102),
+      angle: 0,
+      isOpen: false,
+    });
+  }
+
+  // 1) Banheiros químicos do Portão 11 (térreo z=0.00)
+  const inwardWc = -1.20;
+  const doorFrontFromWall = inwardWc - 0.69;
+  const gate11Groups = [
+    { key: 'Fem', label: 'Banheiro Feminino', ds: [117.30, 118.75, 120.20], matLeaf: matRed, matRel: matRedRelief },
+    { key: 'Masc', label: 'Banheiro Masculino', ds: [129.80, 131.25, 132.70], matLeaf: matBlack, matRel: matBlackRelief },
+  ];
+  for (const grp of gate11Groups) {
+    grp.ds.forEach((dPos, idx) => {
+      const cxBl = 71.1 + ewUx * dPos + ewNx * doorFrontFromWall;
+      const cyBl = 88.0 + ewUy * dPos + ewNy * doorFrontFromWall;
+      addToiletDoor({
+        id: `WC_${grp.key}_${idx}`,
+        label: `${grp.label} ${idx + 1}`,
+        baseY: 0.00,
+        centerWorld: new THREE.Vector3(cxBl, doorH * 0.5, -cyBl),
+        baseYaw,
+        matLeaf: grp.matLeaf,
+        matRel: grp.matRel,
+      });
+    });
+  }
+
+  // 2) Banheiros químicos das passagens superiores (Geral 2x4 + 8 entre penúltimo/último, Norte 2x4 nos cantos, Sul 2x4 nos cantos)
+  const standWcSets = [
+    { prefix: 'Geral_WC', stand: 'Geral', axis: 'x', fixedCoord: 46.22 + 0.69, baseY: 2.70, yaw: Math.PI * 0.5 - PITCH_AZIMUTH_RAD, fem: [32.40, 33.82], masc: [35.58, 37.00] },
+    { prefix: 'Geral2_WC', stand: 'Geral', axis: 'x', fixedCoord: 46.22 + 0.69, baseY: 2.70, yaw: Math.PI * 0.5 - PITCH_AZIMUTH_RAD, fem: [17.40, 18.82], masc: [20.58, 22.00] },
+    { prefix: 'GeralN_WC', stand: 'Geral', axis: 'x', fixedCoord: 46.76 + 0.69, baseY: 2.70, yaw: Math.PI * 0.5 - PITCH_AZIMUTH_RAD, fem: [-35.95, -34.63, -33.31, -31.99], masc: [-30.51, -29.19, -27.87, -26.55] },
+    { prefix: 'NorthNW_WC', stand: 'Norte NW', axis: 'y', fixedCoord: -63.72 - 0.69, baseY: 2.70, yaw: Math.PI - PITCH_AZIMUTH_RAD, fem: [-20.40, -18.98], masc: [-17.22, -15.80] },
+    { prefix: 'NorthNE_WC', stand: 'Norte NE', axis: 'y', fixedCoord: -63.72 - 0.69, baseY: 2.70, yaw: Math.PI - PITCH_AZIMUTH_RAD, fem: [16.68, 18.00], masc: [19.46, 20.78] },
+    { prefix: 'SouthSE_WC', stand: 'Sul SE', axis: 'y', fixedCoord: 67.50 + 0.69, baseY: 2.70, yaw: -PITCH_AZIMUTH_RAD, fem: [19.00, 20.42], masc: [22.18, 23.60] },
+    { prefix: 'SouthSW_WC', stand: 'Sul SW', axis: 'y', fixedCoord: 67.50 + 0.69, baseY: 2.70, yaw: -PITCH_AZIMUTH_RAD, fem: [-18.20, -16.78], masc: [-15.02, -13.60] },
+  ];
+  for (const s of standWcSets) {
+    for (const grp of [
+      { key: 'Fem', label: `Banheiro ${s.stand} Feminino`, coords: s.fem, matLeaf: matRed, matRel: matRedRelief },
+      { key: 'Masc', label: `Banheiro ${s.stand} Masculino`, coords: s.masc, matLeaf: matBlack, matRel: matBlackRelief },
+    ]) {
+      grp.coords.forEach((cVal, idx) => {
+        const sx = s.axis === 'x' ? cVal : s.fixedCoord;
+        const sy = s.axis === 'y' ? cVal : s.fixedCoord;
+        addToiletDoor({
+          id: `${s.prefix}_${grp.key}_${idx}`,
+          label: `${grp.label} ${idx + 1}`,
+          baseY: s.baseY,
+          centerWorld: stadiumToWorld(sx, sy, s.baseY + doorH * 0.5),
+          baseYaw: s.yaw,
+          matLeaf: grp.matLeaf,
+          matRel: grp.matRel,
+        });
+      });
+    }
+  }
+}
+
+// =========================================================================
+// ELEVADOR STUDIO XAVANTE (Saguão Térreo T <-> Terraço Panorâmico C)
+// =========================================================================
+const STUDIOX_FLOOR_LABELS = ['T', '1', '2', '3', '4', '5', 'C'];
+const studioXElevator = {
+  initialized: false,
+  currentFloorIdx: 0,   // 0=T, 6=C
+  floorFloat: 0.0,
+  targetFloorIdx: 0,
+  direction: 0,         // +1 subindo, -1 descendo, 0 parado
+  phase: 'idle',        // 'idle' | 'opening' | 'open' | 'closing' | 'moving'
+  doorOpen: 0.0,
+  openHoldTimer: 0.0,
+  passengerInside: false,
+  midTransferred: false,
+  actionAvailable: null, // { type: 'call_lobby'|'call_roof'|'go_roof'|'go_lobby', label: string }
+  cabinGroup: null,
+  cabinDoorL: null,
+  cabinDoorR: null,
+  cabinLight: null,
+  lobbyLandingGroup: null,
+  lobbyDoorL: null,
+  lobbyDoorR: null,
+  roofLandingGroup: null,
+  roofDoorL: null,
+  roofDoorR: null,
+  callBtnLobbyMat: null,
+  callBtnRoofMat: null,
+  panelBtnMats: [],
+  ledTex: null,
+  ledCtx: null,
+  ledCanvas: null,
+  lastLedKey: '',
+  panelTex: null,
+  panelCtx: null,
+  panelCanvas: null,
+  lastPanelKey: '',
+  humOsc: null,
+  humGain: null,
+  lobbyCabPos: null,
+  lobbyDoorPos: null,
+  lobbyBtnPos: null,
+  lobbyRotY: 2.811512,
+  roofCabPos: null,
+  roofDoorPos: null,
+  roofBtnPos: null,
+  roofRotY: -PITCH_AZIMUTH_RAD,
+};
+
+function playElevatorBeep() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(980, now);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.10);
+  } catch (_) {}
+}
+
+function playElevatorChime() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    for (const [freq, delay, dur] of [[1046.5, 0.0, 0.38], [783.99, 0.22, 0.55]]) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + delay);
+      gain.gain.setValueAtTime(0.09, now + delay);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + delay + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + delay);
+      osc.stop(now + delay + dur + 0.02);
+    }
+  } catch (_) {}
+}
+
+function setElevatorHum(active) {
+  if (!soundEnabled || !active) {
+    if (studioXElevator.humGain && audioCtx) {
+      try {
+        studioXElevator.humGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.08);
+      } catch (_) {}
+    }
+    return;
+  }
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  try {
+    if (!studioXElevator.humOsc) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(68, ctx.currentTime);
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      studioXElevator.humOsc = osc;
+      studioXElevator.humGain = gain;
+    }
+    studioXElevator.humGain.gain.setTargetAtTime(0.035, ctx.currentTime, 0.14);
+  } catch (_) {}
+}
+
+function redrawElevatorLedDisplay() {
+  const el = studioXElevator;
+  if (!el.ledCtx || !el.ledTex) return;
+  const idx = THREE.MathUtils.clamp(Math.round(el.floorFloat), 0, 6);
+  const label = STUDIOX_FLOOR_LABELS[idx];
+  const dir = el.direction;
+  const key = `${label}_${dir}`;
+  if (key === el.lastLedKey) return;
+  el.lastLedKey = key;
+
+  const ctx = el.ledCtx;
+  const w = el.ledCanvas.width;
+  const h = el.ledCanvas.height;
+  ctx.fillStyle = '#070a0f';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = '#364152';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, w - 4, h - 4);
+
+  // Seta LED animada (Subindo verde / Descendo âmbar-vermelho)
+  const arrowX = 54;
+  const arrowCy = h * 0.5;
+  ctx.fillStyle = dir > 0 ? '#22c55e' : dir < 0 ? '#f97316' : '#1e293b';
+  ctx.beginPath();
+  if (dir >= 0) {
+    ctx.moveTo(arrowX, arrowCy - 24);
+    ctx.lineTo(arrowX - 20, arrowCy + 14);
+    ctx.lineTo(arrowX + 20, arrowCy + 14);
+  } else {
+    ctx.moveTo(arrowX, arrowCy + 24);
+    ctx.lineTo(arrowX - 20, arrowCy - 14);
+    ctx.lineTo(arrowX + 20, arrowCy - 14);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // Dígito LED brilhante indicando o andar atual
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 64px "Courier New", monospace';
+  ctx.fillStyle = '#ff3b1f';
+  ctx.shadowColor = '#ff3b1f';
+  ctx.shadowBlur = 12;
+  ctx.fillText(label, 142, h * 0.46);
+  ctx.shadowBlur = 0;
+
+  ctx.font = 'bold 16px sans-serif';
+  ctx.fillStyle = idx === 6 ? '#fbbf24' : idx === 0 ? '#93c5fd' : '#cbd5e1';
+  const sub = idx === 6 ? 'TERRAÇO' : idx === 0 ? 'TÉRREO' : `${idx}º ANDAR`;
+  ctx.fillText(sub, 206, h * 0.52);
+
+  el.ledTex.needsUpdate = true;
+}
+
+function redrawElevatorInteriorPanel() {
+  const el = studioXElevator;
+  if (!el.panelCtx || !el.panelTex) return;
+  const idx = THREE.MathUtils.clamp(Math.round(el.floorFloat), 0, 6);
+  const key = `${idx}_${el.targetFloorIdx}_${el.phase}`;
+  if (key === el.lastPanelKey) return;
+  el.lastPanelKey = key;
+
+  const ctx = el.panelCtx;
+  const w = el.panelCanvas.width;
+  const h = el.panelCanvas.height;
+  ctx.fillStyle = '#aeb6bf';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(3, 3, w - 6, h - 6);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 16px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('ELEVADOR', w * 0.5, 24);
+  ctx.font = 'bold 12px sans-serif';
+  ctx.fillStyle = '#b91c1c';
+  ctx.fillText('T ↔ TERRAÇO', w * 0.5, 42);
+
+  // Botões verticais de C (Terraço) até T (Térreo), com destaque nos acessíveis (T e C)
+  for (let fi = 6; fi >= 0; fi--) {
+    const row = 6 - fi;
+    const cy = 78 + row * 48;
+    const isEnd = fi === 0 || fi === 6;
+    const isCur = fi === idx;
+    const isTarget = fi === el.targetFloorIdx && el.phase !== 'idle' && el.phase !== 'open';
+
+    ctx.beginPath();
+    ctx.arc(w * 0.5, cy, 18, 0, Math.PI * 2);
+    ctx.fillStyle = isEnd ? '#1e293b' : '#475569';
+    ctx.fill();
+    ctx.lineWidth = isTarget ? 4 : isCur ? 3 : 2;
+    ctx.strokeStyle = isTarget ? '#22c55e' : isCur ? '#ef4444' : isEnd ? '#e2e8f0' : '#64748b';
+    ctx.stroke();
+
+    ctx.fillStyle = isTarget ? '#86efac' : isCur ? '#fca5a5' : isEnd ? '#ffffff' : '#94a3b8';
+    ctx.font = isEnd ? 'bold 19px sans-serif' : 'bold 15px sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(STUDIOX_FLOOR_LABELS[fi], w * 0.5, cy + 1);
+  }
+  el.panelTex.needsUpdate = true;
+}
+
+function setupStudioXavanteElevator() {
+  const el = studioXElevator;
+  if (el.initialized) return;
+  el.initialized = true;
+
+  const localUVToThree = (u, v, z = 0) => new THREE.Vector3(u * COS_AZ + v * SIN_AZ, z, u * SIN_AZ - v * COS_AZ);
+  el.lobbyDoorPos = localUVToThree(-25.6077, 124.8165, 0.154);
+  el.lobbyCabPos = localUVToThree(-25.5949, 123.7265, 0.154);
+  el.lobbyBtnPos = localUVToThree(-26.4896, 124.9661, 1.18);
+  el.lobbyRotY = Math.atan2(el.lobbyDoorPos.x - el.lobbyCabPos.x, el.lobbyDoorPos.z - el.lobbyCabPos.z);
+
+  el.roofDoorPos = localUVToThree(-36.5700, 87.9000, 26.360);
+  el.roofCabPos = localUVToThree(-36.5700, 89.0000, 26.360);
+  el.roofBtnPos = localUVToThree(-37.4500, 87.8600, 27.380);
+  el.roofRotY = Math.atan2(el.roofDoorPos.x - el.roofCabPos.x, el.roofDoorPos.z - el.roofCabPos.z);
+
+  // Textura LED compartilhada (acima da porta do saguão, acima da porta do terraço e dentro da cabine)
+  el.ledCanvas = document.createElement('canvas');
+  el.ledCanvas.width = 256;
+  el.ledCanvas.height = 96;
+  el.ledCtx = el.ledCanvas.getContext('2d');
+  el.ledTex = new THREE.CanvasTexture(el.ledCanvas);
+  el.ledTex.colorSpace = THREE.SRGBColorSpace;
+  redrawElevatorLedDisplay();
+
+  el.panelCanvas = document.createElement('canvas');
+  el.panelCanvas.width = 128;
+  el.panelCanvas.height = 400;
+  el.panelCtx = el.panelCanvas.getContext('2d');
+  el.panelTex = new THREE.CanvasTexture(el.panelCanvas);
+  el.panelTex.colorSpace = THREE.SRGBColorSpace;
+  redrawElevatorInteriorPanel();
+
+  const matLed = new THREE.MeshStandardMaterial({
+    map: el.ledTex,
+    emissiveMap: el.ledTex,
+    emissive: new THREE.Color(0xffffff),
+    emissiveIntensity: 1.45,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+  const matPanel = new THREE.MeshStandardMaterial({
+    map: el.panelTex,
+    emissiveMap: el.panelTex,
+    emissive: new THREE.Color(0xffffff),
+    emissiveIntensity: 0.45,
+    roughness: 0.3,
+    metalness: 0.5,
+  });
+  const matDoorMetal = new THREE.MeshStandardMaterial({ color: 0xb9c2cc, roughness: 0.28, metalness: 0.78 });
+  const matWallSteel = new THREE.MeshStandardMaterial({ color: 0x454d58, roughness: 0.35, metalness: 0.65 });
+  const matWoodWall = new THREE.MeshStandardMaterial({ color: 0x6f4a2b, roughness: 0.72, metalness: 0.05 });
+  const matMirror = new THREE.MeshStandardMaterial({ color: 0x9bb5c8, roughness: 0.06, metalness: 0.92 });
+  const matFloorTile = new THREE.MeshStandardMaterial({ color: 0x2a2f37, roughness: 0.45, metalness: 0.12 });
+  const matCeilingGlow = new THREE.MeshStandardMaterial({
+    color: 0xfff8ea,
+    emissive: new THREE.Color(0xfff1d0),
+    emissiveIntensity: 1.25,
+    roughness: 0.2,
+  });
+  const matChrome = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.18, metalness: 0.9 });
+  el.callBtnLobbyMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: new THREE.Color(0xf59e0b),
+    emissiveIntensity: 0.35,
+    roughness: 0.2,
+  });
+  el.callBtnRoofMat = el.callBtnLobbyMat.clone();
+
+  for (const m of [matDoorMetal, matWallSteel, matWoodWall, matMirror, matFloorTile, matCeilingGlow, matChrome, el.callBtnLobbyMat, el.callBtnRoofMat]) {
+    registerLitMaterial(m);
+  }
+
+  // Portas de pavimento (Térreo + Terraço) + LEDs externos acima de cada porta + botoeiras luminosas
+  const buildLanding = (pos, rotY, btnPos, callBtnMat, ledZ) => {
+    const g = new THREE.Group();
+    g.position.copy(pos);
+    g.rotation.y = rotY;
+    const dL = new THREE.Mesh(new THREE.BoxGeometry(0.73, 2.28, 0.04), matDoorMetal);
+    dL.position.set(-0.365, 1.14, 0.0);
+    g.add(dL);
+    const dR = new THREE.Mesh(new THREE.BoxGeometry(0.73, 2.28, 0.04), matDoorMetal);
+    dR.position.set(0.365, 1.14, 0.0);
+    g.add(dR);
+    const ledScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.18), matLed);
+    ledScreen.position.set(0.0, 2.506, ledZ);
+    g.add(ledScreen);
+    const btnDot = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.018, 12), callBtnMat);
+    btnDot.rotation.x = Math.PI * 0.5;
+    btnDot.position.copy(g.worldToLocal(btnPos.clone()));
+    btnDot.position.z += 0.018;
+    g.add(btnDot);
+    scene.add(g);
+    return { g, dL, dR };
+  };
+
+  const lob = buildLanding(el.lobbyDoorPos, el.lobbyRotY, el.lobbyBtnPos, el.callBtnLobbyMat, 0.19);
+  el.lobbyLandingGroup = lob.g;
+  el.lobbyDoorL = lob.dL;
+  el.lobbyDoorR = lob.dR;
+
+  const roof = buildLanding(el.roofDoorPos, el.roofRotY, el.roofBtnPos, el.callBtnRoofMat, 0.08);
+  el.roofLandingGroup = roof.g;
+  el.roofDoorL = roof.dL;
+  el.roofDoorR = roof.dR;
+
+  // Cabine 3D real do Elevador (paredes internas, piso, teto iluminado, espelho, corrimão, painel e display LED interno)
+  const cab = new THREE.Group();
+  cab.position.copy(el.lobbyCabPos);
+  cab.rotation.y = el.lobbyRotY;
+
+  const cabFloor = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.05, 2.04), matFloorTile);
+  cabFloor.position.set(0, -0.02, 0);
+  cab.add(cabFloor);
+
+  const cabCeil = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.06, 2.04), matWallSteel);
+  cabCeil.position.set(0, 2.68, 0);
+  cab.add(cabCeil);
+
+  const cabLamp = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.03, 1.36), matCeilingGlow);
+  cabLamp.position.set(0, 2.64, 0);
+  cab.add(cabLamp);
+
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(2.04, 2.66, 0.06), matWoodWall);
+  backWall.position.set(0, 1.33, -1.01);
+  cab.add(backWall);
+
+  const mirror = new THREE.Mesh(new THREE.BoxGeometry(1.24, 1.35, 0.02), matMirror);
+  mirror.position.set(0, 1.56, -0.975);
+  cab.add(mirror);
+
+  const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.66, 2.04), matWallSteel);
+  sideL.position.set(-1.01, 1.33, 0);
+  cab.add(sideL);
+
+  const sideR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.66, 2.04), matWallSteel);
+  sideR.position.set(1.01, 1.33, 0);
+  cab.add(sideR);
+
+  // Corrimão interno cromado na parede de fundo e laterais
+  const railBack = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.78, 10), matChrome);
+  railBack.rotation.z = Math.PI * 0.5;
+  railBack.position.set(0, 0.94, -0.92);
+  cab.add(railBack);
+  for (const sx of [-0.92, 0.92]) {
+    const railSide = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.65, 10), matChrome);
+    railSide.rotation.x = Math.PI * 0.5;
+    railSide.position.set(sx, 0.94, -0.08);
+    cab.add(railSide);
+  }
+
+  // Parede frontal da cabine ao redor da porta + indicador LED interno acima da porta + painel de botões
+  const fSideL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.66, 0.06), matWallSteel);
+  fSideL.position.set(-0.88, 1.33, 0.99);
+  cab.add(fSideL);
+  const fSideR = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.66, 0.06), matWallSteel);
+  fSideR.position.set(0.88, 1.33, 0.99);
+  cab.add(fSideR);
+  const fHdr = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.36, 0.06), matWallSteel);
+  fHdr.position.set(0, 2.48, 0.99);
+  cab.add(fHdr);
+
+  // Display LED interno voltado para dentro da cabine (-Z)
+  const inLed = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.17), matLed);
+  inLed.position.set(0, 2.46, 0.955);
+  inLed.rotation.y = Math.PI;
+  cab.add(inLed);
+
+  // Painel interno de botões (T / 1..5 / C Terraço) ao lado da porta voltado para dentro
+  const inPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.74), matPanel);
+  inPanel.position.set(-0.86, 1.24, 0.955);
+  inPanel.rotation.y = Math.PI;
+  cab.add(inPanel);
+
+  // Portas internas da cabine
+  el.cabinDoorL = new THREE.Mesh(new THREE.BoxGeometry(0.73, 2.28, 0.036), matDoorMetal);
+  el.cabinDoorL.position.set(-0.365, 1.14, 0.96);
+  cab.add(el.cabinDoorL);
+  el.cabinDoorR = new THREE.Mesh(new THREE.BoxGeometry(0.73, 2.28, 0.036), matDoorMetal);
+  el.cabinDoorR.position.set(0.365, 1.14, 0.96);
+  cab.add(el.cabinDoorR);
+
+  el.cabinLight = new THREE.PointLight(0xfff4dd, 1.8, 5.0, 1.6);
+  el.cabinLight.position.set(0, 2.35, 0);
+  cab.add(el.cabinLight);
+
+  scene.add(cab);
+  el.cabinGroup = cab;
+}
+
+function triggerStudioXavanteElevator() {
+  const el = studioXElevator;
+  const act = el.actionAvailable;
+  if (!el.initialized || !act) return;
+
+  playElevatorBeep();
+
+  if (act.type === 'call_lobby' || act.type === 'call_roof') {
+    const dest = act.type === 'call_lobby' ? 0 : 6;
+    if (el.currentFloorIdx === dest && el.phase === 'idle') {
+      el.phase = 'opening';
+      playDoorSound(true);
+      playElevatorChime();
+      showToast('Elevador aberto — entre na cabine');
+    } else if (el.currentFloorIdx !== dest && (el.phase === 'idle' || el.phase === 'open')) {
+      el.targetFloorIdx = dest;
+      el.passengerInside = false;
+      el.phase = el.doorOpen > 0.02 ? 'closing' : 'moving';
+      if (el.doorOpen > 0.02) playDoorSound(false);
+      showToast(`Chamando elevador para ${dest === 6 ? 'o Terraço (C)' : 'o Térreo (T)'}...`);
+    }
+  } else if (act.type === 'go_roof' || act.type === 'go_lobby') {
+    const dest = act.type === 'go_roof' ? 6 : 0;
+    if (el.phase === 'open' || el.phase === 'idle') {
+      el.targetFloorIdx = dest;
+      el.passengerInside = true;
+      el.midTransferred = false;
+      el.phase = el.doorOpen > 0.02 ? 'closing' : 'moving';
+      if (el.doorOpen > 0.02) playDoorSound(false);
+      showToast(dest === 6 ? 'Subindo para o Terraço Panorâmico (C)...' : 'Descendo para o Saguão Térreo (T)...');
+    }
+  }
+  updateDoorPrompt();
+}
+
+function updateStudioXavanteElevator(dt) {
+  const el = studioXElevator;
+  if (!el.initialized) return;
+
+  const cabLocal = el.cabinGroup.worldToLocal(player.position.clone());
+  const inCabBounds =
+    Math.abs(cabLocal.x) <= 0.88 &&
+    cabLocal.z >= -0.95 &&
+    cabLocal.z <= 0.86 &&
+    Math.abs(player.position.y - el.cabinGroup.position.y) < 0.75;
+
+  // Máquina de estados do elevador
+  const doorSlideSpeed = 1.45;
+  if (el.phase === 'opening') {
+    el.doorOpen = Math.min(1.0, el.doorOpen + dt * doorSlideSpeed);
+    if (el.doorOpen >= 1.0) {
+      el.phase = 'open';
+      el.openHoldTimer = 8.0;
+    }
+  } else if (el.phase === 'open') {
+    el.openHoldTimer -= dt;
+    // Fecha automaticamente só se ninguém estiver parado exatamente no vão da porta
+    if (el.openHoldTimer <= 0 && !inCabBounds) {
+      const doorRef = el.currentFloorIdx === 0 ? el.lobbyDoorPos : el.roofDoorPos;
+      if (player.position.distanceTo(doorRef) > 1.35) {
+        el.phase = 'closing';
+        playDoorSound(false);
+      } else {
+        el.openHoldTimer = 3.0;
+      }
+    }
+  } else if (el.phase === 'closing') {
+    el.doorOpen = Math.max(0.0, el.doorOpen - dt * doorSlideSpeed);
+    if (el.doorOpen <= 0.0) {
+      if (el.targetFloorIdx !== el.currentFloorIdx) {
+        el.phase = 'moving';
+        el.direction = el.targetFloorIdx > el.currentFloorIdx ? 1 : -1;
+        setElevatorHum(true);
+      } else {
+        el.phase = 'idle';
+        el.direction = 0;
+      }
+    }
+  } else if (el.phase === 'moving') {
+    const floorSpeed = 1.08; // ~5.5s para percorrer os 6 intervalos (T -> 1 -> 2 -> 3 -> 4 -> 5 -> C)
+    const step = el.direction * floorSpeed * dt;
+    const prevFloorFloat = el.floorFloat;
+    el.floorFloat += step;
+
+    const reached = el.direction > 0 ? el.floorFloat >= el.targetFloorIdx : el.floorFloat <= el.targetFloorIdx;
+    if (reached) {
+      el.floorFloat = el.targetFloorIdx;
+      el.currentFloorIdx = el.targetFloorIdx;
+      el.direction = 0;
+      setElevatorHum(false);
+      const destCabPos = el.currentFloorIdx === 6 ? el.roofCabPos : el.lobbyCabPos;
+      const destRotY = el.currentFloorIdx === 6 ? el.roofRotY : el.lobbyRotY;
+      el.cabinGroup.position.copy(destCabPos);
+      el.cabinGroup.rotation.y = destRotY;
+      if (el.passengerInside) {
+        const finalWorld = el.cabinGroup.localToWorld(cabLocal.clone());
+        player.position.set(finalWorld.x, destCabPos.y, finalWorld.z);
+        player.velocity.set(0, 0, 0);
+        player.onGround = true;
+      }
+      el.phase = 'opening';
+      playElevatorChime();
+      playDoorSound(true);
+      showToast(el.currentFloorIdx === 6 ? 'Você chegou ao Terraço Panorâmico (C)!' : 'Você chegou ao Saguão Térreo (T)');
+    } else {
+      // Transição vertical realista dentro do poço e transferência suave no andar 3 (com portas 100% fechadas)
+      const isUp = el.direction > 0;
+      if (!el.midTransferred && ((isUp && el.floorFloat >= 3.0) || (!isUp && el.floorFloat <= 3.0))) {
+        el.midTransferred = true;
+        const destCabPos = el.targetFloorIdx === 6 ? el.roofCabPos : el.lobbyCabPos;
+        const destRotY = el.targetFloorIdx === 6 ? el.roofRotY : el.lobbyRotY;
+        const oldRotY = el.cabinGroup.rotation.y;
+        const savedLocal = el.passengerInside ? el.cabinGroup.worldToLocal(player.position.clone()) : null;
+        el.cabinGroup.position.x = destCabPos.x;
+        el.cabinGroup.position.z = destCabPos.z;
+        el.cabinGroup.rotation.y = destRotY;
+        if (el.passengerInside && savedLocal) {
+          const rotDelta = destRotY - oldRotY;
+          player.yaw += rotDelta;
+          player.targetYaw += rotDelta;
+          player.avatarYaw += rotDelta;
+          const nw = el.cabinGroup.localToWorld(savedLocal);
+          player.position.x = nw.x;
+          player.position.z = nw.z;
+        }
+      }
+
+      // Movimento vertical suave antes/depois da troca de pavimento (dá sensação real de subida/descida)
+      let cabY;
+      if (el.floorFloat <= 3.0) {
+        cabY = el.lobbyCabPos.y + (el.floorFloat / 3.0) * 1.45;
+      } else {
+        cabY = el.roofCabPos.y - ((6.0 - el.floorFloat) / 3.0) * 1.45;
+      }
+      el.cabinGroup.position.y = cabY;
+      if (el.passengerInside) {
+        const clampedLocal = el.cabinGroup.worldToLocal(player.position.clone());
+        clampedLocal.x = THREE.MathUtils.clamp(clampedLocal.x, -0.66, 0.66);
+        clampedLocal.z = THREE.MathUtils.clamp(clampedLocal.z, -0.68, 0.60);
+        const wPos = el.cabinGroup.localToWorld(new THREE.Vector3(clampedLocal.x, 0, clampedLocal.z));
+        player.position.set(wPos.x, cabY, wPos.z);
+        player.velocity.set(0, 0, 0);
+        player.onGround = true;
+      }
+      if (Math.floor(prevFloorFloat + 0.5) !== Math.floor(el.floorFloat + 0.5)) {
+        // Discreto pulso de andar ao passar por 1, 2, 3, 4, 5
+      }
+    }
+  }
+
+  // Enquanto portas fecham para viagem, mantém passageiro dentro da cabine com segurança
+  if (el.phase === 'closing' && el.passengerInside) {
+    const clampedLocal = el.cabinGroup.worldToLocal(player.position.clone());
+    clampedLocal.x = THREE.MathUtils.clamp(clampedLocal.x, -0.66, 0.66);
+    clampedLocal.z = THREE.MathUtils.clamp(clampedLocal.z, -0.68, 0.60);
+    const wPos = el.cabinGroup.localToWorld(new THREE.Vector3(clampedLocal.x, 0, clampedLocal.z));
+    player.position.set(wPos.x, el.cabinGroup.position.y, wPos.z);
+    player.velocity.set(0, 0, 0);
+  }
+
+  // Aplica abertura sincronizada das folhas da cabine + do andar correspondente
+  const slideDist = el.doorOpen * 0.68;
+  el.cabinDoorL.position.x = -0.365 - slideDist;
+  el.cabinDoorR.position.x = 0.365 + slideDist;
+  const lobbyOpen = el.currentFloorIdx === 0 && el.phase !== 'moving' ? slideDist : 0.0;
+  const roofOpen = el.currentFloorIdx === 6 && el.phase !== 'moving' ? slideDist : 0.0;
+  el.lobbyDoorL.position.x = -0.365 - lobbyOpen;
+  el.lobbyDoorR.position.x = 0.365 + lobbyOpen;
+  el.roofDoorL.position.x = -0.365 - roofOpen;
+  el.roofDoorR.position.x = 0.365 + roofOpen;
+
+  // Bloqueia atravessar porta fechada do elevador pelo lado de fora
+  if (el.doorOpen < 0.65) {
+    for (const grp of [el.lobbyLandingGroup, el.roofLandingGroup]) {
+      const lp = grp.worldToLocal(player.position.clone());
+      if (Math.abs(lp.y) < 1.8 && Math.abs(lp.x) < 0.86 && lp.z > -0.25 && lp.z < 0.36) {
+        const pushZ = lp.z >= 0 ? 0.36 : -0.25;
+        const wp = grp.localToWorld(new THREE.Vector3(lp.x, lp.y, pushZ));
+        player.position.x = wp.x;
+        player.position.z = wp.z;
+      }
+    }
+  }
+
+  // Atualiza LEDs acima das portas e painel interno
+  redrawElevatorLedDisplay();
+  redrawElevatorInteriorPanel();
+  if (el.callBtnLobbyMat) {
+    el.callBtnLobbyMat.emissiveIntensity = el.phase === 'moving' && el.targetFloorIdx === 0 ? 1.8 : 0.45;
+  }
+  if (el.callBtnRoofMat) {
+    el.callBtnRoofMat.emissiveIntensity = el.phase === 'moving' && el.targetFloorIdx === 6 ? 1.8 : 0.45;
+  }
+
+  // Detecta se o jogador está dentro da cabine ou exatamente na frente de uma das portas/botoeiras
+  let nextAction = null;
+  const cabLocalNow = el.cabinGroup.worldToLocal(player.position.clone());
+  const insideNow =
+    Math.abs(cabLocalNow.x) <= 0.86 &&
+    cabLocalNow.z >= -0.92 &&
+    cabLocalNow.z <= 0.82 &&
+    Math.abs(player.position.y - el.cabinGroup.position.y) < 0.75;
+
+  if (insideNow && el.phase !== 'moving' && el.phase !== 'closing') {
+    const destRoof = el.currentFloorIdx === 0;
+    nextAction = {
+      type: destRoof ? 'go_roof' : 'go_lobby',
+      label: destRoof ? 'Subir ao Terraço (Andar C)' : 'Descer ao Saguão Térreo (Andar T)',
+    };
+  } else if (el.phase !== 'moving' && el.phase !== 'closing') {
+    const checkOutside = (grp, type, callFloorLabel) => {
+      const lp = grp.worldToLocal(player.position.clone());
+      if (Math.abs(lp.y) < 1.2 && Math.abs(lp.x) <= 1.25 && lp.z >= 0.10 && lp.z <= 2.30) {
+        const curLabel = STUDIOX_FLOOR_LABELS[el.currentFloorIdx];
+        const verb = el.currentFloorIdx === (type === 'call_lobby' ? 0 : 6)
+          ? (el.doorOpen > 0.5 ? 'Elevador Aberto — Entre na cabine' : `Abrir Elevador (Andar ${curLabel})`)
+          : `Chamar Elevador para ${callFloorLabel} (Atual: ${curLabel})`;
+        return { type, label: verb };
+      }
+      return null;
+    };
+    nextAction = checkOutside(el.lobbyLandingGroup, 'call_lobby', 'o Térreo') || checkOutside(el.roofLandingGroup, 'call_roof', 'o Terraço');
+  } else if (el.phase === 'moving' || el.phase === 'closing') {
+    const curLabel = STUDIOX_FLOOR_LABELS[THREE.MathUtils.clamp(Math.round(el.floorFloat), 0, 6)];
+    const arrow = el.direction > 0 ? '▲' : el.direction < 0 ? '▼' : '';
+    if (insideNow || el.passengerInside || player.position.distanceTo(el.lobbyDoorPos) < 2.8 || player.position.distanceTo(el.roofDoorPos) < 2.8) {
+      nextAction = { type: 'busy', label: `Elevador em movimento — Andar: ${curLabel} ${arrow}` };
+    }
+  }
+
+  const prevType = el.actionAvailable?.type;
+  const prevLabel = el.actionAvailable?.label;
+  el.actionAvailable = nextAction;
+  if (nextAction?.type !== prevType || nextAction?.label !== prevLabel) {
+    updateDoorPrompt();
+  }
 }
 
 let cadastreLabelsGroup = null;
@@ -2174,8 +2979,19 @@ function updateDoorPrompt() {
   if (activeDoor) {
     const noun = activeDoor.isGate ? 'portão' : 'porta';
     const verb = activeDoor.isOpen ? `Fechar ${noun}` : `Abrir ${noun}`;
-    const hint = isTouchViewport() ? 'Toque' : 'O / Clique';
+    const hint = isTouchViewport() ? 'Toque' : 'O / E / Clique';
     interactPrompt.textContent = `${verb} — ${activeDoor.label} [${hint}]`;
+    interactPrompt.classList.remove('hidden');
+    return;
+  }
+  if (studioXElevator.actionAvailable) {
+    const act = studioXElevator.actionAvailable;
+    if (act.type === 'busy') {
+      interactPrompt.textContent = act.label;
+    } else {
+      const hint = isTouchViewport() ? 'Toque' : 'E / O / Clique';
+      interactPrompt.textContent = `${act.label} [${hint}]`;
+    }
     interactPrompt.classList.remove('hidden');
     return;
   }
@@ -2595,8 +3411,8 @@ function createFloodlightBeams(corners) {
   const group = new THREE.Group();
   group.name = 'NoCollide_FloodlightBeams';
   const fixtureGlowTex = createRadialGlowTexture(
-    'rgba(255, 248, 224, 0.72)',
-    'rgba(255, 232, 180, 0.20)',
+    'rgba(255, 248, 224, 0.42)',
+    'rgba(255, 232, 180, 0.12)',
     'rgba(255, 220, 155, 0.0)'
   );
   const spriteMat = new THREE.SpriteMaterial({
@@ -2605,12 +3421,16 @@ function createFloodlightBeams(corners) {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
-  for (const [fx, fy, fz] of corners) {
+  corners.forEach(([fx, fy, fz], idx) => {
     const halo = new THREE.Sprite(spriteMat);
-    halo.position.set(fx, fy - 0.3, fz);
-    halo.scale.set(7.5, 7.5, 1);
+    halo.position.set(fx, fy - 0.15, fz);
+    if (idx === 2) {
+      halo.scale.set(7.4, 4.4, 1);
+    } else {
+      halo.scale.set(6.8, 5.2, 1);
+    }
     group.add(halo);
-  }
+  });
   return group;
 }
 
@@ -2631,6 +3451,145 @@ for (const [fx, fy, fz] of floodPositions) {
 const pitchNightLight = new THREE.PointLight(0xfff7e6, 0, 165, 1.18);
 pitchNightLight.position.set(0, 36, 0);
 scene.add(pitchNightLight);
+
+const standConcourseLights = [];
+let concourseLampBulbMat = null;
+let concourseHaloGroup = null;
+const CONCOURSE_NIGHT_INTENSITY = 28;
+
+function setupStandConcourseLights() {
+  for (const l of standConcourseLights) scene.remove(l);
+  standConcourseLights.length = 0;
+  if (concourseHaloGroup) scene.remove(concourseHaloGroup);
+  const existingGroup = scene.getObjectByName('NoCollide_StandConcourseLuminaires');
+  if (existingGroup) scene.remove(existingGroup);
+
+  const root = new THREE.Group();
+  root.name = 'NoCollide_StandConcourseLuminaires';
+
+  const haloGroup = new THREE.Group();
+  haloGroup.name = 'NoCollide_StandConcourseHalos';
+  concourseHaloGroup = haloGroup;
+
+  const housingMat = new THREE.MeshStandardMaterial({ color: 0x22262c, roughness: 0.55, metalness: 0.65 });
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x383e47, roughness: 0.5, metalness: 0.7 });
+  concourseLampBulbMat = new THREE.MeshStandardMaterial({
+    color: 0x9aa3ad,
+    emissive: 0xffe4b5,
+    emissiveIntensity: 0.0,
+    roughness: 0.28,
+    metalness: 0.05,
+  });
+  registerLitMaterial(housingMat);
+  registerLitMaterial(stemMat);
+
+  const haloTex = createRadialGlowTexture(
+    'rgba(255, 238, 200, 0.42)',
+    'rgba(255, 214, 150, 0.14)',
+    'rgba(255, 195, 120, 0.0)'
+  );
+  const haloMat = new THREE.MeshBasicMaterial({
+    map: haloTex,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+
+  const fixGeo = new THREE.BoxGeometry(1.22, 0.07, 0.24);
+  const bulbGeo = new THREE.BoxGeometry(1.12, 0.035, 0.16);
+  const haloGeo = new THREE.PlaneGeometry(3.4, 2.0);
+
+  const addLuminaire = (pos, yaw, zAnchorTop, withPointLight, lightYOffset = -0.35) => {
+    const grp = new THREE.Group();
+    grp.position.copy(pos);
+    grp.rotation.y = yaw;
+
+    const hood = new THREE.Mesh(fixGeo, housingMat);
+    grp.add(hood);
+
+    const bulb = new THREE.Mesh(bulbGeo, concourseLampBulbMat);
+    bulb.position.y = -0.038;
+    grp.add(bulb);
+
+    const stemH = zAnchorTop - pos.y;
+    if (stemH > 0.08) {
+      const stemGeo = new THREE.CylinderGeometry(0.018, 0.018, stemH, 6);
+      for (const sx of [-0.42, 0.42]) {
+        const stem = new THREE.Mesh(stemGeo, stemMat);
+        stem.position.set(sx, stemH * 0.5, 0);
+        grp.add(stem);
+      }
+    }
+    root.add(grp);
+
+    const glow = new THREE.Mesh(haloGeo, haloMat);
+    glow.position.set(pos.x, pos.y - 0.08, pos.z);
+    glow.rotation.set(-Math.PI * 0.5, 0, yaw);
+    haloGroup.add(glow);
+
+    if (withPointLight) {
+      const pLight = new THREE.PointLight(0xffe2b3, 0, 36, 1.25);
+      pLight.position.set(pos.x, pos.y + lightYOffset, pos.z);
+      scene.add(pLight);
+      standConcourseLights.push(pLight);
+    }
+  };
+
+  // 1) Passagem superior das arquibancadas retas (nível dos vomitórios) + iluminação noturna do corredor térreo
+  // Arquibancada Sul (xStad=56.5+15.0=71.5, piso superior z=3.62, teto degraus=9.58m -> luminária em 7.55m)
+  const southYs = [-28, -20, -12, -4, 4, 12, 20, 28, 36];
+  southYs.forEach((ys, i) => {
+    addLuminaire(stadiumToWorld(71.5, ys, 7.55), -Math.PI * 0.5 - PITCH_AZIMUTH_RAD, 9.85, i === 1 || i === 6, -0.5);
+  });
+  const sLow = new THREE.PointLight(0xffe2b3, 0, 42, 1.25);
+  sLow.position.copy(stadiumToWorld(64.5, 4.0, 2.85));
+  scene.add(sLow);
+  standConcourseLights.push(sLow);
+
+  // Arquibancada Leste / Geral (yStad=39.0+11.4=50.4, piso superior z=2.66, teto degraus=7.66m -> luminária em 5.85m)
+  const eastXs = [-38, -29, -20, -11, -2, 7, 16, 25, 34, 43];
+  eastXs.forEach((xs, i) => {
+    addLuminaire(stadiumToWorld(xs, 50.4, 5.85), -PITCH_AZIMUTH_RAD, 7.95, i === 2 || i === 7, -0.4);
+  });
+  const eLow = new THREE.PointLight(0xffe2b3, 0, 46, 1.25);
+  eLow.position.copy(stadiumToWorld(2.5, 46.2, 2.10));
+  scene.add(eLow);
+  standConcourseLights.push(eLow);
+
+  // Arquibancada Norte (xStad=-56.5-11.4=-67.9, piso superior z=2.66, teto degraus=7.66m -> luminária em 5.85m)
+  const northYs = [-27, -19, -11, -3, 5, 13, 21, 27];
+  northYs.forEach((ys, i) => {
+    addLuminaire(stadiumToWorld(-67.9, ys, 5.85), Math.PI * 0.5 - PITCH_AZIMUTH_RAD, 7.95, i === 1 || i === 5, -0.4);
+  });
+  const nLow = new THREE.PointLight(0xffe2b3, 0, 38, 1.25);
+  nLow.position.copy(stadiumToWorld(-64.2, -1.5, 2.10));
+  scene.add(nLow);
+  standConcourseLights.push(nLow);
+
+  // 2) Passagens das 4 curvas (Curva Sudeste, Curva Nordeste, Curva Sudoeste, Curva Noroeste)
+  const curveSpecs = [
+    { ox: 46.0, oy: 28.5, r: 21.9, angles: [Math.PI * 0.40, Math.PI * 0.25, Math.PI * 0.10], hasLight: true },
+    { ox: -46.0, oy: 28.5, r: 21.9, angles: [Math.PI * 0.90, Math.PI * 0.75, Math.PI * 0.60], hasLight: true },
+    { ox: 44.5, oy: -31.5, r: 23.4, angles: [THREE.MathUtils.degToRad(-12), THREE.MathUtils.degToRad(-32)], hasLight: true },
+    { ox: -44.5, oy: -31.5, r: 23.4, angles: [THREE.MathUtils.degToRad(190), THREE.MathUtils.degToRad(202)], hasLight: false },
+  ];
+  for (const cs of curveSpecs) {
+    cs.angles.forEach((ang, idx) => {
+      const px = cs.ox + Math.cos(ang) * cs.r;
+      const py = cs.oy + Math.sin(ang) * cs.r;
+      const useL = cs.hasLight && (idx === 1 || (cs.angles.length === 2 && idx === 0));
+      addLuminaire(stadiumToWorld(px, py, 5.85), -ang - PITCH_AZIMUTH_RAD, 7.95, useL, -0.4);
+    });
+  }
+
+  scene.add(root);
+  scene.add(haloGroup);
+  const isNight = TIME_PRESETS[currentPresetIndex].floodIntensity > 0;
+  for (const sl of standConcourseLights) sl.intensity = isNight ? CONCOURSE_NIGHT_INTENSITY : 0;
+  haloGroup.visible = isNight;
+  concourseLampBulbMat.emissiveIntensity = isNight ? 3.2 : 0.0;
+}
 
 // Iluminação real dos postes da quadra e ruas ao redor do estádio (PointLights distribuídos pelo quarteirão)
 const streetLights = [];
@@ -3029,6 +3988,16 @@ function applyTimePreset(index, notify = false) {
   for (const sl of streetLights) {
     sl.intensity = p.streetIntensity ?? 0;
   }
+  for (const cl of standConcourseLights) {
+    cl.intensity = isNight ? CONCOURSE_NIGHT_INTENSITY : 0;
+  }
+  if (concourseHaloGroup) {
+    concourseHaloGroup.visible = isNight;
+  }
+  if (concourseLampBulbMat) {
+    concourseLampBulbMat.color.setHex(isNight ? 0xfff3d6 : 0x9aa3ad);
+    concourseLampBulbMat.emissiveIntensity = isNight ? 3.2 : 0.0;
+  }
   streetLampGlowGroup.visible = isNight;
   rainLines.visible = (p.rainIntensity ?? 0) > 0;
   if (floodlightBeams) {
@@ -3057,6 +4026,935 @@ function applyTimePreset(index, notify = false) {
     btn.classList.toggle('active', Number(btn.getAttribute('data-weather')) === currentPresetIndex);
   });
   if (notify) showToast(`Clima alterado: ${p.name}`);
+}
+
+const pitchIrrigation = {
+  enabled: true,
+  group: null,
+  carts: [],
+  coreDropMesh: null,
+  mistMesh: null,
+  streamLines: null,
+  particles: null,
+};
+
+function setPitchIrrigationEnabled(enabled, notify = false) {
+  pitchIrrigation.enabled = Boolean(enabled);
+  if (irrigationToggleBtn) {
+    irrigationToggleBtn.textContent = `Irrigação: ${pitchIrrigation.enabled ? 'ON' : 'OFF'} (I)`;
+    irrigationToggleBtn.classList.toggle('active', pitchIrrigation.enabled);
+  }
+  document.querySelectorAll('.irrigation-btn').forEach((btn) => {
+    btn.classList.toggle('active', (btn.getAttribute('data-irrigation') === 'on') === pitchIrrigation.enabled);
+  });
+  if (notify) {
+    showToast(pitchIrrigation.enabled ? 'Irrigação do gramado ligada' : 'Irrigação do gramado desligada');
+  }
+}
+
+// =========================================================================
+// TVs DUPLAS SUSPENSAS DO ESTÁDIO (Geral, Norte e Sul — player YouTube sincronizado)
+// =========================================================================
+const STADIUM_TV_DEFAULT_VIDEO_ID = '26fsak8Q7s8';
+const STADIUM_TV_ENTER_DIST = 18.0;
+const STADIUM_TV_EXIT_DIST = 21.5;
+const stadiumTvRaycaster = new THREE.Raycaster();
+stadiumTvRaycaster.firstHitOnly = true;
+const _tvRayDir = new THREE.Vector3();
+const _tvCamVec = new THREE.Vector3();
+
+const stadiumTvState = {
+  pairs: [],
+  activePair: null,
+  ytApiPromise: null,
+  autoplayCheckTimer: null,
+  syncAccumulator: 0,
+};
+
+function loadYouTubeIframeAPI() {
+  if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+  if (stadiumTvState.ytApiPromise) return stadiumTvState.ytApiPromise;
+  stadiumTvState.ytApiPromise = new Promise((resolve) => {
+    const prevReady = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      if (typeof prevReady === 'function') {
+        try { prevReady(); } catch (_) {}
+      }
+      resolve(window.YT);
+    };
+    const tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    tag.async = true;
+    tag.onerror = () => resolve(null);
+    document.head.appendChild(tag);
+  });
+  return stadiumTvState.ytApiPromise;
+}
+
+function sendTvYtCommand(scr, func, args = []) {
+  if (!scr) return;
+  if (scr.ytPlayer && scr.ytReady && typeof scr.ytPlayer[func] === 'function') {
+    try {
+      scr.ytPlayer[func](...args);
+      return;
+    } catch (_) {}
+  }
+  if (scr.iframe && scr.iframe.contentWindow) {
+    try {
+      scr.iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+    } catch (_) {}
+  }
+}
+
+function disableTvSubtitles(scr) {
+  if (!scr || !scr.ytPlayer || !scr.ytReady) return;
+  try {
+    if (typeof scr.ytPlayer.unloadModule === 'function') {
+      scr.ytPlayer.unloadModule('captions');
+      scr.ytPlayer.unloadModule('cc');
+    }
+    if (typeof scr.ytPlayer.setOption === 'function') {
+      scr.ytPlayer.setOption('captions', 'track', {});
+      scr.ytPlayer.setOption('cc', 'track', {});
+    }
+  } catch (_) {}
+}
+
+function syncTvControlsUI() {
+  if (!hudTvControls) return;
+  const active = stadiumTvState.activePair;
+  hudTvControls.classList.toggle('hidden', !active || !isPlaying);
+  if (!active) return;
+
+  if (tvLabelEl) tvLabelEl.textContent = `📺 ${active.label}`;
+  if (tvPlayBtn) tvPlayBtn.textContent = active.userPaused ? '▶ Tocar' : '⏸ Pausar';
+  if (tvMuteBtn) {
+    tvMuteBtn.textContent = active.muted ? '🔇 Mudo (N)' : '🔊 Som (N)';
+    tvMuteBtn.classList.toggle('muted', active.muted);
+  }
+  if (tvVolumeSlider) tvVolumeSlider.value = String(active.volume);
+  if (tvVolumeValue) tvVolumeValue.textContent = `${Math.round(active.volume)}%`;
+}
+
+function setTvVolume(vol, notify = false) {
+  const active = stadiumTvState.activePair;
+  if (!active) return;
+  active.volume = THREE.MathUtils.clamp(Math.round(vol), 0, 100);
+  if (active.volume > 0 && active.muted) {
+    active.muted = false;
+  }
+  // Controle independente por conjunto; apenas a tela principal reproduz áudio
+  const primary = active.screens[0];
+  sendTvYtCommand(primary, 'setVolume', [active.volume]);
+  sendTvYtCommand(primary, active.muted ? 'mute' : 'unMute');
+  if (active.screens[1]) sendTvYtCommand(active.screens[1], 'mute');
+  syncTvControlsUI();
+  if (notify) showToast(`${active.label} — Volume: ${active.volume}%`);
+}
+
+function setTvMuted(muted, notify = false) {
+  const active = stadiumTvState.activePair;
+  if (!active) return;
+  active.muted = Boolean(muted);
+  const primary = active.screens[0];
+  sendTvYtCommand(primary, active.muted ? 'mute' : 'unMute');
+  if (!active.muted) {
+    sendTvYtCommand(primary, 'setVolume', [active.volume]);
+  }
+  if (active.screens[1]) sendTvYtCommand(active.screens[1], 'mute');
+  syncTvControlsUI();
+  if (notify) showToast(active.muted ? `${active.label} em Mudo` : `${active.label} — Som ativado (${active.volume}%)`);
+}
+
+function createTvStandbyTexture(standLabel) {
+  const c = document.createElement('canvas');
+  c.width = 960;
+  c.height = 540;
+  const ctx = c.getContext('2d');
+
+  const g = ctx.createLinearGradient(0, 0, 960, 540);
+  g.addColorStop(0, '#0a0f1a');
+  g.addColorStop(1, '#161b26');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 960, 540);
+
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(0, 0, 960, 14);
+  ctx.fillRect(0, 526, 960, 14);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 46px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('TV XAVANTE • BENTO FREITAS', 480, 215);
+
+  ctx.fillStyle = '#fca5a5';
+  ctx.font = '600 32px "Segoe UI", Arial, sans-serif';
+  ctx.fillText(standLabel.toUpperCase(), 480, 275);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '500 26px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('Aproxime-se na passagem interna para assistir', 480, 345);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function ensureTvPairPlayersInitialized(pair) {
+  for (let si = 0; si < pair.screens.length; si++) {
+    const scr = pair.screens[si];
+    if (scr.iframeCreated) continue;
+    scr.iframeCreated = true;
+
+    const holder = document.createElement('div');
+    holder.id = `yt-player-${pair.id}-${si}`;
+    holder.style.width = '100%';
+    holder.style.height = '100%';
+    holder.style.pointerEvents = 'none';
+    scr.cssEl.appendChild(holder);
+
+    const iframe = document.createElement('iframe');
+    const originParam = window.location.origin ? `&origin=${encodeURIComponent(window.location.origin)}` : '';
+    const muteFlag = scr.isAudioSource ? '' : '&mute=1';
+    iframe.src = `https://www.youtube.com/embed/${pair.videoId}?enablejsapi=1&controls=0&cc_load_policy=0&rel=0&modestbranding=1&iv_load_policy=3&playsinline=1&loop=1&playlist=${pair.videoId}${muteFlag}${originParam}`;
+    iframe.allow = 'autoplay; encrypted-media; picture-in-picture';
+    iframe.style.width = '960px';
+    iframe.style.height = '540px';
+    iframe.style.border = '0';
+    iframe.style.pointerEvents = 'none';
+    holder.appendChild(iframe);
+    scr.iframe = iframe;
+
+    loadYouTubeIframeAPI().then((YT) => {
+      if (!YT || !YT.Player) return;
+      scr.ytPlayer = new YT.Player(iframe, {
+        events: {
+          onReady: () => {
+            scr.ytReady = true;
+            disableTvSubtitles(scr);
+            if (scr.isAudioSource) {
+              sendTvYtCommand(scr, 'setVolume', [pair.volume]);
+              sendTvYtCommand(scr, pair.muted ? 'mute' : 'unMute');
+            } else {
+              sendTvYtCommand(scr, 'mute');
+            }
+            if (stadiumTvState.activePair === pair && isPlaying && !pair.userPaused) {
+              if (pair.currentTime > 0.5) {
+                sendTvYtCommand(scr, 'seekTo', [pair.currentTime, true]);
+              }
+              sendTvYtCommand(scr, 'playVideo');
+            }
+          },
+          onStateChange: (ev) => {
+            scr.lastYtState = ev?.data;
+            if (ev?.data === 1 || ev?.data === 3) {
+              disableTvSubtitles(scr);
+            }
+          },
+        },
+      });
+    });
+  }
+}
+
+function setupStadiumTVs() {
+  for (const oldPair of stadiumTvState.pairs) {
+    if (oldPair.cabinetGroup) scene.remove(oldPair.cabinetGroup);
+    for (const s of oldPair.screens) {
+      if (s.cssObj) cssScene.remove(s.cssObj);
+    }
+  }
+  stadiumTvState.pairs = [];
+  stadiumTvState.activePair = null;
+
+  // Deslocadas para o lado do parapeito (fora da rampa dos degraus) e elevadas para não bater no concreto nem ficar baixas:
+  // minPlayerY / maxPlayerY + concourseBounds restringem o acionamento exclusivamente à passagem interna coberta
+  // (nunca dispara nos degraus da arquibancada nem no lado externo do estádio!).
+  const specs = [
+    {
+      id: 'geral',
+      label: 'TV Geral da Juscelino',
+      videoId: STADIUM_TV_DEFAULT_VIDEO_ID,
+      pos: stadiumToWorld(2.5, 51.85, 6.25),
+      yaw: -PITCH_AZIMUTH_RAD,
+      minPlayerY: 2.20,
+      maxPlayerY: 4.30,
+      concourseBounds: { minX: -46.0, maxX: 52.3, minY: 44.20, maxY: 53.72 },
+      rodTopLeft: 7.95,
+      rodTopRight: 8.85,
+    },
+    {
+      id: 'norte',
+      label: 'TV Arquibancada Norte',
+      videoId: STADIUM_TV_DEFAULT_VIDEO_ID,
+      pos: stadiumToWorld(-69.35, 1.0, 6.25),
+      yaw: Math.PI * 0.5 - PITCH_AZIMUTH_RAD,
+      minPlayerY: 2.20,
+      maxPlayerY: 4.30,
+      concourseBounds: { minX: -71.22, maxX: -61.70, minY: -31.5, maxY: 28.5 },
+      rodTopLeft: 7.95,
+      rodTopRight: 8.85,
+    },
+    {
+      id: 'sul',
+      label: 'TV Arquibancada Sul',
+      videoId: STADIUM_TV_DEFAULT_VIDEO_ID,
+      pos: stadiumToWorld(74.40, 0.0, 6.25),
+      yaw: Math.PI * 0.5 - PITCH_AZIMUTH_RAD,
+      minPlayerY: 2.20,
+      maxPlayerY: 4.30,
+      concourseBounds: { minX: 63.50, maxX: 76.74, minY: -32.5, maxY: 34.8 },
+      rodTopLeft: 8.35,
+      rodTopRight: 9.05,
+    },
+  ];
+
+  const bezelMat = new THREE.MeshStandardMaterial({ color: 0x101318, roughness: 0.42, metalness: 0.45 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.52, metalness: 0.68 });
+  registerLitMaterial(bezelMat);
+  registerLitMaterial(steelMat);
+
+  const scrW = 3.04;
+  const scrH = 1.71;
+  const bezW = 3.20;
+  const bezH = 1.87;
+  const bezD = 0.24;
+
+  for (const sp of specs) {
+    const grp = new THREE.Group();
+    grp.name = `NoCollide_StadiumTVPair_${sp.id}`;
+    grp.position.copy(sp.pos);
+    grp.rotation.y = sp.yaw;
+
+    const backBox = new THREE.Mesh(new THREE.BoxGeometry(bezW, bezH, bezD), bezelMat);
+    backBox.castShadow = true;
+    backBox.receiveShadow = true;
+    grp.add(backBox);
+
+    const topMountBar = new THREE.Mesh(new THREE.BoxGeometry(bezW - 0.30, 0.08, 0.14), steelMat);
+    topMountBar.position.set(0, bezH * 0.5 + 0.04, 0);
+    grp.add(topMountBar);
+
+    const zTopL = sp.rodTopLeft ?? sp.rodTops[0];
+    const zTopR = sp.rodTopRight ?? sp.rodTops[1];
+    for (const [mx, zAnchorTop] of [[-0.95, zTopL], [0.95, zTopR]]) {
+      const stemH = Math.max(0.4, zAnchorTop - (sp.pos.y + bezH * 0.5));
+      const mountRod = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.030, stemH, 8), steelMat);
+      mountRod.position.set(mx, bezH * 0.5 + stemH * 0.5, 0);
+      mountRod.castShadow = true;
+      grp.add(mountRod);
+    }
+
+    const standbyTex = createTvStandbyTexture(sp.label);
+    const ledMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const screens = [];
+
+    for (let si = 0; si < 2; si++) {
+      const faceSign = si === 0 ? 1 : -1;
+      const scrYaw = si === 0 ? sp.yaw : sp.yaw + Math.PI;
+      const screenMat = new THREE.MeshBasicMaterial({ map: standbyTex });
+      const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(scrW, scrH), screenMat);
+      screenMesh.position.set(0, 0, faceSign * (bezD * 0.5 + 0.004));
+      if (si === 1) screenMesh.rotation.y = Math.PI;
+      grp.add(screenMesh);
+
+      const ledDot = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.035, 0.02), ledMat);
+      ledDot.position.set(faceSign * (bezW * 0.5 - 0.24), -bezH * 0.5 + 0.05, faceSign * (bezD * 0.5 + 0.01));
+      grp.add(ledDot);
+
+      const forwardDir = new THREE.Vector3(Math.sin(scrYaw), 0, Math.cos(scrYaw)).normalize();
+      const screenWorldPos = sp.pos.clone().addScaledVector(forwardDir, bezD * 0.5 + 0.012);
+
+      const cssEl = document.createElement('div');
+      cssEl.style.width = '960px';
+      cssEl.style.height = '540px';
+      cssEl.style.background = '#000';
+      cssEl.style.pointerEvents = 'none';
+      cssEl.style.display = 'none';
+
+      const cssObj = new CSS3DObject(cssEl);
+      cssObj.position.copy(screenWorldPos);
+      cssObj.rotation.set(0, scrYaw, 0);
+      const cssScale = scrW / 960;
+      cssObj.scale.set(cssScale, cssScale, cssScale);
+      cssObj.visible = false;
+      cssScene.add(cssObj);
+
+      screens.push({
+        isAudioSource: si === 0,
+        screenMesh,
+        screenMat,
+        screenWorldPos,
+        forwardDir,
+        cssEl,
+        cssObj,
+        iframeCreated: false,
+        iframe: null,
+        ytPlayer: null,
+        ytReady: false,
+        lastYtState: -1,
+        occluded: false,
+        nextOcclCheckMs: 0,
+      });
+    }
+
+    scene.add(grp);
+    stadiumTvState.pairs.push({
+      id: sp.id,
+      label: sp.label,
+      videoId: sp.videoId,
+      pos: sp.pos.clone(),
+      minPlayerY: sp.minPlayerY,
+      maxPlayerY: sp.maxPlayerY,
+      concourseBounds: sp.concourseBounds,
+      cabinetGroup: grp,
+      standbyTex,
+      ledMat,
+      screens,
+      currentTime: 0.0,
+      volume: 70,
+      muted: false,
+      userPaused: false,
+    });
+  }
+  syncTvControlsUI();
+}
+
+function updateStadiumTVs(dt) {
+  if (!modelLoaded || stadiumTvState.pairs.length === 0) return;
+
+  if (stadiumTvState.activePair && !stadiumTvState.activePair.userPaused && isPlaying) {
+    const active = stadiumTvState.activePair;
+    const primary = active.screens[0];
+    const secondary = active.screens[1];
+    if (primary.ytPlayer && primary.ytReady && typeof primary.ytPlayer.getCurrentTime === 'function') {
+      try {
+        const curT = primary.ytPlayer.getCurrentTime();
+        if (Number.isFinite(curT) && curT > 0) {
+          active.currentTime = curT;
+        }
+      } catch (_) {}
+    } else {
+      active.currentTime += dt;
+    }
+
+    // Sincroniza periodicamente a TV traseira (muda) com a TV frontal principal da mesma dupla
+    stadiumTvState.syncAccumulator += dt;
+    if (stadiumTvState.syncAccumulator >= 1.5) {
+      stadiumTvState.syncAccumulator = 0;
+      if (secondary && secondary.ytPlayer && secondary.ytReady && typeof secondary.ytPlayer.getCurrentTime === 'function') {
+        try {
+          const secT = secondary.ytPlayer.getCurrentTime();
+          if (Number.isFinite(secT) && Math.abs(secT - active.currentTime) > 0.45) {
+            sendTvYtCommand(secondary, 'seekTo', [active.currentTime, true]);
+          }
+          sendTvYtCommand(secondary, 'mute');
+        } catch (_) {}
+      }
+    }
+  }
+
+  let nextActive = null;
+  if (isPlaying) {
+    const py = player.position.y;
+    const wx = player.position.x;
+    const wz = player.position.z;
+    const xStad = -wx * SIN_AZ + wz * COS_AZ;
+    const yStad = wx * COS_AZ + wz * SIN_AZ;
+    const horizDist = (pair) => Math.hypot(wx - pair.pos.x, wz - pair.pos.z);
+    const inConcourseZone = (pair) => {
+      if (py < pair.minPlayerY || py > pair.maxPlayerY) return false;
+      const b = pair.concourseBounds;
+      return !b || (xStad >= b.minX && xStad <= b.maxX && yStad >= b.minY && yStad <= b.maxY);
+    };
+    if (stadiumTvState.activePair) {
+      const cur = stadiumTvState.activePair;
+      if (inConcourseZone(cur) && horizDist(cur) <= STADIUM_TV_EXIT_DIST) {
+        nextActive = cur;
+      }
+    }
+    if (!nextActive) {
+      let bestDist = STADIUM_TV_ENTER_DIST;
+      for (const pair of stadiumTvState.pairs) {
+        if (!inConcourseZone(pair)) continue;
+        const d = horizDist(pair);
+        if (d <= bestDist) {
+          bestDist = d;
+          nextActive = pair;
+        }
+      }
+    }
+  }
+
+  if (nextActive !== stadiumTvState.activePair) {
+    const prevPair = stadiumTvState.activePair;
+    if (stadiumTvState.autoplayCheckTimer) {
+      clearTimeout(stadiumTvState.autoplayCheckTimer);
+      stadiumTvState.autoplayCheckTimer = null;
+    }
+    if (prevPair) {
+      // Guarda o tempo exato em que o vídeo parou ao sair da área desta dupla de TVs
+      const p0 = prevPair.screens[0];
+      if (p0?.ytPlayer && p0.ytReady && typeof p0.ytPlayer.getCurrentTime === 'function') {
+        try {
+          const curT = p0.ytPlayer.getCurrentTime();
+          if (Number.isFinite(curT) && curT > 0) prevPair.currentTime = curT;
+        } catch (_) {}
+      }
+      for (const s of prevPair.screens) {
+        sendTvYtCommand(s, 'pauseVideo');
+        s.cssObj.visible = false;
+        s.cssEl.style.display = 'none';
+        s.screenMat.map = prevPair.standbyTex;
+        s.screenMat.color.setHex(0xffffff);
+        s.screenMat.needsUpdate = true;
+      }
+      prevPair.ledMat.color.setHex(0xef4444);
+    }
+    stadiumTvState.activePair = nextActive;
+    if (nextActive) {
+      ensureTvPairPlayersInitialized(nextActive);
+      nextActive.ledMat.color.setHex(0x22c55e);
+      for (const s of nextActive.screens) {
+        s.screenMat.map = null;
+        s.screenMat.color.setHex(0x05070a);
+        s.screenMat.needsUpdate = true;
+        disableTvSubtitles(s);
+        if (s.isAudioSource) {
+          sendTvYtCommand(s, 'setVolume', [nextActive.volume]);
+          sendTvYtCommand(s, nextActive.muted ? 'mute' : 'unMute');
+        } else {
+          sendTvYtCommand(s, 'mute');
+        }
+        if (!nextActive.userPaused) {
+          if (nextActive.currentTime > 0.5) {
+            sendTvYtCommand(s, 'seekTo', [nextActive.currentTime, true]);
+          }
+          sendTvYtCommand(s, 'playVideo');
+        }
+      }
+      if (!nextActive.userPaused) {
+        const checkPair = nextActive;
+        stadiumTvState.autoplayCheckTimer = setTimeout(() => {
+          if (stadiumTvState.activePair !== checkPair || checkPair.userPaused || checkPair.muted) return;
+          const p0 = checkPair.screens[0];
+          if (p0.lastYtState !== 1 && p0.lastYtState !== 3) {
+            setTvMuted(true, false);
+            for (const s of checkPair.screens) sendTvYtCommand(s, 'playVideo');
+            showToast(`${checkPair.label} iniciada em mudo — aperte N para ativar o áudio`);
+          }
+        }, 900);
+      }
+    }
+    syncTvControlsUI();
+  }
+
+  // Oculta cada face do par quando não estiver virada para a câmera ou bloqueada por muro/degrau
+  const nowMs = performance.now();
+  for (const pair of stadiumTvState.pairs) {
+    for (const scr of pair.screens) {
+      if (!isPlaying || pair !== stadiumTvState.activePair) {
+        scr.cssObj.visible = false;
+        scr.cssEl.style.display = 'none';
+        continue;
+      }
+      _tvCamVec.subVectors(camera.position, scr.screenWorldPos);
+      const camDist = _tvCamVec.length();
+      const inFront = _tvCamVec.dot(scr.forwardDir) > 0.08;
+      if (!inFront || camDist > 30) {
+        scr.cssObj.visible = false;
+        scr.cssEl.style.display = 'none';
+        continue;
+      }
+      if (nowMs >= scr.nextOcclCheckMs) {
+        scr.nextOcclCheckMs = nowMs + 110;
+        _tvRayDir.subVectors(scr.screenWorldPos, camera.position).normalize();
+        stadiumTvRaycaster.set(camera.position, _tvRayDir);
+        stadiumTvRaycaster.near = 0.25;
+        stadiumTvRaycaster.far = Math.max(0.3, camDist - 0.35);
+        let blocked = false;
+        for (let i = 0; i < colliderMeshes.length; i++) {
+          const mesh = colliderMeshes[i];
+          const box = mesh.userData.worldBox;
+          if (box && !stadiumTvRaycaster.ray.intersectsBox(box)) continue;
+          const hits = stadiumTvRaycaster.intersectObject(mesh, false);
+          if (hits.length > 0) {
+            blocked = true;
+            break;
+          }
+        }
+        scr.occluded = blocked;
+      }
+      const showCss = !scr.occluded;
+      scr.cssObj.visible = showCss;
+      scr.cssEl.style.display = showCss ? 'block' : 'none';
+    }
+  }
+}
+
+function setupPitchIrrigation() {
+  if (pitchIrrigation.group) {
+    scene.remove(pitchIrrigation.group);
+    pitchIrrigation.group = null;
+    pitchIrrigation.carts = [];
+  }
+
+  const root = new THREE.Group();
+  root.name = 'NoCollide_PitchIrrigation';
+
+  const localUVToThree = (u, v, z = 0) => new THREE.Vector3(u * COS_AZ + v * SIN_AZ, z, u * SIN_AZ - v * COS_AZ);
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x203b2c, roughness: 0.45, metalness: 0.55 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0xa5b1bd, roughness: 0.28, metalness: 0.82 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xc29b38, roughness: 0.30, metalness: 0.86 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.88, metalness: 0.05 });
+  const hoseMat = new THREE.MeshStandardMaterial({ color: 0x14171a, roughness: 0.72, metalness: 0.08 });
+
+  const specs = [
+    { u: -4.5, v: -21.0, hoseU: -36.5, hoseV: -29.0, initYaw: 0.55 },
+    { u: 5.5, v: 22.0, hoseU: 36.5, hoseV: 29.0, initYaw: 3.69 },
+  ];
+
+  const makeStrut = (a, b, r, mat) => {
+    const dir = new THREE.Vector3().subVectors(b, a);
+    const len = dir.length();
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 8), mat);
+    m.position.copy(a).addScaledVector(dir, 0.5);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    m.castShadow = true;
+    return m;
+  };
+
+  specs.forEach((sp, idx) => {
+    const basePos = localUVToThree(sp.u, sp.v, 0);
+    const groundY = getPitchHeightAt(basePos.x, basePos.z);
+
+    const cart = new THREE.Group();
+    cart.position.set(basePos.x, groundY, basePos.z);
+    cart.rotation.y = -PITCH_AZIMUTH_RAD;
+
+    // Rodas de borracha + cubos metálicos apoiados no gramado
+    for (const sx of [-0.46, 0.46]) {
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.11, 16), tireMat);
+      tire.rotation.z = Math.PI * 0.5;
+      tire.position.set(sx, 0.22, 0);
+      tire.castShadow = true;
+      cart.add(tire);
+
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.12, 12), steelMat);
+      rim.rotation.z = Math.PI * 0.5;
+      rim.position.set(sx, 0.22, 0);
+      cart.add(rim);
+    }
+
+    // Eixo horizontal, tripé em A com escora dianteira, travessa e tubo vertical
+    cart.add(makeStrut(new THREE.Vector3(-0.48, 0.22, 0), new THREE.Vector3(0.48, 0.22, 0), 0.022, frameMat));
+    cart.add(makeStrut(new THREE.Vector3(-0.42, 0.22, 0), new THREE.Vector3(0, 1.06, 0), 0.022, frameMat));
+    cart.add(makeStrut(new THREE.Vector3(0.42, 0.22, 0), new THREE.Vector3(0, 1.06, 0), 0.022, frameMat));
+    cart.add(makeStrut(new THREE.Vector3(-0.26, 0.54, 0), new THREE.Vector3(0.26, 0.54, 0), 0.018, frameMat));
+    cart.add(makeStrut(new THREE.Vector3(0, 1.04, 0), new THREE.Vector3(0, 0.03, 0.88), 0.020, frameMat));
+
+    const skidFoot = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.04, 0.16), tireMat);
+    skidFoot.position.set(0, 0.02, 0.88);
+    cart.add(skidFoot);
+
+    const riser = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.034, 1.18, 12), steelMat);
+    riser.position.set(0, 0.81, 0);
+    riser.castShadow = true;
+    cart.add(riser);
+
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.10, 12), frameMat);
+    collar.position.set(0, 1.05, 0);
+    cart.add(collar);
+
+    const elbow = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.20, 10), brassMat);
+    elbow.rotation.x = Math.PI * 0.5;
+    elbow.position.set(0, 0.24, -0.11);
+    cart.add(elbow);
+
+    // Cabeça aspersora giratória com dois canhões opostos + braço de impacto pulsante
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 1.42, 0);
+    headPivot.rotation.y = sp.initYaw;
+    cart.add(headPivot);
+
+    const swivel = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.11, 12), brassMat);
+    headPivot.add(swivel);
+
+    const primaryPitch = THREE.MathUtils.degToRad(25);
+    const primaryBarrel = makeStrut(
+      new THREE.Vector3(0, 0.02, 0),
+      new THREE.Vector3(0, 0.02 + Math.sin(primaryPitch) * 0.58, Math.cos(primaryPitch) * 0.58),
+      0.022,
+      steelMat
+    );
+    headPivot.add(primaryBarrel);
+
+    const primaryTip = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.026, 0.09, 10), brassMat);
+    primaryTip.position.set(0, 0.02 + Math.sin(primaryPitch) * 0.60, Math.cos(primaryPitch) * 0.60);
+    primaryTip.rotation.x = Math.PI * 0.5 - primaryPitch;
+    headPivot.add(primaryTip);
+
+    const secPitch = THREE.MathUtils.degToRad(33);
+    const secBarrel = makeStrut(
+      new THREE.Vector3(0, 0.02, 0),
+      new THREE.Vector3(0, 0.02 + Math.sin(secPitch) * 0.36, -Math.cos(secPitch) * 0.36),
+      0.016,
+      steelMat
+    );
+    headPivot.add(secBarrel);
+
+    const impactArm = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.036, 0.24), brassMat);
+    impactArm.position.set(0.055, 0.08, 0.16);
+    headPivot.add(impactArm);
+
+    root.add(cart);
+
+    // Mangueira preta de alimentação serpenteando pelo gramado até a linha lateral
+    const hoseStart = new THREE.Vector3(0, 0.24, -0.20).applyAxisAngle(new THREE.Vector3(0, 1, 0), cart.rotation.y).add(cart.position);
+    const sidePos = localUVToThree(sp.hoseU, sp.hoseV, 0);
+    const sideY = getPitchHeightAt(sidePos.x, sidePos.z);
+    const midA = hoseStart.clone().lerp(new THREE.Vector3(sidePos.x, sideY, sidePos.z), 0.22);
+    midA.x += (idx === 0 ? -3.8 : 3.8);
+    midA.y = getPitchHeightAt(midA.x, midA.z) + 0.032;
+    const midB = hoseStart.clone().lerp(new THREE.Vector3(sidePos.x, sideY, sidePos.z), 0.58);
+    midB.z += (idx === 0 ? 4.4 : -4.4);
+    midB.y = getPitchHeightAt(midB.x, midB.z) + 0.032;
+    const hoseDrop = hoseStart.clone().lerp(midA, 0.26);
+    hoseDrop.y = getPitchHeightAt(hoseDrop.x, hoseDrop.z) + 0.032;
+
+    const hoseCurve = new THREE.CatmullRomCurve3([
+      hoseStart,
+      hoseDrop,
+      midA,
+      midB,
+      new THREE.Vector3(sidePos.x, sideY + 0.032, sidePos.z),
+    ]);
+    const hoseMesh = new THREE.Mesh(new THREE.TubeGeometry(hoseCurve, 36, 0.030, 8, false), hoseMat);
+    hoseMesh.castShadow = true;
+    root.add(hoseMesh);
+
+    pitchIrrigation.carts.push({
+      cart,
+      headPivot,
+      impactArm,
+      groundY,
+      yaw: sp.initYaw,
+      primaryTipLocal: new THREE.Vector3(0, 0.02 + Math.sin(primaryPitch) * 0.63, Math.cos(primaryPitch) * 0.63),
+      secTipLocal: new THREE.Vector3(0, 0.02 + Math.sin(secPitch) * 0.38, -Math.cos(secPitch) * 0.38),
+      primaryPitch,
+      secPitch,
+    });
+  });
+
+  // Sistema de partículas balísticas para jatos d'água + neblina + núcleos contínuos nos bicos
+  const dropCount = 1400;
+  const mistCount = 720;
+  const coreStreamCount = 280;
+
+  const dropPos = new Float32Array(dropCount * 3);
+  const mistPos = new Float32Array(mistCount * 3);
+  const streamPos = new Float32Array(coreStreamCount * 6);
+
+  const dropGeo = new THREE.BufferGeometry();
+  dropGeo.setAttribute('position', new THREE.BufferAttribute(dropPos, 3));
+  const mistGeo = new THREE.BufferGeometry();
+  mistGeo.setAttribute('position', new THREE.BufferAttribute(mistPos, 3));
+  const streamGeo = new THREE.BufferGeometry();
+  streamGeo.setAttribute('position', new THREE.BufferAttribute(streamPos, 3));
+
+  const dropletTex = createRadialGlowTexture(
+    'rgba(248, 252, 255, 0.92)',
+    'rgba(218, 240, 255, 0.45)',
+    'rgba(190, 228, 255, 0.0)'
+  );
+  const mistTex = createRadialGlowTexture(
+    'rgba(240, 249, 255, 0.55)',
+    'rgba(214, 236, 255, 0.22)',
+    'rgba(190, 225, 255, 0.0)'
+  );
+
+  const dropMat = new THREE.PointsMaterial({
+    map: dropletTex,
+    color: 0xf4fbff,
+    size: 0.34,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+    sizeAttenuation: true,
+  });
+  const mistMat = new THREE.PointsMaterial({
+    map: mistTex,
+    color: 0xe6f5ff,
+    size: 1.35,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+    sizeAttenuation: true,
+  });
+  const streamMat = new THREE.LineBasicMaterial({
+    color: 0xf0f9ff,
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
+  });
+
+  pitchIrrigation.coreDropMesh = new THREE.Points(dropGeo, dropMat);
+  pitchIrrigation.mistMesh = new THREE.Points(mistGeo, mistMat);
+  pitchIrrigation.streamLines = new THREE.LineSegments(streamGeo, streamMat);
+  pitchIrrigation.coreDropMesh.frustumCulled = false;
+  pitchIrrigation.mistMesh.frustumCulled = false;
+  pitchIrrigation.streamLines.frustumCulled = false;
+
+  root.add(pitchIrrigation.coreDropMesh);
+  root.add(pitchIrrigation.mistMesh);
+  root.add(pitchIrrigation.streamLines);
+
+  // Pool pré-alocado de parcelas de água
+  const totalParticles = dropCount + mistCount;
+  const states = new Array(totalParticles);
+  const _tipWorld = new THREE.Vector3();
+  const _dirWorld = new THREE.Vector3();
+  const _quat = new THREE.Quaternion();
+
+  function spawnParticle(st, preAgeFrac = 0) {
+    const c = pitchIrrigation.carts[st.cartIdx];
+    const isSecondary = st.isSecondary;
+    c.headPivot.updateWorldMatrix(true, false);
+    c.headPivot.getWorldQuaternion(_quat);
+
+    _tipWorld.copy(isSecondary ? c.secTipLocal : c.primaryTipLocal).applyMatrix4(c.headPivot.matrixWorld);
+    const pitch = isSecondary ? c.secPitch : c.primaryPitch;
+    const azSign = isSecondary ? -1.0 : 1.0;
+    const jitterYaw = (Math.random() - 0.5) * (isSecondary ? 0.036 : 0.026);
+    const jitterPitch = (Math.random() - 0.5) * 0.024;
+    const cosP = Math.cos(pitch + jitterPitch);
+    _dirWorld.set(Math.sin(jitterYaw) * cosP, Math.sin(pitch + jitterPitch), azSign * Math.cos(jitterYaw) * cosP).normalize().applyQuaternion(_quat);
+
+    const speed = (isSecondary ? 12.6 : 15.6) * (0.94 + Math.random() * 0.12);
+    st.px = _tipWorld.x;
+    st.py = _tipWorld.y;
+    st.pz = _tipWorld.z;
+    st.vx = _dirWorld.x * speed;
+    st.vy = _dirWorld.y * speed;
+    st.vz = _dirWorld.z * speed;
+    st.maxAge = isSecondary ? (1.35 + Math.random() * 0.30) : (1.50 + Math.random() * 0.32);
+    st.age = preAgeFrac * st.maxAge;
+    if (st.age > 0) {
+      const t = st.age;
+      st.px += st.vx * t;
+      st.pz += st.vz * t;
+      st.py += st.vy * t - 0.5 * 9.81 * t * t;
+      st.vy -= 9.81 * t;
+    }
+  }
+
+  for (let i = 0; i < totalParticles; i++) {
+    const st = {
+      cartIdx: i % pitchIrrigation.carts.length,
+      isSecondary: (i % 7) >= 5,
+      isMist: i >= dropCount,
+      px: 0, py: -999, pz: 0,
+      vx: 0, vy: 0, vz: 0,
+      age: 0, maxAge: 1.5,
+      spawnFn: null,
+    };
+    st.spawnFn = spawnParticle;
+    spawnParticle(st, Math.random());
+    states[i] = st;
+  }
+
+  pitchIrrigation.particles = states;
+  pitchIrrigation.group = root;
+  scene.add(root);
+  setPitchIrrigationEnabled(pitchIrrigation.enabled, false);
+}
+
+function updatePitchIrrigation(dt, nowSec) {
+  if (!pitchIrrigation.group || !pitchIrrigation.particles) return;
+  const active = pitchIrrigation.enabled;
+  const sweepRate = active ? 0.24 : 0.0;
+
+  for (let i = 0; i < pitchIrrigation.carts.length; i++) {
+    const c = pitchIrrigation.carts[i];
+    if (active) {
+      c.yaw = (c.yaw + sweepRate * dt) % (Math.PI * 2);
+      c.headPivot.rotation.y = c.yaw;
+      c.impactArm.rotation.y = Math.sin(nowSec * 28.0 + i * 1.9) * 0.24;
+    }
+    c.headPivot.updateWorldMatrix(true, false);
+  }
+
+  const dropAttr = pitchIrrigation.coreDropMesh.geometry.getAttribute('position');
+  const mistAttr = pitchIrrigation.mistMesh.geometry.getAttribute('position');
+  const streamAttr = pitchIrrigation.streamLines.geometry.getAttribute('position');
+  const dropArr = dropAttr.array;
+  const mistArr = mistAttr.array;
+  const streamArr = streamAttr.array;
+  const states = pitchIrrigation.particles;
+  const dropCount = dropArr.length / 3;
+  const streamMax = streamArr.length / 6;
+  let streamIdx = 0;
+
+  let anyVisible = false;
+  for (let i = 0; i < states.length; i++) {
+    const st = states[i];
+    const c = pitchIrrigation.carts[st.cartIdx];
+    st.age += dt;
+    if (st.py < c.groundY + 0.02 || st.age >= st.maxAge) {
+      if (active) {
+        st.spawnFn(st, 0);
+      } else {
+        st.py = -999;
+      }
+    }
+    if (st.py > -900) {
+      anyVisible = true;
+      st.vy -= 9.81 * dt;
+      // Leve dispersão aerodinâmica à medida que o jato se afasta do bico
+      const spread = st.isMist ? 1.85 : 0.55;
+      st.px += (st.vx + (Math.random() - 0.5) * spread * st.age) * dt;
+      st.py += st.vy * dt;
+      st.pz += (st.vz + (Math.random() - 0.5) * spread * st.age) * dt;
+    }
+
+    if (!st.isMist) {
+      const i3 = i * 3;
+      dropArr[i3] = st.px;
+      dropArr[i3 + 1] = st.py;
+      dropArr[i3 + 2] = st.pz;
+      if (st.py > -900 && st.age < 0.42 && streamIdx < streamMax) {
+        const s6 = streamIdx * 6;
+        const streakT = 0.036;
+        streamArr[s6] = st.px;
+        streamArr[s6 + 1] = st.py;
+        streamArr[s6 + 2] = st.pz;
+        streamArr[s6 + 3] = st.px - st.vx * streakT;
+        streamArr[s6 + 4] = st.py - (st.vy + 9.81 * streakT * 0.5) * streakT;
+        streamArr[s6 + 5] = st.pz - st.vz * streakT;
+        streamIdx++;
+      }
+    } else {
+      const m3 = (i - dropCount) * 3;
+      mistArr[m3] = st.px;
+      mistArr[m3 + 1] = st.py;
+      mistArr[m3 + 2] = st.pz;
+    }
+  }
+
+  for (let s = streamIdx; s < streamMax; s++) {
+    const s6 = s * 6;
+    streamArr[s6] = 0; streamArr[s6 + 1] = -999; streamArr[s6 + 2] = 0;
+    streamArr[s6 + 3] = 0; streamArr[s6 + 4] = -999; streamArr[s6 + 5] = 0;
+  }
+
+  pitchIrrigation.coreDropMesh.visible = anyVisible;
+  pitchIrrigation.mistMesh.visible = anyVisible;
+  pitchIrrigation.streamLines.visible = anyVisible && streamIdx > 0;
+  if (anyVisible || !active) {
+    dropAttr.needsUpdate = true;
+    mistAttr.needsUpdate = true;
+    streamAttr.needsUpdate = true;
+  }
 }
 
 // Estado do cenário, colisores e culling espacial/distância
@@ -4601,13 +6499,14 @@ loader.load(
 
     // Cria as 4 portas metálicas articuladas interativas abaixo das escadas de emergência da Arquibancada Sul
     createSouthEmergencyDoors();
+    createChemicalToiletDoors();
     createPlayerAvatar();
 
     // Posiciona refletores noturnos exatos nas 3 torres reais + fileira na cobertura do Pavilhão Social
     const corners = [
       [62.22, 31.8, -3.34],   // Torre NE (Leste-Norte)
       [44.12, 31.8, 47.54],   // Torre SE (Leste-Sul)
-      [-38.87, 32.8, -48.86], // Torre NW (Oeste-Norte)
+      [-38.87, 30.65, -48.86], // Torre NW (Oeste-Norte)
       [-64.62, 17.5, 17.55],  // Refletores na cobertura do Pavilhão Social (SW)
     ];
     floodLights.forEach((light, i) => {
@@ -4646,6 +6545,9 @@ loader.load(
 
     // Cria placas cadastrais após colliderMeshes pronto para medir altura exata dos telhados
     createSouthCadastreLabels();
+    setupPitchIrrigation();
+    setupStandConcourseLights();
+    setupStadiumTVs();
 
     modelLoaded = true;
     setLoadingUI('Estádio pronto!', 100);
@@ -4844,6 +6746,9 @@ function resolveCollisions() {
 // Controles de entrada (Mouse com Pointer Lock ou arrastar + Multi-Touch Mobile + Teclado)
 function enterGame() {
   if (!modelLoaded) return;
+  if (document.activeElement && typeof document.activeElement.blur === 'function') {
+    document.activeElement.blur();
+  }
   isPlaying = true;
   menuScreen.classList.add('hidden');
   hud.classList.remove('hidden');
@@ -4916,6 +6821,8 @@ if (interactPrompt) {
     e.stopPropagation();
     if (activeDoor) {
       toggleDoor(activeDoor);
+    } else if (studioXElevator.actionAvailable && studioXElevator.actionAvailable.type !== 'busy') {
+      triggerStudioXavanteElevator();
     } else if (nearLadder && !player.activeLadder) {
       startClimbingLadder(nearLadder.ladder, nearLadder.fromTop);
     }
@@ -5056,6 +6963,74 @@ document.querySelectorAll('.weather-btn').forEach((btn) => {
   });
 });
 
+document.querySelectorAll('.irrigation-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setPitchIrrigationEnabled(btn.getAttribute('data-irrigation') === 'on', true);
+  });
+});
+
+if (irrigationToggleBtn) {
+  irrigationToggleBtn.addEventListener('click', () => {
+    setPitchIrrigationEnabled(!pitchIrrigation.enabled, true);
+  });
+}
+
+if (tvPlayBtn) {
+  tvPlayBtn.addEventListener('click', () => {
+    const active = stadiumTvState.activePair;
+    if (!active) return;
+    active.userPaused = !active.userPaused;
+    if (active.userPaused) {
+      const p0 = active.screens[0];
+      if (p0?.ytPlayer && p0.ytReady && typeof p0.ytPlayer.getCurrentTime === 'function') {
+        try {
+          const curT = p0.ytPlayer.getCurrentTime();
+          if (Number.isFinite(curT) && curT > 0) active.currentTime = curT;
+        } catch (_) {}
+      }
+    }
+    for (const s of active.screens) {
+      if (!active.userPaused && active.currentTime > 0.5) {
+        sendTvYtCommand(s, 'seekTo', [active.currentTime, true]);
+      }
+      sendTvYtCommand(s, active.userPaused ? 'pauseVideo' : 'playVideo');
+    }
+    syncTvControlsUI();
+  });
+}
+
+if (tvMuteBtn) {
+  tvMuteBtn.addEventListener('click', () => {
+    const active = stadiumTvState.activePair;
+    if (!active) return;
+    setTvMuted(!active.muted, true);
+    if (!active.muted && !active.userPaused) {
+      for (const s of active.screens) sendTvYtCommand(s, 'playVideo');
+    }
+  });
+}
+
+if (tvVolumeSlider) {
+  tvVolumeSlider.addEventListener('input', () => {
+    setTvVolume(Number(tvVolumeSlider.value), false);
+  });
+  const blurVolumeSlider = () => {
+    if (document.activeElement === tvVolumeSlider) tvVolumeSlider.blur();
+  };
+  tvVolumeSlider.addEventListener('change', blurVolumeSlider);
+  window.addEventListener('pointerup', blurVolumeSlider);
+}
+
+// Remove foco dos botões e controles do HUD após o clique/uso para setas e Espaço não alterarem volume ou botões
+if (hud) {
+  const blurHudControl = (target) => {
+    const ctrl = target?.closest?.('button, input, select');
+    if (ctrl && typeof ctrl.blur === 'function') ctrl.blur();
+  };
+  hud.addEventListener('click', (e) => blurHudControl(e.target));
+  hud.addEventListener('pointerup', (e) => blurHudControl(e.target));
+}
+
 document.querySelectorAll('.chip-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     const target = btn.getAttribute('data-teleport');
@@ -5086,6 +7061,8 @@ canvas.addEventListener('pointerdown', (e) => {
   if (isPointerLocked) {
     if (e.button === 0 && activeDoor) {
       toggleDoor(activeDoor);
+    } else if (e.button === 0 && studioXElevator.actionAvailable && studioXElevator.actionAvailable.type !== 'busy') {
+      triggerStudioXavanteElevator();
     } else if (e.button === 0 && nearLadder && !player.activeLadder) {
       startClimbingLadder(nearLadder.ladder, nearLadder.fromTop);
     }
@@ -5120,6 +7097,8 @@ const endLookPointer = (e) => {
   const moved = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
   if (e.type === 'pointerup' && moved < 6 && activeDoor) {
     toggleDoor(activeDoor);
+  } else if (e.type === 'pointerup' && moved < 6 && studioXElevator.actionAvailable && studioXElevator.actionAvailable.type !== 'busy') {
+    triggerStudioXavanteElevator();
   } else if (e.type === 'pointerup' && moved < 6 && nearLadder && !player.activeLadder) {
     startClimbingLadder(nearLadder.ladder, nearLadder.fromTop);
   }
@@ -5153,6 +7132,20 @@ document.addEventListener('mousemove', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (isPlaying && hud && document.activeElement && hud.contains(document.activeElement)) {
+    if (typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+    if (
+      e.code === 'ArrowUp' ||
+      e.code === 'ArrowDown' ||
+      e.code === 'ArrowLeft' ||
+      e.code === 'ArrowRight' ||
+      e.code === 'Space'
+    ) {
+      e.preventDefault();
+    }
+  }
   keys.add(e.code);
 
   if (!modelLoaded) return;
@@ -5166,12 +7159,22 @@ window.addEventListener('keydown', (e) => {
     setFlyMode(!player.flyMode, true);
   } else if (e.code === 'KeyV' && !e.repeat) {
     setThirdPerson(!player.thirdPerson, true);
-  } else if ((e.code === 'KeyO' || e.code === 'Enter') && !e.repeat && isPlaying && activeDoor) {
+  } else if ((e.code === 'KeyO' || e.code === 'KeyE' || e.code === 'Enter') && !e.repeat && isPlaying && activeDoor) {
     toggleDoor(activeDoor);
+  } else if ((e.code === 'KeyO' || e.code === 'KeyE' || e.code === 'Enter') && !e.repeat && isPlaying && studioXElevator.actionAvailable && studioXElevator.actionAvailable.type !== 'busy') {
+    triggerStudioXavanteElevator();
   } else if ((e.code === 'KeyO' || e.code === 'Enter') && !e.repeat && isPlaying && nearLadder && !player.activeLadder) {
     startClimbingLadder(nearLadder.ladder, nearLadder.fromTop);
   } else if (e.code === 'KeyT' && !e.repeat) {
     applyTimePreset(currentPresetIndex + 1, true);
+  } else if (e.code === 'KeyI' && !e.repeat) {
+    setPitchIrrigationEnabled(!pitchIrrigation.enabled, true);
+  } else if (e.code === 'KeyN' && !e.repeat && stadiumTvState.activePair) {
+    setTvMuted(!stadiumTvState.activePair.muted, true);
+  } else if (e.code === 'Comma' && !e.repeat && stadiumTvState.activePair) {
+    setTvVolume(stadiumTvState.activePair.volume - 10, true);
+  } else if (e.code === 'Period' && !e.repeat && stadiumTvState.activePair) {
+    setTvVolume(stadiumTvState.activePair.volume + 10, true);
   } else if (e.code === 'KeyG' && !e.repeat) {
     const order = ['low', 'medium', 'high'];
     const nextKey = order[(order.indexOf(currentQualityKey) + 1) % order.length];
@@ -5225,6 +7228,7 @@ window.addEventListener('resize', () => {
       );
     }
   }
+  cssRenderer.setSize(window.innerWidth, window.innerHeight);
   updateOrientationGuard();
 });
 
@@ -5349,6 +7353,14 @@ function updatePlayer(dt) {
       player.activeLadder = null;
       updateDoorPrompt();
     }
+  } else if (studioXElevator.passengerInside && (studioXElevator.phase === 'closing' || studioXElevator.phase === 'moving')) {
+    if (isPlaying && hasHorizontalInput) {
+      player.position.x += moveVec.x * 2.2 * dt;
+      player.position.z += moveVec.z * 2.2 * dt;
+    }
+    player.velocity.set(0, 0, 0);
+    player.onGround = true;
+    updateWaterImmersion(false, false);
   } else {
     const canalInfo = getCanalDistanceAndFlow(player.position.x, player.position.z);
     const inCanalXZ =
@@ -6125,6 +8137,7 @@ function animate() {
   waterUniforms.uPlayerPos.value.copy(player.position);
   waterUniforms.uPlayerRipple.value = player.waterRipple;
   updateRainSystem(dt);
+  updatePitchIrrigation(dt, nowSec);
 
   if (underwaterBubbles && underwaterBubbles.visible && bubbleBaseOffsets) {
     const attr = underwaterBubbles.geometry.getAttribute('position');
@@ -6153,8 +8166,10 @@ function animate() {
     } else {
       updatePlayer(dt);
       updateInteractiveDoors(dt);
+      updateStudioXavanteElevator(dt);
       updateLadderProximity();
     }
+    updateStadiumTVs(dt);
   }
 
   if (cadastreLabelsGroup) {
@@ -6188,6 +8203,7 @@ function animate() {
   } else {
     renderer.render(scene, camera);
   }
+  cssRenderer.render(cssScene, camera);
 
   // Atualiza indicadores do HUD
   fpsFrames++;
