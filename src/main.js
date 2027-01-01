@@ -21,8 +21,9 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=286';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=328';
 const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=210';
+const BUS_URL = '/onibus_xavante.glb?v=305';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
 
 // Limites oeste, leste, sul e norte do mapa recortado (atrás das 4 bordas construídas)
@@ -473,6 +474,10 @@ function createSouthEmergencyDoors() {
   const eastBaseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
   const allStandDoors = [
     ...SOUTH_DOORS_SPEC.map((s) => ({ ...s, axis: 'y', xDoor: 56.18, inwardSign: 1, yaw: baseYaw })),
+    { id: 'SOUTH_EXT_E1', axis: 'y', yStad: 27.5, hingeSide: 1, label: 'Porta Externa Sul (Pátio 694)', xDoor: 76.88, inwardSign: -1, yaw: baseYaw },
+    { id: 'SOUTH_SE_DIV_1', axis: 'x', xStad: 61.50, hingeSide: -1, label: 'Passagem Curva Sudeste 1 (Sul)', yDoor: 28.55, inwardSign: -1, yaw: eastBaseYaw },
+    { id: 'SOUTH_SE_DIV_2', axis: 'x', xStad: 72.50, hingeSide: -1, label: 'Passagem Curva Sudeste 2 (Sul)', yDoor: 28.55, inwardSign: -1, yaw: eastBaseYaw },
+    { id: 'VEST_CORR_OUT', axis: 'x', xStad: 61.60, hingeSide: -1, label: 'Porta Corredor Vestiário (Sul)', yDoor: 25.45, inwardSign: 1, yaw: eastBaseYaw },
     { id: 'NW2', axis: 'y', yStad: -24.5, hingeSide: -1, label: 'Acesso Norte 1 (Oeste)', xDoor: -56.18, inwardSign: -1, yaw: baseYaw },
     { id: 'NW1', axis: 'y', yStad: -9.0, hingeSide: 1, label: 'Acesso Norte 2 (Centro-Oeste)', xDoor: -56.18, inwardSign: -1, yaw: baseYaw },
     { id: 'NE2', axis: 'y', yStad: 8.5, hingeSide: -1, label: 'Acesso Norte 3 (Centro-Leste)', xDoor: -56.18, inwardSign: -1, yaw: baseYaw },
@@ -2124,6 +2129,64 @@ function createChemicalToiletDoors() {
       });
     }
   }
+
+  // 3) 2 portas venezianas pretas abríveis das cabines sanitárias do vestiário Sul (fechadas por padrão)
+  const vestStallYaw = -Math.PI * 0.5 - PITCH_AZIMUTH_RAD;
+  const vestStallW = 1.29;
+  const vestStallH = 1.88;
+  const vestStallT = 0.04;
+  const vestStallSpecs = [
+    { id: 'VEST_STALL_L0', label: 'Sanitário Vestiário E1', x0: 67.27, y: 23.90, openDeg: -92 },
+    { id: 'VEST_STALL_L1', label: 'Sanitário Vestiário E2', x0: 68.61, y: 23.90, openDeg: -92 },
+  ];
+  for (const st of vestStallSpecs) {
+    const hingeWorld = stadiumToWorld(st.x0, st.y, 0.12);
+    const centerWorld = stadiumToWorld(st.x0 + vestStallW * 0.5, st.y, 0.12 + vestStallH * 0.5);
+    const pivot = new THREE.Group();
+    pivot.name = `InteractiveDoor_${st.id}`;
+    pivot.position.copy(hingeWorld);
+    pivot.rotation.y = vestStallYaw;
+
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(vestStallW, vestStallH, vestStallT), matBlack);
+    leaf.position.set(vestStallW * 0.5, vestStallH * 0.5, 0);
+    leaf.castShadow = true;
+    leaf.receiveShadow = true;
+    pivot.add(leaf);
+
+    // Aletas venezianas horizontais + maçaneta em inox nos dois lados
+    for (let sy = 0.24; sy <= 1.66; sy += 0.11) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(vestStallW - 0.16, 0.032, vestStallT + 0.014), matBlackRelief);
+      slat.position.set(vestStallW * 0.5, sy, 0);
+      pivot.add(slat);
+    }
+    for (const faceSign of [-1, 1]) {
+      const latch = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.045, 0.022), matAlum);
+      latch.position.set(vestStallW - 0.10, 0.96, faceSign * (vestStallT * 0.5 + 0.012));
+      pivot.add(latch);
+    }
+    for (const hy of [0.32, 0.96, 1.60]) {
+      const hMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.08, 8), matAlum);
+      hMesh.position.set(0, hy, 0);
+      pivot.add(hMesh);
+    }
+
+    scene.add(pivot);
+    interactiveDoors.push({
+      id: st.id,
+      label: st.label,
+      pivot,
+      hingeWorld,
+      centerWorld,
+      baseYaw: vestStallYaw,
+      hingeSide: -1,
+      width: vestStallW,
+      height: vestStallH,
+      thick: vestStallT,
+      openAngle: THREE.MathUtils.degToRad(st.openDeg),
+      angle: 0,
+      isOpen: false,
+    });
+  }
 }
 
 // =========================================================================
@@ -3569,22 +3632,38 @@ function setupStandConcourseLights() {
 
   // 2) Passagens das 4 curvas (Curva Sudeste, Curva Nordeste, Curva Sudoeste, Curva Noroeste)
   const curveSpecs = [
-    { ox: 46.0, oy: 28.5, r: 21.9, angles: [Math.PI * 0.40, Math.PI * 0.25, Math.PI * 0.10], hasLight: true },
+    { ox: 52.3, oy: 34.8, r: 15.6, angles: [Math.PI * 0.40, Math.PI * 0.25, Math.PI * 0.10], hasLight: true },
     { ox: -46.0, oy: 28.5, r: 21.9, angles: [Math.PI * 0.90, Math.PI * 0.75, Math.PI * 0.60], hasLight: true },
-    { ox: 44.5, oy: -31.5, r: 23.4, angles: [THREE.MathUtils.degToRad(-12), THREE.MathUtils.degToRad(-32)], hasLight: true },
+    { ox: 44.5, oy: -32.5, r: 23.4, angles: [THREE.MathUtils.degToRad(-12)], hasLight: true },
     { ox: -44.5, oy: -31.5, r: 23.4, angles: [THREE.MathUtils.degToRad(190), THREE.MathUtils.degToRad(202)], hasLight: false },
   ];
+  // Ponto de luz noturna na escadaria da entrada principal da Curva Sudoeste (iluminada pelas luminárias do teto)
+  const swTunnelLight = new THREE.PointLight(0xffe2b3, 0, 34, 1.25);
+  swTunnelLight.position.copy(stadiumToWorld(54.2, -40.2, 7.10));
+  scene.add(swTunnelLight);
+  standConcourseLights.push(swTunnelLight);
   for (const cs of curveSpecs) {
     cs.angles.forEach((ang, idx) => {
       const px = cs.ox + Math.cos(ang) * cs.r;
       const py = cs.oy + Math.sin(ang) * cs.r;
       const useL = cs.hasLight && (idx === 1 || (cs.angles.length === 2 && idx === 0));
-      addLuminaire(stadiumToWorld(px, py, 5.85), -ang - PITCH_AZIMUTH_RAD, 7.95, useL, -0.4);
+      addLuminaire(stadiumToWorld(px, py, 5.85), -ang - PITCH_AZIMUTH_RAD, 7.72, useL, -0.4);
     });
   }
 
   scene.add(root);
   scene.add(haloGroup);
+  // Iluminação interna permanente (dia e noite) para o vestiário sob o 1º andar da Arquibancada Sul
+  for (const [vx, vy] of [[68.5, 27.0], [67.6, 22.87], [73.4, 22.87], [65.0, 20.0], [70.5, 15.0]]) {
+    const vLight = new THREE.PointLight(0xfff6e8, 12.0, 20.0, 1.3);
+    vLight.position.copy(stadiumToWorld(vx, vy, 2.95));
+    scene.add(vLight);
+  }
+  for (const [cx, cy] of [[-7.5, -54.55], [0.5, -54.55], [8.5, -54.55], [16.5, -54.55], [3.26, -53.25], [17.9, -53.85], [21.0, -53.85]]) {
+    const cLight = new THREE.PointLight(0xfff6e8, 9.5, 22.0, 1.3);
+    cLight.position.copy(stadiumToWorld(cx, cy, 8.35));
+    scene.add(cLight);
+  }
   const isNight = TIME_PRESETS[currentPresetIndex].floodIntensity > 0;
   for (const sl of standConcourseLights) sl.intensity = isNight ? CONCOURSE_NIGHT_INTENSITY : 0;
   haloGroup.visible = isNight;
@@ -5400,8 +5479,23 @@ const FLOODLIGHT_LADDERS = [
     topStandPos: stadiumToWorld(spec.xStad, spec.yStad + 1.75, deckTopY),
     baseExitPos: stadiumToWorld(spec.xStad, spec.yStad + 1.45, 0),
     poleFacingDir: stadiumToWorld(0, -1, 0).normalize(),
+    climbMsg: 'Escada do refletor: W/↑ sobe • S/↓ desce (Shift: rápido)',
+    topMsg: 'Plataforma dos refletores — pressione [O] perto da escada para descer',
   };
-});
+}).concat([
+  {
+    id: 'South_Scoreboard_House',
+    label: 'Casa de Máquinas do Placar',
+    deckTopY: 11.90,
+    ladderWorld: stadiumToWorld(89.47, 5.90, 0),
+    climbPosXZ: stadiumToWorld(89.95, 5.90, 0),
+    topStandPos: stadiumToWorld(90.08, 4.75, 11.90),
+    baseExitPos: stadiumToWorld(90.35, 5.90, 0),
+    poleFacingDir: stadiumToWorld(-1, 0, 0).normalize(),
+    climbMsg: 'Escada da Casa de Máquinas: W/↑ sobe • S/↓ desce (Shift: rápido)',
+    topMsg: 'Casa de Máquinas — entre pela porta ou pressione [O] perto da escada para descer',
+  },
+]);
 let nearLadder = null;
 
 function startClimbingLadder(ladder, fromTop) {
@@ -5416,7 +5510,7 @@ function startClimbingLadder(ladder, fromTop) {
   player.position.y = fromTop ? ladder.deckTopY - 0.16 : Math.max(0.14, player.position.y);
   updateModeUI();
   updateDoorPrompt();
-  showToast('Escada do refletor: W/↑ sobe • S/↓ desce (Shift: rápido)');
+  showToast(ladder.climbMsg || 'Escada do refletor: W/↑ sobe • S/↓ desce (Shift: rápido)');
 }
 
 function updateLadderProximity() {
@@ -6559,6 +6653,7 @@ loader.load(
       loadingScreen.classList.add('hidden');
       menuScreen.classList.remove('hidden');
       scheduleLazyChairLoad();
+      loadXavanteBus();
     }, 250);
   },
   (xhr) => {
@@ -7337,7 +7432,7 @@ function updatePlayer(dt) {
       player.onGround = true;
       player.activeLadder = null;
       updateDoorPrompt();
-      showToast('Plataforma dos refletores — pressione [O] perto da escada para descer');
+      showToast(ladder.topMsg || 'Plataforma dos refletores — pressione [O] perto da escada para descer');
     } else if (climbInput < 0 && player.position.y <= 0.12) {
       const exitY = Math.max(0, getGroundFloorY(ladder.baseExitPos.x, ladder.baseExitPos.z, 0.2, true));
       player.position.set(ladder.baseExitPos.x, exitY + 0.02, ladder.baseExitPos.z);
@@ -8049,6 +8144,65 @@ function loadPavSocialChairsLazy() {
     undefined,
     () => {
       pavChairState.loadStarted = false;
+    }
+  );
+}
+
+function loadXavanteBus() {
+  // Estacionado no pátio 694 atrás da Arquibancada Sul (uv = [31.0, -88.0], alinhado ao eixo do pátio em direção ao portão JSS)
+  const busU = 31.0;
+  const busV = -88.0;
+  const busWx = busU * COS_AZ + busV * SIN_AZ;
+  const busWz = -(-busU * SIN_AZ + busV * COS_AZ);
+  const busYaw = Math.PI - PITCH_AZIMUTH_RAD + 0.25;
+
+  loader.load(
+    BUS_URL,
+    (busGltf) => {
+      const busRoot = busGltf.scene;
+      busRoot.name = 'Onibus_Xavante_694';
+      busRoot.position.set(busWx, 0.027, busWz);
+      busRoot.rotation.set(0, busYaw, 0);
+      busRoot.scale.setScalar(STADIUM_SCALE);
+      scene.add(busRoot);
+      busRoot.updateMatrixWorld(true);
+
+      const seenMats = new Set();
+      busRoot.traverse((child) => {
+        if (!child.isMesh) return;
+        child.castShadow = true;
+        child.receiveShadow = true;
+
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const mat of mats) {
+          if (!mat || seenMats.has(mat)) continue;
+          seenMats.add(mat);
+          if (mat.map) {
+            mat.map.colorSpace = THREE.SRGBColorSpace;
+            mat.map.anisotropy = maxAnisotropy;
+            mat.map.needsUpdate = true;
+          }
+          mat.needsUpdate = true;
+          registerLitMaterial(mat);
+        }
+
+        if (child.geometry && child.geometry.attributes?.position) {
+          child.geometry.computeBoundsTree();
+          child.updateMatrixWorld(true);
+          const worldScale = new THREE.Vector3();
+          child.getWorldScale(worldScale);
+          child.userData.invMatrix = child.matrixWorld.clone().invert();
+          child.userData.uniformScale = (worldScale.x + worldScale.y + worldScale.z) / 3;
+          child.userData.worldBox = new THREE.Box3().setFromObject(child);
+          colliderMeshes.push(child);
+        }
+      });
+
+      markShadowsDirty();
+    },
+    undefined,
+    (err) => {
+      console.warn('Erro ao carregar ônibus Xavante:', err);
     }
   );
 }
