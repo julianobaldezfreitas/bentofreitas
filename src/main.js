@@ -21,7 +21,7 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=328';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=352';
 const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=210';
 const BUS_URL = '/onibus_xavante.glb?v=305';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
@@ -112,7 +112,6 @@ const hudHints = document.getElementById('hud-hints');
 const modeIndicator = document.getElementById('mode-indicator');
 const viewToggleBtn = document.getElementById('view-toggle-btn');
 const timeIndicator = document.getElementById('time-indicator');
-const irrigationToggleBtn = document.getElementById('irrigation-toggle-btn');
 const css3dLayer = document.getElementById('css3d-layer');
 const hudTvControls = document.getElementById('hud-tv-controls');
 const tvLabelEl = document.getElementById('tv-label');
@@ -767,7 +766,7 @@ function createSouthEmergencyDoors() {
     id: 'PAV_EXT_STAND_GATE',
     label: 'Portão Arquibancada Externa (Pavilhão)',
     x0: 25.375,
-    yStad: -48.50,
+    yStad: -48.65,
     z0: 4.05,
     w: 2.05,
     h: 1.86,
@@ -1015,8 +1014,14 @@ function createSouthEmergencyDoors() {
   // Portas internas de passagem do térreo do Pavilhão Social:
   // 1) Central de Sócios <-> Sala das Bilheterias (x = 44.95, encostada à parede esquerda em y = -54.62..-53.54)
   // 2) Almoxarifado <-> Pátio Interno do Estádio (x = 51.46, y = -51.99..-50.81)
-  // 3) Central de Sócios <-> Corredor Interno entre Pavilhão Social e Cabines de Rádio (x = 24.94, y = -49.19..-48.01)
-  function addPavInteriorGlassDoor({ id, label, xStad, y0Stad, doorW, doorH = 2.14, openDeg = -95 }) {
+  // 3) Central de Sócios <-> Corredor Interno (x = 24.94, y = -49.19..-48.01, preta)
+  // 4) Corredor Interno <-> Embaixo das Cabines de Imprensa (x = 23.44, y = -49.19..-48.01, alinhada frente a frente, preta)
+  const matCorridorBlackLeaf = new THREE.MeshStandardMaterial({ color: 0x1a1c21, roughness: 0.56, metalness: 0.34 });
+  const matCorridorBlackInset = new THREE.MeshStandardMaterial({ color: 0x101216, roughness: 0.64, metalness: 0.28 });
+  registerLitMaterial(matCorridorBlackLeaf);
+  registerLitMaterial(matCorridorBlackInset);
+
+  function addPavInteriorGlassDoor({ id, label, xStad, y0Stad, doorW, doorH = 2.14, openDeg = -95, isBlack = false }) {
     const doorThick = 0.05;
     const baseYaw = -PITCH_AZIMUTH_RAD;
     const hingeWorld = stadiumToWorld(xStad, y0Stad, 0.14);
@@ -1028,22 +1033,39 @@ function createSouthEmergencyDoors() {
     pivot.rotation.y = baseYaw;
 
     const leafCx = doorW * 0.5;
-    const fL = new THREE.Mesh(new THREE.BoxGeometry(0.05, doorH, doorThick), matSocFrame);
-    fL.position.set(0.025, doorH * 0.5, 0);
-    pivot.add(fL);
-    const fR = new THREE.Mesh(new THREE.BoxGeometry(0.05, doorH, doorThick), matSocFrame);
-    fR.position.set(doorW - 0.025, doorH * 0.5, 0);
-    pivot.add(fR);
-    const fT = new THREE.Mesh(new THREE.BoxGeometry(doorW, 0.055, doorThick), matSocFrame);
-    fT.position.set(leafCx, doorH - 0.0275, 0);
-    pivot.add(fT);
-    const fB = new THREE.Mesh(new THREE.BoxGeometry(doorW, 0.09, doorThick), matSocFrame);
-    fB.position.set(leafCx, 0.045, 0);
-    pivot.add(fB);
+    if (isBlack) {
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, doorThick), matCorridorBlackLeaf);
+      leaf.position.set(leafCx, doorH * 0.5, 0);
+      leaf.castShadow = true;
+      leaf.receiveShadow = true;
+      pivot.add(leaf);
+      for (const faceSign of [-1, 1]) {
+        const zFace = faceSign * (doorThick * 0.5 + 0.005);
+        const lowPanel = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.22, 0.76, 0.012), matCorridorBlackInset);
+        lowPanel.position.set(leafCx, 0.52, zFace);
+        pivot.add(lowPanel);
+        const topPanel = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.22, 0.82, 0.012), matCorridorBlackInset);
+        topPanel.position.set(leafCx, 1.54, zFace);
+        pivot.add(topPanel);
+      }
+    } else {
+      const fL = new THREE.Mesh(new THREE.BoxGeometry(0.05, doorH, doorThick), matSocFrame);
+      fL.position.set(0.025, doorH * 0.5, 0);
+      pivot.add(fL);
+      const fR = new THREE.Mesh(new THREE.BoxGeometry(0.05, doorH, doorThick), matSocFrame);
+      fR.position.set(doorW - 0.025, doorH * 0.5, 0);
+      pivot.add(fR);
+      const fT = new THREE.Mesh(new THREE.BoxGeometry(doorW, 0.055, doorThick), matSocFrame);
+      fT.position.set(leafCx, doorH - 0.0275, 0);
+      pivot.add(fT);
+      const fB = new THREE.Mesh(new THREE.BoxGeometry(doorW, 0.09, doorThick), matSocFrame);
+      fB.position.set(leafCx, 0.045, 0);
+      pivot.add(fB);
 
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.10, doorH - 0.14, 0.018), matSocGlass);
-    glass.position.set(leafCx, doorH * 0.5 + 0.02, 0);
-    pivot.add(glass);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.10, doorH - 0.14, 0.018), matSocGlass);
+      glass.position.set(leafCx, doorH * 0.5 + 0.02, 0);
+      pivot.add(glass);
+    }
 
     for (const faceSign of [-1, 1]) {
       const lever = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.028, 0.03), matHandle);
@@ -1098,14 +1120,26 @@ function createSouthEmergencyDoors() {
     y0Stad: -49.19,
     doorW: 1.18,
     openDeg: -95,
+    isBlack: true,
   });
   addPavInteriorGlassDoor({
     id: 'WN_UNDER_CABINS_DOOR',
     label: 'Corredor Interno / Embaixo das Cabines de Imprensa',
     xStad: 23.44,
-    y0Stad: -53.99,
+    y0Stad: -49.19,
     doorW: 1.18,
     openDeg: 95,
+    isBlack: true,
+  });
+  addPavInteriorGlassDoor({
+    id: 'WN_TUNNEL_CORRIDOR_DOOR',
+    label: 'Acesso ao Túnel do Gramado',
+    xStad: 9.00,
+    y0Stad: -49.10,
+    doorW: 1.12,
+    doorH: 2.04,
+    openDeg: -95,
+    isBlack: true,
   });
 
   // Porta branca da escada de acesso ao 2º andar do Pavilhão Social (x = 27.80, y = -59.14 .. -58.18, z = 4.05)
@@ -1256,6 +1290,68 @@ function createSouthEmergencyDoors() {
       height: wSpec.doorH,
       thick: dThick,
       openAngle: THREE.MathUtils.degToRad(wSpec.openDeg),
+      angle: 0,
+      isOpen: false,
+    });
+  }
+
+  // Porta do Posto da Brigada Militar (anexo rosa entre as cabines e o pátio NW: x = -13.05, y = -46.37)
+  {
+    const bmW = 1.16;
+    const bmH = 2.18;
+    const bmThick = 0.055;
+    const bmBaseZ = 0.02;
+    const bmY = -46.37;
+    const bmBaseYaw = -Math.PI / 2 - PITCH_AZIMUTH_RAD;
+    const hingeWorld = stadiumToWorld(-13.05 - bmW * 0.5, bmY, bmBaseZ);
+    const centerWorld = stadiumToWorld(-13.05, bmY, bmBaseZ + bmH * 0.5);
+
+    const bmPivot = new THREE.Group();
+    bmPivot.name = 'InteractiveDoor_BRIGADA_MILITAR_DOOR';
+    bmPivot.position.copy(hingeWorld);
+    bmPivot.rotation.y = bmBaseYaw;
+
+    const leafCx = bmW * 0.5;
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(bmW, bmH, bmThick), matWestBlackLeaf);
+    leaf.position.set(leafCx, bmH * 0.5, 0);
+    leaf.castShadow = true;
+    leaf.receiveShadow = true;
+    bmPivot.add(leaf);
+
+    for (const faceSign of [-1, 1]) {
+      const zFace = faceSign * (bmThick * 0.5 + 0.005);
+      const lowPanel = new THREE.Mesh(new THREE.BoxGeometry(bmW - 0.22, 0.78, 0.012), matWestBlackInset);
+      lowPanel.position.set(leafCx, 0.54, zFace);
+      bmPivot.add(lowPanel);
+
+      const topPanel = new THREE.Mesh(new THREE.BoxGeometry(bmW - 0.22, 0.84, 0.012), matWestBlackInset);
+      topPanel.position.set(leafCx, 1.56, zFace);
+      bmPivot.add(topPanel);
+
+      const lever = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.028, 0.03), matHandle);
+      lever.position.set(bmW - 0.12, 1.02, faceSign * (bmThick * 0.5 + 0.025));
+      bmPivot.add(lever);
+    }
+    for (const hy of [0.30, 1.09, 1.88]) {
+      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.020, 0.11, 8), matHinge);
+      hinge.position.set(0, hy, 0);
+      bmPivot.add(hinge);
+    }
+
+    scene.add(bmPivot);
+    interactiveDoors.push({
+      id: 'BRIGADA_MILITAR_DOOR',
+      label: 'Porta — Posto Brigada Militar',
+      isGate: false,
+      hingeSide: -1,
+      pivot: bmPivot,
+      hingeWorld,
+      centerWorld,
+      baseYaw: bmBaseYaw,
+      width: bmW,
+      height: bmH,
+      thick: bmThick,
+      openAngle: -THREE.MathUtils.degToRad(95),
       angle: 0,
       isOpen: false,
     });
@@ -3664,6 +3760,26 @@ function setupStandConcourseLights() {
     cLight.position.copy(stadiumToWorld(cx, cy, 8.35));
     scene.add(cLight);
   }
+  for (const by of [-48.8, -52.4]) {
+    const bmLight = new THREE.PointLight(0xfff6e8, 10.0, 16.0, 1.3);
+    bmLight.position.copy(stadiumToWorld(-13.05, by, 3.85));
+    scene.add(bmLight);
+  }
+  for (const uy of [-53.2, -50.2]) {
+    const ubLight = new THREE.PointLight(0xfff8ee, 11.0, 15.0, 1.3);
+    ubLight.position.copy(stadiumToWorld(10.95, uy, 3.40));
+    scene.add(ubLight);
+  }
+  for (const [lx, ly] of [[15.8, -52.2], [20.2, -52.2], [18.0, -49.4]]) {
+    const ulLight = new THREE.PointLight(0xfff8ee, 12.0, 17.0, 1.3);
+    ulLight.position.copy(stadiumToWorld(lx, ly, 3.20));
+    scene.add(ulLight);
+  }
+  for (const [cx, cy, cz] of [[10.90, -48.35, 2.40], [7.70, -49.20, 2.60]]) {
+    const tunHallLight = new THREE.PointLight(0xfff8ee, 10.0, 14.0, 1.3);
+    tunHallLight.position.copy(stadiumToWorld(cx, cy, cz));
+    scene.add(tunHallLight);
+  }
   const isNight = TIME_PRESETS[currentPresetIndex].floodIntensity > 0;
   for (const sl of standConcourseLights) sl.intensity = isNight ? CONCOURSE_NIGHT_INTENSITY : 0;
   haloGroup.visible = isNight;
@@ -3705,7 +3821,7 @@ const STREET_LAMP_BULBS = [
   [6.56, 7.55, 160.42, 12.5], [33.18, 7.55, 169.1, 12.5], [59.8, 7.55, 177.77, 12.5],
   [141.06, 7.55, 196.21, 12.5], [-15.08, 7.55, -164.0, 12.5], [124.96, 7.55, 3.82, 12.5],
   [129.61, 7.55, 77.29, 12.5], [-117.7, 7.55, 121.04, 12.5], [73.86, 7.55, -131.26, 12.5],
-  [95.15, 7.55, 190.93, 12.5], [-51.0, 7.55, -67.38, 12.5], [-90.86, 7.55, 41.01, 12.5],
+  [95.15, 7.55, 190.93, 12.5], [-51.0, 7.55, -67.38, 12.5],
   [87.23, 7.55, 83.82, 12.5], [-32.99, 7.55, 149.52, 12.5], [119.29, 7.55, -120.0, 12.5],
   [119.27, 7.55, -79.51, 12.5], [0.37, 7.55, -156.58, 12.5], [26.86, 7.55, -147.5, 12.5],
   [53.35, 7.55, -138.43, 12.5], [103.78, 7.55, -122.93, 12.5], [-112.63, 7.55, 107.02, 12.5],
@@ -4107,30 +4223,6 @@ function applyTimePreset(index, notify = false) {
   if (notify) showToast(`Clima alterado: ${p.name}`);
 }
 
-const pitchIrrigation = {
-  enabled: true,
-  group: null,
-  carts: [],
-  coreDropMesh: null,
-  mistMesh: null,
-  streamLines: null,
-  particles: null,
-};
-
-function setPitchIrrigationEnabled(enabled, notify = false) {
-  pitchIrrigation.enabled = Boolean(enabled);
-  if (irrigationToggleBtn) {
-    irrigationToggleBtn.textContent = `Irrigação: ${pitchIrrigation.enabled ? 'ON' : 'OFF'} (I)`;
-    irrigationToggleBtn.classList.toggle('active', pitchIrrigation.enabled);
-  }
-  document.querySelectorAll('.irrigation-btn').forEach((btn) => {
-    btn.classList.toggle('active', (btn.getAttribute('data-irrigation') === 'on') === pitchIrrigation.enabled);
-  });
-  if (notify) {
-    showToast(pitchIrrigation.enabled ? 'Irrigação do gramado ligada' : 'Irrigação do gramado desligada');
-  }
-}
-
 // =========================================================================
 // TVs DUPLAS SUSPENSAS DO ESTÁDIO (Geral, Norte e Sul — player YouTube sincronizado)
 // =========================================================================
@@ -4245,7 +4337,7 @@ function setTvMuted(muted, notify = false) {
   if (notify) showToast(active.muted ? `${active.label} em Mudo` : `${active.label} — Som ativado (${active.volume}%)`);
 }
 
-function createTvStandbyTexture(standLabel) {
+function createTvStandbyTexture(standLabel, hintText = 'Aproxime-se na passagem interna para assistir') {
   const c = document.createElement('canvas');
   c.width = 960;
   c.height = 540;
@@ -4272,7 +4364,7 @@ function createTvStandbyTexture(standLabel) {
 
   ctx.fillStyle = '#94a3b8';
   ctx.font = '500 26px "Segoe UI", Arial, sans-serif';
-  ctx.fillText('Aproxime-se na passagem interna para assistir', 480, 345);
+  ctx.fillText(hintText, 480, 345);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -4386,6 +4478,24 @@ function setupStadiumTVs() {
       rodTopLeft: 11.75,
       rodTopRight: 10.80,
     },
+    {
+      id: 'vestiario_oeste',
+      label: 'TV Vestiário (Cabines de Rádio)',
+      videoId: '4zqJDfFBJUs',
+      pos: stadiumToWorld(19.20, -47.46, 1.88),
+      yaw: -Math.PI * 0.5 - PITCH_AZIMUTH_RAD,
+      minPlayerY: -0.20,
+      maxPlayerY: 2.30,
+      concourseBounds: { minX: 12.75, maxX: 23.40, minY: -54.95, maxY: -47.25 },
+      wallMounted: true,
+      singleScreen: true,
+      scrW: 1.40,
+      scrH: 0.79,
+      bezW: 1.48,
+      bezH: 0.87,
+      bezD: 0.06,
+      standbyHint: 'Aproxime-se no vestiário para assistir',
+    },
   ];
 
   const bezelMat = new THREE.MeshStandardMaterial({ color: 0x101318, roughness: 0.42, metalness: 0.45 });
@@ -4393,13 +4503,13 @@ function setupStadiumTVs() {
   registerLitMaterial(bezelMat);
   registerLitMaterial(steelMat);
 
-  const scrW = 3.04;
-  const scrH = 1.71;
-  const bezW = 3.20;
-  const bezH = 1.87;
-  const bezD = 0.24;
-
   for (const sp of specs) {
+    const scrW = sp.scrW ?? 3.04;
+    const scrH = sp.scrH ?? 1.71;
+    const bezW = sp.bezW ?? 3.20;
+    const bezH = sp.bezH ?? 1.87;
+    const bezD = sp.bezD ?? 0.24;
+
     const grp = new THREE.Group();
     grp.name = `NoCollide_StadiumTVPair_${sp.id}`;
     grp.position.copy(sp.pos);
@@ -4410,25 +4520,32 @@ function setupStadiumTVs() {
     backBox.receiveShadow = true;
     grp.add(backBox);
 
-    const topMountBar = new THREE.Mesh(new THREE.BoxGeometry(bezW - 0.30, 0.08, 0.14), steelMat);
-    topMountBar.position.set(0, bezH * 0.5 + 0.04, 0);
-    grp.add(topMountBar);
+    if (sp.wallMounted) {
+      const wallBracket = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.04), steelMat);
+      wallBracket.position.set(0, 0, -bezD * 0.5 - 0.015);
+      grp.add(wallBracket);
+    } else {
+      const topMountBar = new THREE.Mesh(new THREE.BoxGeometry(bezW - 0.30, 0.08, 0.14), steelMat);
+      topMountBar.position.set(0, bezH * 0.5 + 0.04, 0);
+      grp.add(topMountBar);
 
-    const zTopL = sp.rodTopLeft ?? sp.rodTops[0];
-    const zTopR = sp.rodTopRight ?? sp.rodTops[1];
-    for (const [mx, zAnchorTop] of [[-0.95, zTopL], [0.95, zTopR]]) {
-      const stemH = Math.max(0.4, zAnchorTop - (sp.pos.y + bezH * 0.5));
-      const mountRod = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.030, stemH, 8), steelMat);
-      mountRod.position.set(mx, bezH * 0.5 + stemH * 0.5, 0);
-      mountRod.castShadow = true;
-      grp.add(mountRod);
+      const zTopL = sp.rodTopLeft ?? sp.rodTops[0];
+      const zTopR = sp.rodTopRight ?? sp.rodTops[1];
+      for (const [mx, zAnchorTop] of [[-0.95, zTopL], [0.95, zTopR]]) {
+        const stemH = Math.max(0.4, zAnchorTop - (sp.pos.y + bezH * 0.5));
+        const mountRod = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.030, stemH, 8), steelMat);
+        mountRod.position.set(mx, bezH * 0.5 + stemH * 0.5, 0);
+        mountRod.castShadow = true;
+        grp.add(mountRod);
+      }
     }
 
-    const standbyTex = createTvStandbyTexture(sp.label);
+    const standbyTex = createTvStandbyTexture(sp.label, sp.standbyHint);
     const ledMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
     const screens = [];
+    const faceCount = sp.singleScreen ? 1 : 2;
 
-    for (let si = 0; si < 2; si++) {
+    for (let si = 0; si < faceCount; si++) {
       const faceSign = si === 0 ? 1 : -1;
       const scrYaw = si === 0 ? sp.yaw : sp.yaw + Math.PI;
       const screenMat = new THREE.MeshBasicMaterial({ map: standbyTex });
@@ -4437,8 +4554,9 @@ function setupStadiumTVs() {
       if (si === 1) screenMesh.rotation.y = Math.PI;
       grp.add(screenMesh);
 
-      const ledDot = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.035, 0.02), ledMat);
-      ledDot.position.set(faceSign * (bezW * 0.5 - 0.24), -bezH * 0.5 + 0.05, faceSign * (bezD * 0.5 + 0.01));
+      const ledInset = sp.wallMounted ? 0.12 : 0.24;
+      const ledDot = new THREE.Mesh(new THREE.BoxGeometry(sp.wallMounted ? 0.06 : 0.10, 0.025, 0.02), ledMat);
+      ledDot.position.set(faceSign * (bezW * 0.5 - ledInset), -bezH * 0.5 + (sp.wallMounted ? 0.022 : 0.05), faceSign * (bezD * 0.5 + 0.008));
       grp.add(ledDot);
 
       const forwardDir = new THREE.Vector3(Math.sin(scrYaw), 0, Math.cos(scrYaw)).normalize();
@@ -4668,371 +4786,6 @@ function updateStadiumTVs(dt) {
       scr.cssObj.visible = showCss;
       scr.cssEl.style.display = showCss ? 'block' : 'none';
     }
-  }
-}
-
-function setupPitchIrrigation() {
-  if (pitchIrrigation.group) {
-    scene.remove(pitchIrrigation.group);
-    pitchIrrigation.group = null;
-    pitchIrrigation.carts = [];
-  }
-
-  const root = new THREE.Group();
-  root.name = 'NoCollide_PitchIrrigation';
-
-  const localUVToThree = (u, v, z = 0) => new THREE.Vector3(u * COS_AZ + v * SIN_AZ, z, u * SIN_AZ - v * COS_AZ);
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x203b2c, roughness: 0.45, metalness: 0.55 });
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0xa5b1bd, roughness: 0.28, metalness: 0.82 });
-  const brassMat = new THREE.MeshStandardMaterial({ color: 0xc29b38, roughness: 0.30, metalness: 0.86 });
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.88, metalness: 0.05 });
-  const hoseMat = new THREE.MeshStandardMaterial({ color: 0x14171a, roughness: 0.72, metalness: 0.08 });
-
-  const specs = [
-    { u: -4.5, v: -21.0, hoseU: -36.5, hoseV: -29.0, initYaw: 0.55 },
-    { u: 5.5, v: 22.0, hoseU: 36.5, hoseV: 29.0, initYaw: 3.69 },
-  ];
-
-  const makeStrut = (a, b, r, mat) => {
-    const dir = new THREE.Vector3().subVectors(b, a);
-    const len = dir.length();
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 8), mat);
-    m.position.copy(a).addScaledVector(dir, 0.5);
-    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-    m.castShadow = true;
-    return m;
-  };
-
-  specs.forEach((sp, idx) => {
-    const basePos = localUVToThree(sp.u, sp.v, 0);
-    const groundY = getPitchHeightAt(basePos.x, basePos.z);
-
-    const cart = new THREE.Group();
-    cart.position.set(basePos.x, groundY, basePos.z);
-    cart.rotation.y = -PITCH_AZIMUTH_RAD;
-
-    // Rodas de borracha + cubos metálicos apoiados no gramado
-    for (const sx of [-0.46, 0.46]) {
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.11, 16), tireMat);
-      tire.rotation.z = Math.PI * 0.5;
-      tire.position.set(sx, 0.22, 0);
-      tire.castShadow = true;
-      cart.add(tire);
-
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.12, 12), steelMat);
-      rim.rotation.z = Math.PI * 0.5;
-      rim.position.set(sx, 0.22, 0);
-      cart.add(rim);
-    }
-
-    // Eixo horizontal, tripé em A com escora dianteira, travessa e tubo vertical
-    cart.add(makeStrut(new THREE.Vector3(-0.48, 0.22, 0), new THREE.Vector3(0.48, 0.22, 0), 0.022, frameMat));
-    cart.add(makeStrut(new THREE.Vector3(-0.42, 0.22, 0), new THREE.Vector3(0, 1.06, 0), 0.022, frameMat));
-    cart.add(makeStrut(new THREE.Vector3(0.42, 0.22, 0), new THREE.Vector3(0, 1.06, 0), 0.022, frameMat));
-    cart.add(makeStrut(new THREE.Vector3(-0.26, 0.54, 0), new THREE.Vector3(0.26, 0.54, 0), 0.018, frameMat));
-    cart.add(makeStrut(new THREE.Vector3(0, 1.04, 0), new THREE.Vector3(0, 0.03, 0.88), 0.020, frameMat));
-
-    const skidFoot = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.04, 0.16), tireMat);
-    skidFoot.position.set(0, 0.02, 0.88);
-    cart.add(skidFoot);
-
-    const riser = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.034, 1.18, 12), steelMat);
-    riser.position.set(0, 0.81, 0);
-    riser.castShadow = true;
-    cart.add(riser);
-
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.10, 12), frameMat);
-    collar.position.set(0, 1.05, 0);
-    cart.add(collar);
-
-    const elbow = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.20, 10), brassMat);
-    elbow.rotation.x = Math.PI * 0.5;
-    elbow.position.set(0, 0.24, -0.11);
-    cart.add(elbow);
-
-    // Cabeça aspersora giratória com dois canhões opostos + braço de impacto pulsante
-    const headPivot = new THREE.Group();
-    headPivot.position.set(0, 1.42, 0);
-    headPivot.rotation.y = sp.initYaw;
-    cart.add(headPivot);
-
-    const swivel = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.11, 12), brassMat);
-    headPivot.add(swivel);
-
-    const primaryPitch = THREE.MathUtils.degToRad(25);
-    const primaryBarrel = makeStrut(
-      new THREE.Vector3(0, 0.02, 0),
-      new THREE.Vector3(0, 0.02 + Math.sin(primaryPitch) * 0.58, Math.cos(primaryPitch) * 0.58),
-      0.022,
-      steelMat
-    );
-    headPivot.add(primaryBarrel);
-
-    const primaryTip = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.026, 0.09, 10), brassMat);
-    primaryTip.position.set(0, 0.02 + Math.sin(primaryPitch) * 0.60, Math.cos(primaryPitch) * 0.60);
-    primaryTip.rotation.x = Math.PI * 0.5 - primaryPitch;
-    headPivot.add(primaryTip);
-
-    const secPitch = THREE.MathUtils.degToRad(33);
-    const secBarrel = makeStrut(
-      new THREE.Vector3(0, 0.02, 0),
-      new THREE.Vector3(0, 0.02 + Math.sin(secPitch) * 0.36, -Math.cos(secPitch) * 0.36),
-      0.016,
-      steelMat
-    );
-    headPivot.add(secBarrel);
-
-    const impactArm = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.036, 0.24), brassMat);
-    impactArm.position.set(0.055, 0.08, 0.16);
-    headPivot.add(impactArm);
-
-    root.add(cart);
-
-    // Mangueira preta de alimentação serpenteando pelo gramado até a linha lateral
-    const hoseStart = new THREE.Vector3(0, 0.24, -0.20).applyAxisAngle(new THREE.Vector3(0, 1, 0), cart.rotation.y).add(cart.position);
-    const sidePos = localUVToThree(sp.hoseU, sp.hoseV, 0);
-    const sideY = getPitchHeightAt(sidePos.x, sidePos.z);
-    const midA = hoseStart.clone().lerp(new THREE.Vector3(sidePos.x, sideY, sidePos.z), 0.22);
-    midA.x += (idx === 0 ? -3.8 : 3.8);
-    midA.y = getPitchHeightAt(midA.x, midA.z) + 0.032;
-    const midB = hoseStart.clone().lerp(new THREE.Vector3(sidePos.x, sideY, sidePos.z), 0.58);
-    midB.z += (idx === 0 ? 4.4 : -4.4);
-    midB.y = getPitchHeightAt(midB.x, midB.z) + 0.032;
-    const hoseDrop = hoseStart.clone().lerp(midA, 0.26);
-    hoseDrop.y = getPitchHeightAt(hoseDrop.x, hoseDrop.z) + 0.032;
-
-    const hoseCurve = new THREE.CatmullRomCurve3([
-      hoseStart,
-      hoseDrop,
-      midA,
-      midB,
-      new THREE.Vector3(sidePos.x, sideY + 0.032, sidePos.z),
-    ]);
-    const hoseMesh = new THREE.Mesh(new THREE.TubeGeometry(hoseCurve, 36, 0.030, 8, false), hoseMat);
-    hoseMesh.castShadow = true;
-    root.add(hoseMesh);
-
-    pitchIrrigation.carts.push({
-      cart,
-      headPivot,
-      impactArm,
-      groundY,
-      yaw: sp.initYaw,
-      primaryTipLocal: new THREE.Vector3(0, 0.02 + Math.sin(primaryPitch) * 0.63, Math.cos(primaryPitch) * 0.63),
-      secTipLocal: new THREE.Vector3(0, 0.02 + Math.sin(secPitch) * 0.38, -Math.cos(secPitch) * 0.38),
-      primaryPitch,
-      secPitch,
-    });
-  });
-
-  // Sistema de partículas balísticas para jatos d'água + neblina + núcleos contínuos nos bicos
-  const dropCount = 1400;
-  const mistCount = 720;
-  const coreStreamCount = 280;
-
-  const dropPos = new Float32Array(dropCount * 3);
-  const mistPos = new Float32Array(mistCount * 3);
-  const streamPos = new Float32Array(coreStreamCount * 6);
-
-  const dropGeo = new THREE.BufferGeometry();
-  dropGeo.setAttribute('position', new THREE.BufferAttribute(dropPos, 3));
-  const mistGeo = new THREE.BufferGeometry();
-  mistGeo.setAttribute('position', new THREE.BufferAttribute(mistPos, 3));
-  const streamGeo = new THREE.BufferGeometry();
-  streamGeo.setAttribute('position', new THREE.BufferAttribute(streamPos, 3));
-
-  const dropletTex = createRadialGlowTexture(
-    'rgba(248, 252, 255, 0.92)',
-    'rgba(218, 240, 255, 0.45)',
-    'rgba(190, 228, 255, 0.0)'
-  );
-  const mistTex = createRadialGlowTexture(
-    'rgba(240, 249, 255, 0.55)',
-    'rgba(214, 236, 255, 0.22)',
-    'rgba(190, 225, 255, 0.0)'
-  );
-
-  const dropMat = new THREE.PointsMaterial({
-    map: dropletTex,
-    color: 0xf4fbff,
-    size: 0.34,
-    transparent: true,
-    opacity: 0.78,
-    depthWrite: false,
-    sizeAttenuation: true,
-  });
-  const mistMat = new THREE.PointsMaterial({
-    map: mistTex,
-    color: 0xe6f5ff,
-    size: 1.35,
-    transparent: true,
-    opacity: 0.22,
-    depthWrite: false,
-    sizeAttenuation: true,
-  });
-  const streamMat = new THREE.LineBasicMaterial({
-    color: 0xf0f9ff,
-    transparent: true,
-    opacity: 0.62,
-    depthWrite: false,
-  });
-
-  pitchIrrigation.coreDropMesh = new THREE.Points(dropGeo, dropMat);
-  pitchIrrigation.mistMesh = new THREE.Points(mistGeo, mistMat);
-  pitchIrrigation.streamLines = new THREE.LineSegments(streamGeo, streamMat);
-  pitchIrrigation.coreDropMesh.frustumCulled = false;
-  pitchIrrigation.mistMesh.frustumCulled = false;
-  pitchIrrigation.streamLines.frustumCulled = false;
-
-  root.add(pitchIrrigation.coreDropMesh);
-  root.add(pitchIrrigation.mistMesh);
-  root.add(pitchIrrigation.streamLines);
-
-  // Pool pré-alocado de parcelas de água
-  const totalParticles = dropCount + mistCount;
-  const states = new Array(totalParticles);
-  const _tipWorld = new THREE.Vector3();
-  const _dirWorld = new THREE.Vector3();
-  const _quat = new THREE.Quaternion();
-
-  function spawnParticle(st, preAgeFrac = 0) {
-    const c = pitchIrrigation.carts[st.cartIdx];
-    const isSecondary = st.isSecondary;
-    c.headPivot.updateWorldMatrix(true, false);
-    c.headPivot.getWorldQuaternion(_quat);
-
-    _tipWorld.copy(isSecondary ? c.secTipLocal : c.primaryTipLocal).applyMatrix4(c.headPivot.matrixWorld);
-    const pitch = isSecondary ? c.secPitch : c.primaryPitch;
-    const azSign = isSecondary ? -1.0 : 1.0;
-    const jitterYaw = (Math.random() - 0.5) * (isSecondary ? 0.036 : 0.026);
-    const jitterPitch = (Math.random() - 0.5) * 0.024;
-    const cosP = Math.cos(pitch + jitterPitch);
-    _dirWorld.set(Math.sin(jitterYaw) * cosP, Math.sin(pitch + jitterPitch), azSign * Math.cos(jitterYaw) * cosP).normalize().applyQuaternion(_quat);
-
-    const speed = (isSecondary ? 12.6 : 15.6) * (0.94 + Math.random() * 0.12);
-    st.px = _tipWorld.x;
-    st.py = _tipWorld.y;
-    st.pz = _tipWorld.z;
-    st.vx = _dirWorld.x * speed;
-    st.vy = _dirWorld.y * speed;
-    st.vz = _dirWorld.z * speed;
-    st.maxAge = isSecondary ? (1.35 + Math.random() * 0.30) : (1.50 + Math.random() * 0.32);
-    st.age = preAgeFrac * st.maxAge;
-    if (st.age > 0) {
-      const t = st.age;
-      st.px += st.vx * t;
-      st.pz += st.vz * t;
-      st.py += st.vy * t - 0.5 * 9.81 * t * t;
-      st.vy -= 9.81 * t;
-    }
-  }
-
-  for (let i = 0; i < totalParticles; i++) {
-    const st = {
-      cartIdx: i % pitchIrrigation.carts.length,
-      isSecondary: (i % 7) >= 5,
-      isMist: i >= dropCount,
-      px: 0, py: -999, pz: 0,
-      vx: 0, vy: 0, vz: 0,
-      age: 0, maxAge: 1.5,
-      spawnFn: null,
-    };
-    st.spawnFn = spawnParticle;
-    spawnParticle(st, Math.random());
-    states[i] = st;
-  }
-
-  pitchIrrigation.particles = states;
-  pitchIrrigation.group = root;
-  scene.add(root);
-  setPitchIrrigationEnabled(pitchIrrigation.enabled, false);
-}
-
-function updatePitchIrrigation(dt, nowSec) {
-  if (!pitchIrrigation.group || !pitchIrrigation.particles) return;
-  const active = pitchIrrigation.enabled;
-  const sweepRate = active ? 0.24 : 0.0;
-
-  for (let i = 0; i < pitchIrrigation.carts.length; i++) {
-    const c = pitchIrrigation.carts[i];
-    if (active) {
-      c.yaw = (c.yaw + sweepRate * dt) % (Math.PI * 2);
-      c.headPivot.rotation.y = c.yaw;
-      c.impactArm.rotation.y = Math.sin(nowSec * 28.0 + i * 1.9) * 0.24;
-    }
-    c.headPivot.updateWorldMatrix(true, false);
-  }
-
-  const dropAttr = pitchIrrigation.coreDropMesh.geometry.getAttribute('position');
-  const mistAttr = pitchIrrigation.mistMesh.geometry.getAttribute('position');
-  const streamAttr = pitchIrrigation.streamLines.geometry.getAttribute('position');
-  const dropArr = dropAttr.array;
-  const mistArr = mistAttr.array;
-  const streamArr = streamAttr.array;
-  const states = pitchIrrigation.particles;
-  const dropCount = dropArr.length / 3;
-  const streamMax = streamArr.length / 6;
-  let streamIdx = 0;
-
-  let anyVisible = false;
-  for (let i = 0; i < states.length; i++) {
-    const st = states[i];
-    const c = pitchIrrigation.carts[st.cartIdx];
-    st.age += dt;
-    if (st.py < c.groundY + 0.02 || st.age >= st.maxAge) {
-      if (active) {
-        st.spawnFn(st, 0);
-      } else {
-        st.py = -999;
-      }
-    }
-    if (st.py > -900) {
-      anyVisible = true;
-      st.vy -= 9.81 * dt;
-      // Leve dispersão aerodinâmica à medida que o jato se afasta do bico
-      const spread = st.isMist ? 1.85 : 0.55;
-      st.px += (st.vx + (Math.random() - 0.5) * spread * st.age) * dt;
-      st.py += st.vy * dt;
-      st.pz += (st.vz + (Math.random() - 0.5) * spread * st.age) * dt;
-    }
-
-    if (!st.isMist) {
-      const i3 = i * 3;
-      dropArr[i3] = st.px;
-      dropArr[i3 + 1] = st.py;
-      dropArr[i3 + 2] = st.pz;
-      if (st.py > -900 && st.age < 0.42 && streamIdx < streamMax) {
-        const s6 = streamIdx * 6;
-        const streakT = 0.036;
-        streamArr[s6] = st.px;
-        streamArr[s6 + 1] = st.py;
-        streamArr[s6 + 2] = st.pz;
-        streamArr[s6 + 3] = st.px - st.vx * streakT;
-        streamArr[s6 + 4] = st.py - (st.vy + 9.81 * streakT * 0.5) * streakT;
-        streamArr[s6 + 5] = st.pz - st.vz * streakT;
-        streamIdx++;
-      }
-    } else {
-      const m3 = (i - dropCount) * 3;
-      mistArr[m3] = st.px;
-      mistArr[m3 + 1] = st.py;
-      mistArr[m3 + 2] = st.pz;
-    }
-  }
-
-  for (let s = streamIdx; s < streamMax; s++) {
-    const s6 = s * 6;
-    streamArr[s6] = 0; streamArr[s6 + 1] = -999; streamArr[s6 + 2] = 0;
-    streamArr[s6 + 3] = 0; streamArr[s6 + 4] = -999; streamArr[s6 + 5] = 0;
-  }
-
-  pitchIrrigation.coreDropMesh.visible = anyVisible;
-  pitchIrrigation.mistMesh.visible = anyVisible;
-  pitchIrrigation.streamLines.visible = anyVisible && streamIdx > 0;
-  if (anyVisible || !active) {
-    dropAttr.needsUpdate = true;
-    mistAttr.needsUpdate = true;
-    streamAttr.needsUpdate = true;
   }
 }
 
@@ -5486,10 +5239,10 @@ const FLOODLIGHT_LADDERS = [
   {
     id: 'South_Scoreboard_House',
     label: 'Casa de Máquinas do Placar',
-    deckTopY: 11.90,
+    deckTopY: 9.80,
     ladderWorld: stadiumToWorld(89.47, 5.90, 0),
     climbPosXZ: stadiumToWorld(89.95, 5.90, 0),
-    topStandPos: stadiumToWorld(90.08, 4.75, 11.90),
+    topStandPos: stadiumToWorld(90.08, 4.75, 9.80),
     baseExitPos: stadiumToWorld(90.35, 5.90, 0),
     poleFacingDir: stadiumToWorld(-1, 0, 0).normalize(),
     climbMsg: 'Escada da Casa de Máquinas: W/↑ sobe • S/↓ desce (Shift: rápido)',
@@ -5967,18 +5720,27 @@ const downDir = new THREE.Vector3(0, -1, 0);
 // Raycast dedicado de piso para impedir que jogador/câmera atravessem ou fiquem abaixo do solo
 const groundRaycaster = new THREE.Raycaster();
 groundRaycaster.near = 0;
-groundRaycaster.far = 3.2;
+groundRaycaster.far = 4.8;
 groundRaycaster.firstHitOnly = false;
 const groundRayOrigin = new THREE.Vector3();
 const groundHits = [];
 
+function isInsideWestTunnelXZ(wx, wz) {
+  const st = worldToStadiumXZ(wx, wz);
+  return st.x >= 6.45 && st.x <= 8.96 && st.y >= -48.55 && st.y <= -38.60;
+}
+
 function getGroundFloorY(x, z, referenceY = 1.8, allowCanalBed = false) {
   const inCanal = isInsideCanalXZ(x, z, -0.12);
-  const startY = inCanal && allowCanalBed ? Math.min(1.8, Math.max(WATER_SURFACE_Y + 0.65, referenceY + 0.6)) : 1.8;
+  const inWestTunnel = isInsideWestTunnelXZ(x, z) && referenceY < 0.75;
+  const startY = inWestTunnel
+    ? Math.min(1.8, referenceY + 0.52)
+    : (inCanal && allowCanalBed ? Math.min(1.8, Math.max(WATER_SURFACE_Y + 0.65, referenceY + 0.6)) : 1.8);
   groundRayOrigin.set(x, startY, z);
   groundRaycaster.set(groundRayOrigin, downDir);
   groundHits.length = 0;
 
+  const minFloorBound = Math.min(CANAL_BED_Y, -2.90) - 0.2;
   for (let i = 0; i < colliderMeshes.length; i++) {
     const mesh = colliderMeshes[i];
     const box = mesh.userData.worldBox;
@@ -5989,7 +5751,7 @@ function getGroundFloorY(x, z, referenceY = 1.8, allowCanalBed = false) {
         z < box.min.z ||
         z > box.max.z ||
         box.min.y > startY ||
-        box.max.y < CANAL_BED_Y - 0.2)
+        box.max.y < minFloorBound)
     ) {
       continue;
     }
@@ -5997,11 +5759,12 @@ function getGroundFloorY(x, z, referenceY = 1.8, allowCanalBed = false) {
   }
 
   let bestY = -Infinity;
-  const minAllowed = inCanal && allowCanalBed ? CANAL_BED_Y - 0.1 : -0.45;
+  const maxAllowed = inWestTunnel ? Math.min(1.2, referenceY + 0.52) : 1.2;
+  const minAllowed = inWestTunnel ? -2.95 : (inCanal && allowCanalBed ? CANAL_BED_Y - 0.1 : -0.45);
   for (let i = 0; i < groundHits.length; i++) {
     const y = groundHits[i].point.y;
     // Ignora tetos/estruturas altas (> 1.2m); fora do canal ignora leito fundo (< -0.45m)
-    if (y <= 1.2 && y >= minAllowed && y > bestY) {
+    if (y <= maxAllowed && y >= minAllowed && y > bestY) {
       bestY = y;
     }
   }
@@ -6639,7 +6402,6 @@ loader.load(
 
     // Cria placas cadastrais após colliderMeshes pronto para medir altura exata dos telhados
     createSouthCadastreLabels();
-    setupPitchIrrigation();
     setupStandConcourseLights();
     setupStadiumTVs();
 
@@ -7058,18 +6820,6 @@ document.querySelectorAll('.weather-btn').forEach((btn) => {
   });
 });
 
-document.querySelectorAll('.irrigation-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    setPitchIrrigationEnabled(btn.getAttribute('data-irrigation') === 'on', true);
-  });
-});
-
-if (irrigationToggleBtn) {
-  irrigationToggleBtn.addEventListener('click', () => {
-    setPitchIrrigationEnabled(!pitchIrrigation.enabled, true);
-  });
-}
-
 if (tvPlayBtn) {
   tvPlayBtn.addEventListener('click', () => {
     const active = stadiumTvState.activePair;
@@ -7262,8 +7012,6 @@ window.addEventListener('keydown', (e) => {
     startClimbingLadder(nearLadder.ladder, nearLadder.fromTop);
   } else if (e.code === 'KeyT' && !e.repeat) {
     applyTimePreset(currentPresetIndex + 1, true);
-  } else if (e.code === 'KeyI' && !e.repeat) {
-    setPitchIrrigationEnabled(!pitchIrrigation.enabled, true);
   } else if (e.code === 'KeyN' && !e.repeat && stadiumTvState.activePair) {
     setTvMuted(!stadiumTvState.activePair.muted, true);
   } else if (e.code === 'Comma' && !e.repeat && stadiumTvState.activePair) {
@@ -8291,7 +8039,6 @@ function animate() {
   waterUniforms.uPlayerPos.value.copy(player.position);
   waterUniforms.uPlayerRipple.value = player.waterRipple;
   updateRainSystem(dt);
-  updatePitchIrrigation(dt, nowSec);
 
   if (underwaterBubbles && underwaterBubbles.visible && bubbleBaseOffsets) {
     const attr = underwaterBubbles.geometry.getAttribute('position');
