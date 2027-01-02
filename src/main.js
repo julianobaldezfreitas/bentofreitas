@@ -21,7 +21,7 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=352';
+const MODEL_URL = '/Estadio_Bento_Freitas_Blender.glb?v=359';
 const CHAIRS_URL = '/Pav_Social_Chairs.glb?v=210';
 const BUS_URL = '/onibus_xavante.glb?v=305';
 const STADIUM_SCALE = 1.0; // Modelo do Blender já em escala real (1 unidade = 1 metro)
@@ -3519,6 +3519,7 @@ const allCsmMaterials = new Set();
 const windUniforms = { uWindTime: { value: 0 } };
 let scoreboardBulbMat = null;
 let lampGlowMat = null;
+let vestLedMat = null;
 let floodlightBeams = null;
 
 function applyCSMAndWindToMaterial(mat) {
@@ -3612,9 +3613,10 @@ pitchNightLight.position.set(0, 36, 0);
 scene.add(pitchNightLight);
 
 const standConcourseLights = [];
+const indoorRoomLights = [];
 let concourseLampBulbMat = null;
 let concourseHaloGroup = null;
-const CONCOURSE_NIGHT_INTENSITY = 28;
+const CONCOURSE_NIGHT_INTENSITY = 20;
 
 function setupStandConcourseLights() {
   for (const l of standConcourseLights) scene.remove(l);
@@ -3749,38 +3751,36 @@ function setupStandConcourseLights() {
 
   scene.add(root);
   scene.add(haloGroup);
-  // Iluminação interna permanente (dia e noite) para o vestiário sob o 1º andar da Arquibancada Sul
+  for (const item of indoorRoomLights) scene.remove(item.light);
+  indoorRoomLights.length = 0;
+
+  const isNight = TIME_PRESETS[currentPresetIndex].floodIntensity > 0;
+  const addIndoorLight = (xStad, yStad, zStad, dayIntensity, nightIntensity, distance, decay, color = 0xfff8ee) => {
+    const light = new THREE.PointLight(color, isNight ? nightIntensity : dayIntensity, distance, decay);
+    light.position.copy(stadiumToWorld(xStad, yStad, zStad));
+    scene.add(light);
+    indoorRoomLights.push({ light, dayIntensity, nightIntensity });
+  };
+
+  // Iluminação interna permanente (dia e noite balanceados) para o vestiário sob o 1º andar da Arquibancada Sul
   for (const [vx, vy] of [[68.5, 27.0], [67.6, 22.87], [73.4, 22.87], [65.0, 20.0], [70.5, 15.0]]) {
-    const vLight = new THREE.PointLight(0xfff6e8, 12.0, 20.0, 1.3);
-    vLight.position.copy(stadiumToWorld(vx, vy, 2.95));
-    scene.add(vLight);
+    addIndoorLight(vx, vy, 2.95, 3.2, 2.0, 13.0, 1.65, 0xfff6e8);
   }
   for (const [cx, cy] of [[-7.5, -54.55], [0.5, -54.55], [8.5, -54.55], [16.5, -54.55], [3.26, -53.25], [17.9, -53.85], [21.0, -53.85]]) {
-    const cLight = new THREE.PointLight(0xfff6e8, 9.5, 22.0, 1.3);
-    cLight.position.copy(stadiumToWorld(cx, cy, 8.35));
-    scene.add(cLight);
+    addIndoorLight(cx, cy, 8.35, 4.5, 3.0, 16.0, 1.55, 0xfff6e8);
   }
   for (const by of [-48.8, -52.4]) {
-    const bmLight = new THREE.PointLight(0xfff6e8, 10.0, 16.0, 1.3);
-    bmLight.position.copy(stadiumToWorld(-13.05, by, 3.85));
-    scene.add(bmLight);
+    addIndoorLight(-13.05, by, 3.85, 3.0, 1.9, 11.0, 1.65, 0xfff6e8);
   }
   for (const uy of [-53.2, -50.2]) {
-    const ubLight = new THREE.PointLight(0xfff8ee, 11.0, 15.0, 1.3);
-    ubLight.position.copy(stadiumToWorld(10.95, uy, 3.40));
-    scene.add(ubLight);
+    addIndoorLight(10.95, uy, 3.15, 2.2, 1.3, 9.5, 1.75, 0xfff8ee);
   }
-  for (const [lx, ly] of [[15.8, -52.2], [20.2, -52.2], [18.0, -49.4]]) {
-    const ulLight = new THREE.PointLight(0xfff8ee, 12.0, 17.0, 1.3);
-    ulLight.position.copy(stadiumToWorld(lx, ly, 3.20));
-    scene.add(ulLight);
+  for (const [lx, ly, lz] of [[16.0, -52.1, 3.02], [20.2, -52.1, 3.02], [18.1, -49.2, 2.70]]) {
+    addIndoorLight(lx, ly, lz, 2.3, 1.3, 10.5, 1.75, 0xfff8ee);
   }
   for (const [cx, cy, cz] of [[10.90, -48.35, 2.40], [7.70, -49.20, 2.60]]) {
-    const tunHallLight = new THREE.PointLight(0xfff8ee, 10.0, 14.0, 1.3);
-    tunHallLight.position.copy(stadiumToWorld(cx, cy, cz));
-    scene.add(tunHallLight);
+    addIndoorLight(cx, cy, cz, 2.0, 1.2, 9.0, 1.75, 0xfff8ee);
   }
-  const isNight = TIME_PRESETS[currentPresetIndex].floodIntensity > 0;
   for (const sl of standConcourseLights) sl.intensity = isNight ? CONCOURSE_NIGHT_INTENSITY : 0;
   haloGroup.visible = isNight;
   concourseLampBulbMat.emissiveIntensity = isNight ? 3.2 : 0.0;
@@ -4052,8 +4052,8 @@ const TIME_PRESETS = [
     sunIntensity: 2.75,
     hemiSky: 0xdbeafe,
     hemiGround: 0x3b4d38,
-    hemiIntensity: 1.15,
-    fillIntensity: 0.60,
+    hemiIntensity: 0.92,
+    fillIntensity: 0.42,
     floodIntensity: 0,
     streetIntensity: 0,
     lampEmissive: 0.25,
@@ -4062,8 +4062,8 @@ const TIME_PRESETS = [
     fogDensity: 0.00065,
     waterDeep: 0x0a4959,
     waterShallow: 0x168a98,
-    exposure: 1.0,
-    envIntensity: 0.68,
+    exposure: 0.94,
+    envIntensity: 0.56,
     cloudColor: 0xffffff,
     cloudDensity: 0.36,
     starIntensity: 0.0,
@@ -4079,8 +4079,8 @@ const TIME_PRESETS = [
     sunIntensity: 0.72,
     hemiSky: 0xcbd5e1,
     hemiGround: 0x38424a,
-    hemiIntensity: 1.32,
-    fillIntensity: 0.68,
+    hemiIntensity: 1.05,
+    fillIntensity: 0.48,
     floodIntensity: 0,
     streetIntensity: 0,
     lampEmissive: 0.95,
@@ -4089,8 +4089,8 @@ const TIME_PRESETS = [
     fogDensity: 0.0021,
     waterDeep: 0x0b2e38,
     waterShallow: 0x174d5a,
-    exposure: 0.98,
-    envIntensity: 0.82,
+    exposure: 0.92,
+    envIntensity: 0.65,
     cloudColor: 0x9aa6b2,
     cloudDensity: 0.95,
     starIntensity: 0.0,
@@ -4103,22 +4103,22 @@ const TIME_PRESETS = [
     sunDir: new THREE.Vector3(-0.5, 0.55, 0.66).normalize(),
     sunColor: 0x9fb4d1,
     sunLightColor: 0x6f8ec4,
-    sunIntensity: 0.36,
+    sunIntensity: 0.24,
     hemiSky: 0x31466b,
     hemiGround: 0x181f26,
-    hemiIntensity: 0.52,
-    fillIntensity: 0.28,
-    floodIntensity: 55,
-    pitchNightIntensity: 68,
-    streetIntensity: 44,
-    lampEmissive: 2.6,
+    hemiIntensity: 0.30,
+    fillIntensity: 0.14,
+    floodIntensity: 48,
+    pitchNightIntensity: 56,
+    streetIntensity: 36,
+    lampEmissive: 2.0,
     rainIntensity: 0,
     fogColor: 0x070d1a,
     fogDensity: 0.00045,
     waterDeep: 0x04121b,
     waterShallow: 0x0a2b3a,
-    exposure: 1.02,
-    envIntensity: 0.34,
+    exposure: 0.82,
+    envIntensity: 0.20,
     cloudColor: 0x18243b,
     cloudDensity: 0.22,
     starIntensity: 1.0,
@@ -4127,6 +4127,47 @@ const TIME_PRESETS = [
 
 let currentPresetIndex = 0;
 let isPlayerSubmerged = false;
+let currentIndoorFactor = 0.0;
+
+function computeTargetIndoorFactor() {
+  if (!modelLoaded || !isPlaying || player.flyMode) return 0.0;
+  const st = worldToStadiumXZ(camera.position.x, camera.position.z);
+  const cz = camera.position.y;
+  const inWestUnderStands = st.x >= 6.3 && st.x <= 23.5 && st.y >= -55.1 && st.y <= -47.2 && cz >= -2.7 && cz <= 3.9;
+  const inPavGround = st.x >= 24.8 && st.x <= 51.6 && st.y >= -55.4 && st.y <= -47.3 && cz >= -0.2 && cz <= 3.7;
+  const inSouthLocker = st.x >= 60.8 && st.x <= 77.0 && st.y >= 11.5 && st.y <= 29.5 && cz >= -0.2 && cz <= 3.9;
+  const inBrigada = st.x >= -15.8 && st.x <= -10.6 && st.y >= -55.0 && st.y <= -46.0 && cz >= -0.2 && cz <= 5.0;
+  return (inWestUnderStands || inPavGround || inSouthLocker || inBrigada) ? 1.0 : 0.0;
+}
+
+function applyActiveLightingLevels() {
+  const p = TIME_PRESETS[currentPresetIndex];
+  const isNight = p.floodIntensity > 0;
+  const k = currentIndoorFactor;
+  const ambMult = 1.0 - k * (isNight ? 0.85 : 0.78);
+  const floodMult = 1.0 - k * 0.90;
+  const expMult = 1.0 - k * 0.14;
+
+  hemiLight.intensity = p.hemiIntensity * ambMult;
+  fillLight.intensity = p.fillIntensity * (1.0 - k * 0.82);
+  scene.environmentIntensity = p.envIntensity * ambMult;
+  for (const fl of floodLights) {
+    fl.intensity = p.floodIntensity * floodMult;
+  }
+  pitchNightLight.intensity = (p.pitchNightIntensity ?? 0) * floodMult;
+
+  const effExposure = p.exposure * expMult;
+  renderer.toneMappingExposure = effExposure;
+  skyUniforms.uDirectExposure.value = effExposure;
+  waterUniforms.uDirectExposure.value = effExposure;
+
+  for (const item of indoorRoomLights) {
+    item.light.intensity = isNight ? item.nightIntensity : item.dayIntensity;
+  }
+  if (vestLedMat) {
+    vestLedMat.emissiveIntensity = isNight ? 0.48 : 0.72;
+  }
+}
 
 function applySceneFog(submerged) {
   isPlayerSubmerged = Boolean(submerged);
@@ -4171,15 +4212,8 @@ function applyTimePreset(index, notify = false) {
 
   hemiLight.color.setHex(p.hemiSky);
   hemiLight.groundColor.setHex(p.hemiGround);
-  hemiLight.intensity = p.hemiIntensity;
-
-  fillLight.intensity = p.fillIntensity;
 
   const isNight = p.floodIntensity > 0;
-  for (const fl of floodLights) {
-    fl.intensity = p.floodIntensity;
-  }
-  pitchNightLight.intensity = p.pitchNightIntensity ?? 0;
   for (const sl of streetLights) {
     sl.intensity = p.streetIntensity ?? 0;
   }
@@ -4207,10 +4241,7 @@ function applyTimePreset(index, notify = false) {
   }
 
   applySceneFog(isPlayerSubmerged);
-  renderer.toneMappingExposure = p.exposure;
-  skyUniforms.uDirectExposure.value = p.exposure;
-  waterUniforms.uDirectExposure.value = p.exposure;
-  scene.environmentIntensity = p.envIntensity;
+  applyActiveLightingLevels();
   if (bloomPass) {
     bloomPass.enabled = p.floodIntensity > 0 || (p.starIntensity ?? 0) > 0;
   }
@@ -4482,18 +4513,18 @@ function setupStadiumTVs() {
       id: 'vestiario_oeste',
       label: 'TV Vestiário (Cabines de Rádio)',
       videoId: '4zqJDfFBJUs',
-      pos: stadiumToWorld(19.20, -47.46, 1.88),
+      pos: stadiumToWorld(19.20, -47.46, 1.66),
       yaw: -Math.PI * 0.5 - PITCH_AZIMUTH_RAD,
       minPlayerY: -0.20,
       maxPlayerY: 2.30,
       concourseBounds: { minX: 12.75, maxX: 23.40, minY: -54.95, maxY: -47.25 },
       wallMounted: true,
       singleScreen: true,
-      scrW: 1.40,
-      scrH: 0.79,
-      bezW: 1.48,
-      bezH: 0.87,
-      bezD: 0.06,
+      scrW: 2.08,
+      scrH: 1.17,
+      bezW: 2.18,
+      bezH: 1.27,
+      bezD: 0.07,
       standbyHint: 'Aproxime-se no vestiário para assistir',
     },
   ];
@@ -5105,7 +5136,7 @@ function rebuildPostProcessing() {
 
   if (q.useBloom) {
     const p = TIME_PRESETS[currentPresetIndex];
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.22, 0.45, 1.15);
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.16, 0.40, 1.25);
     bloomPass.enabled = p.floodIntensity > 0 || (p.starIntensity ?? 0) > 0;
     composer.addPass(bloomPass);
   }
@@ -6323,6 +6354,9 @@ loader.load(
             lampGlowMat = mat;
             lampGlowMat.emissiveIntensity = TIME_PRESETS[currentPresetIndex].lampEmissive ?? 0.5;
           }
+          if (mat.name === 'Mat_Vest_LED') {
+            vestLedMat = mat;
+          }
           if (mat.name === 'Mat_Pitch_Win_Glass') {
             mat.transparent = true;
             mat.opacity = 0.22;
@@ -6340,6 +6374,24 @@ loader.load(
 
     const activeQ = QUALITY_PRESETS[currentQualityKey];
     applyProceduralPBRMaterials(stadiumMaterials, activeQ.texSize, Math.min(maxAnisotropy, activeQ.anisotropy));
+    for (const mat of stadiumMaterials) {
+      if (!mat) continue;
+      if (
+        mat.name === 'Mat_Vest_Upper_White' ||
+        mat.name === 'Mat_Vest_PVC_Ceil' ||
+        mat.name === 'Mat_Vest_Wall_Grey' ||
+        mat.name === 'Mat_Vest_Tile_Grid' ||
+        mat.name === 'Mat_Vest_Tile' ||
+        mat.name === 'Mat_Vest_Epoxy_Green' ||
+        mat.name === 'Mat_Vest_Shower_Floor'
+      ) {
+        mat.envMapIntensity = 0.15;
+        if (mat.name === 'Mat_Vest_Upper_White' || mat.name === 'Mat_Vest_PVC_Ceil') {
+          mat.color.multiplyScalar(0.84);
+        }
+        mat.needsUpdate = true;
+      }
+    }
 
     scene.add(stadium);
     stadiumBounds.setFromObject(stadium);
@@ -6404,6 +6456,7 @@ loader.load(
     createSouthCadastreLabels();
     setupStandConcourseLights();
     setupStadiumTVs();
+    applyActiveLightingLevels();
 
     modelLoaded = true;
     setLoadingUI('Estádio pronto!', 100);
@@ -8080,6 +8133,14 @@ function animate() {
   camera.updateMatrixWorld();
   skyUniforms.uInvProj.value.copy(camera.projectionMatrixInverse);
   skyUniforms.uCamWorld.value.copy(camera.matrixWorld);
+  const targetIndoor = computeTargetIndoorFactor();
+  if (Math.abs(targetIndoor - currentIndoorFactor) > 0.002) {
+    currentIndoorFactor += (targetIndoor - currentIndoorFactor) * Math.min(1.0, dt * 7.5);
+    if (Math.abs(targetIndoor - currentIndoorFactor) <= 0.002) {
+      currentIndoorFactor = targetIndoor;
+    }
+    applyActiveLightingLevels();
+  }
   updateSceneDistanceCulling(false);
   updatePavChairLODs(false);
 
